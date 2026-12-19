@@ -1,0 +1,212 @@
+"""The OpenAI-compatible adapter against a mock server (no network, no real key)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx2
+import pytest
+
+from tests.providers.conftest import Server
+from texoflow.providers.base import ChatRequest, Message, ProviderError, ToolCall, ToolSpec
+from texoflow.providers.openai_compat import OpenAICompatProvider
+
+KEY = "sk-test-openai-0123456789abcdef"
+SCHEMA = {
+    "type": "object",
+    "properties": {"label": {"type": "string"}},
+    "required": ["label"],
+    "additionalProperties": False,
+}
+
+
+def completion(content: str | None = "hi", tool_calls: Any = None, **message: Any) -> dict:
+    return {
+        "id": "c1",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "m",
+        "choices": [
+            {
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": content,
+                    "tool_calls": tool_calls,
+                    **message,
+                },
+                "finish_reason": "tool_calls" if tool_calls else "stop",
+            }
+        ],
+        "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18},
+    }
+
+
+def provider(server: Server, key: str | None = KEY, base_url: str | None = None) -> Any:
+    return OpenAICompatProvider(
+        api_key=key, base_url=base_url or "https://llm.test/v1", http_client=server.client()
+    )
+
+
+def ask(*messages: Message, **options: Any) -> ChatRequest:
+    return ChatRequest(
+        model="gpt-test", messages=messages or (Message("user", "Hello"),), **options
+    )
+
+
+async def test_text_answer_and_usage(server: Server) -> None:
+    server.answer(completion("Hello there"))
+    response = await provider(server).complete(
+        ask(Message("system", "Be brief."), Message("user", "Hello"), max_tokens=50)
+    )
+    assert response.text == "Hello there"
+    assert (response.usage.input_tokens, response.usage.output_tokens) == (11, 7)
+    assert response.cost_usd is None  # the runtime prices it
+    request = server.requests[0]
+    assert str(request.url) == "https://llm.test/v1/chat/completions"
+    assert request.headers["authorization"] == f"Bearer {KEY}"
+    body = server.body
+    assert body["model"] == "gpt-test"
+    assert body["max_tokens"] == 50
+    assert body["messages"] == [
+        {"role": "system", "content": "Be brief."},
+        {"role": "user", "content": "Hello"},
+    ]
+    assert "tools" not in body
+    assert "response_format" not in body
+
+
+async def test_tool_calls_round_trip(server: Server) -> None:
+    calls = [
+        {"id": "t1", "type": "function", "function": {"name": "search", "arguments": '{"q":"x"}'}},
+        {"id": "t2", "type": "function", "function": {"name": "search", "arguments": ""}},
+    ]
+    server.answer(completion(None, calls), completion("done"))
+    tool = ToolSpec("search", "Search the web", {"type": "object", "properties": {}})
+    adapter = provider(server)
+    first = await adapter.complete(ask(tools=(tool,)))
+    assert first.tool_calls == (
+        ToolCall("t1", "search", {"q": "x"}),
+        ToolCall("t2", "search", {}),
+    )
+    assert first.stop_reason == "tool_calls"
+    assert server.body["tools"] == [
+        {
+            "type": "function",
+            "function": {
+                "name": "search",
+                "description": "Search the web",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        }
+    ]
+    await adapter.complete(
+        ask(
+            Message("user", "Find x"),
+            Message("assistant", "", tool_calls=first.tool_calls),
+            Message("tool", '{"r": 1}', tool_call_id="t1", name="search"),
+            tools=(tool,),
+        )
+    )
+    sent = server.body["messages"]
+    assert sent[1]["tool_calls"][0] == {
+        "id": "t1",
+        "type": "function",
+        "function": {"name": "search", "arguments": '{"q": "x"}'},
+    }
+    assert sent[1]["content"] is None
+    assert sent[2] == {"role": "tool", "tool_call_id": "t1", "content": '{"r": 1}'}
+
+
+@pytest.mark.parametrize(
+    ("schema", "strict"),
+    [
+        (SCHEMA, True),
+        ({**SCHEMA, "required": []}, False),
+        ({**SCHEMA, "additionalProperties": True}, False),
+        ({"type": "array", "items": {**SCHEMA, "required": []}}, False),
+    ],
+)
+async def test_structured_output(server: Server, schema: dict, strict: bool) -> None:
+    server.answer(completion('{"label": "a"}'))
+    response = await provider(server).complete(ask(output_schema=schema))
+    assert response.text == '{"label": "a"}'
+    assert server.body["response_format"] == {
+        "type": "json_schema",
+        "json_schema": {"name": "output", "schema": schema, "strict": strict},
+    }
+
+
+async def test_local_servers_need_no_key(server: Server) -> None:
+    server.answer(completion())
+    await provider(server, key=None, base_url="http://127.0.0.1:11434/v1").complete(ask())
+    assert server.requests[0].headers["authorization"] == "Bearer not-needed"
+
+
+@pytest.mark.parametrize(
+    ("status", "text", "retryable"),
+    [
+        (401, "refused the API key", False),
+        (403, "refused the API key", False),
+        (404, "does not know this model", False),
+        (400, "rejected the request", False),
+        (429, "answered 429", True),
+        (500, "answered 500", True),
+        (503, "answered 503", True),
+        (418, "call failed", False),
+    ],
+)
+async def test_http_errors(server: Server, status: int, text: str, retryable: bool) -> None:
+    server.answer(httpx2.Response(status, json={"error": {"message": f"echo {KEY}"}}))
+    with pytest.raises(ProviderError) as caught:
+        await provider(server).complete(ask())
+    assert text in str(caught.value)
+    assert caught.value.retryable is retryable
+    assert KEY not in str(caught.value)
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__
+
+
+@pytest.mark.parametrize(
+    ("error", "text"),
+    [
+        (httpx2.ReadTimeout("slow"), "timed out"),
+        (httpx2.ConnectError("down"), "could not be reached"),
+    ],
+)
+async def test_transport_errors_are_retryable(server: Server, error: Exception, text: str) -> None:
+    server.answer(error)
+    with pytest.raises(ProviderError, match=text) as caught:
+        await provider(server).complete(ask())
+    assert caught.value.retryable
+
+
+@pytest.mark.parametrize("arguments", ["{not json", "[1, 2]", "[" * 100_000])
+async def test_bad_tool_arguments_are_retryable(server: Server, arguments: str) -> None:
+    call = {"id": "t", "type": "function", "function": {"name": "f", "arguments": arguments}}
+    server.answer(completion(None, [call]))
+    with pytest.raises(ProviderError, match="tool 'f'") as caught:
+        await provider(server).complete(ask())
+    assert caught.value.retryable
+
+
+async def test_refusal_and_empty_answers(server: Server) -> None:
+    server.answer(completion(None, refusal="I can't help with that."))
+    with pytest.raises(ProviderError, match="declined to answer: I can't help"):
+        await provider(server).complete(ask())
+    server.answer({**completion(), "choices": []})
+    with pytest.raises(ProviderError, match="no answer") as caught:
+        await provider(server).complete(ask())
+    assert caught.value.retryable
+
+
+async def test_missing_usage(server: Server) -> None:
+    server.answer({**completion("x"), "usage": None})
+    response = await provider(server).complete(ask())
+    assert response.usage.input_tokens == response.usage.output_tokens == 0
+
+
+def test_repr_hides_the_key(server: Server) -> None:
+    adapter = provider(server)
+    assert KEY not in repr(adapter)
+    assert repr(adapter) == "OpenAICompatProvider(name='openai', base_url='https://llm.test/v1')"

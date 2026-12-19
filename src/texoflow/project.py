@@ -12,10 +12,12 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field, ValidationError, field_validator
+from pydantic import Field, ValidationError, field_validator, model_validator
 
 from texoflow.errors import Diagnostic, SpecError
+from texoflow.providers.pricing import is_local
 from texoflow.spec.agent import AgentSpec
 from texoflow.spec.common import Identifier, SpecModel, check_secret_name
 from texoflow.spec.fields import FieldSpec
@@ -55,6 +57,14 @@ class ProviderConfig(SpecModel):
     kind: Literal["openai_compat", "anthropic", "gemini", "fake"]
     base_url: str | None = None
     api_key: str | None = None
+    timeout_s: float = Field(default=120.0, gt=0, le=3_600)
+
+    @field_validator("base_url")
+    @classmethod
+    def _web_address(cls, value: str | None) -> str | None:
+        if value is not None and not value.startswith(("https://", "http://")):
+            raise ValueError("base_url must be a full address, like https://api.openai.com/v1")
+        return value
 
     @field_validator("api_key")
     @classmethod
@@ -68,6 +78,28 @@ class ProviderConfig(SpecModel):
             )
         check_secret_name(value.removeprefix(SECRET_PREFIX))
         return value
+
+    @model_validator(mode="after")
+    def _safe_address(self) -> ProviderConfig:
+        if self.kind != "fake" and self.base_url is None and self.api_key is None:
+            raise ValueError(
+                f"a {self.kind} provider without base_url uses the vendor's cloud, which needs "
+                f'api_key = "secret:<name>"; store the key with: texo secrets set <name>'
+            )
+        if self.base_url is None:
+            return self
+        parts = urlsplit(self.base_url)
+        if parts.username or parts.password:
+            raise ValueError(
+                "base_url must not contain a user name or password; "
+                'use api_key = "secret:<name>" instead'
+            )
+        if parts.scheme == "http" and self.api_key is not None and not is_local(self.base_url):
+            raise ValueError(
+                "base_url uses plain http://, which would send the key unencrypted; "
+                "use https://, or remove api_key for a server on this computer"
+            )
+        return self
 
     @property
     def secret(self) -> str | None:
@@ -117,6 +149,13 @@ class ProjectInfo(SpecModel):
     name: str = "texo-project"
 
 
+class PriceConfig(SpecModel):
+    """US dollars per million tokens."""
+
+    input: float = Field(ge=0, le=10_000)
+    output: float = Field(ge=0, le=10_000)
+
+
 class ProjectConfig(SpecModel):
     """The contents of ``texo.toml``."""
 
@@ -125,6 +164,18 @@ class ProjectConfig(SpecModel):
     models: dict[Identifier, str] = Field(default_factory=dict)
     tools: dict[Identifier, ToolConfig] = Field(default_factory=dict)
     limits: ProjectLimits = Field(default_factory=ProjectLimits)
+    prices: dict[str, PriceConfig] = Field(default_factory=dict)
+    """Prices per million tokens by ``provider:model``, overriding the bundled table."""
+
+    @field_validator("prices")
+    @classmethod
+    def _price_keys(cls, value: dict[str, PriceConfig]) -> dict[str, PriceConfig]:
+        for key in value:
+            if not _MODEL_RE.match(key):
+                raise ValueError(
+                    f"price '{key}' must be named 'provider:model', like 'openai:gpt-4.1'"
+                )
+        return value
 
     @field_validator("models")
     @classmethod

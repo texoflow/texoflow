@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from typing import NoReturn
+
 import typer
 
 from texoflow._version import __version__
+from texoflow.errors import TexoError
 
 app = typer.Typer(
     name="texo",
@@ -105,21 +108,72 @@ def agents_try() -> None:
 
 
 @secrets_app.command(name="set")
-def secrets_set() -> None:
-    """Store a key in the OS keychain."""
-    _not_built("secrets set")
+def secrets_set(
+    name: str = typer.Argument(help="The secret's name, as texo.toml refers to it (e.g. openai)."),
+    host: list[str] = typer.Option(
+        [],
+        "--host",
+        help="Another server this key may be sent to (repeat for more). The provider's own "
+        "server, and servers on this computer, are always allowed.",
+    ),
+) -> None:
+    """Store a key in the OS keychain. The value is typed at a hidden prompt, never echoed."""
+    from texoflow.security.secrets import check_name, set_secret  # noqa: PLC0415 - fast start-up
+
+    try:
+        check_name(name)  # before the prompt, which would otherwise repeat a pasted key
+        value = typer.prompt("Value (hidden)", hide_input=True, confirmation_prompt=False)
+        set_secret(name, value.strip(), hosts=host)
+    except TexoError as error:
+        _fail(error)
+    typer.echo(f"Stored '{name}' in the OS keychain.")
 
 
 @secrets_app.command(name="list")
 def secrets_list() -> None:
     """List stored key names (never their values)."""
-    _not_built("secrets list")
+    from texoflow.security.secrets import stored_secrets  # noqa: PLC0415
+
+    try:
+        stored = stored_secrets()
+    except TexoError as error:
+        _fail(error)
+    if not stored:
+        typer.echo("No secrets stored. Add one with: texo secrets set <name>")
+    for item, hosts in stored.items():
+        typer.echo(f"{item}  (also allowed: {', '.join(hosts)})" if hosts else item)
+
+
+@secrets_app.command(name="allow")
+def secrets_allow(
+    name: str = typer.Argument(help="The secret's name."),
+    host: str = typer.Argument(help="The server it may also be sent to, like api.groq.com."),
+) -> None:
+    """Let a stored key be sent to one more server."""
+    from texoflow.security.secrets import allow_host  # noqa: PLC0415
+
+    try:
+        allow_host(name, host)
+    except TexoError as error:
+        _fail(error)
+    typer.echo(f"'{name}' may now be sent to {host.lower()}.")
 
 
 @secrets_app.command(name="rm")
-def secrets_rm() -> None:
+def secrets_rm(name: str = typer.Argument(help="The secret's name.")) -> None:
     """Remove a key from the OS keychain."""
-    _not_built("secrets rm")
+    from texoflow.security.secrets import delete_secret  # noqa: PLC0415
+
+    try:
+        removed = delete_secret(name)
+    except TexoError as error:
+        _fail(error)
+    typer.echo(f"Removed '{name}'." if removed else f"No secret named '{name}' is stored.")
+
+
+def _fail(error: TexoError) -> NoReturn:
+    typer.echo(str(error), err=True)
+    raise typer.Exit(code=1)
 
 
 def main() -> None:

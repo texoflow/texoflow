@@ -140,10 +140,14 @@ def test_failed_result_raise_for_status(make_flow: FlowFactory) -> None:
         result.raise_for_status()
 
 
-def test_unknown_provider_kind_is_explained(make_flow: FlowFactory) -> None:
-    flow = make_flow("nodes:\n  a: {type: llm, model: fast, prompt: x}\n", provider=None)
+def test_missing_provider_key_is_explained(make_flow: FlowFactory) -> None:
+    flow = make_flow(
+        "nodes:\n  a: {type: llm, model: fast, prompt: x}\n", provider=None, secrets={}
+    )
     result = flow.run()
-    assert "cannot be called in this development build yet" in (result.error or "")
+    assert result.status == "failed"
+    assert "Secret 'openai' is not stored" in (result.error or "")
+    assert "texo secrets set openai" in (result.error or "")
 
 
 # --------------------------------------------------------------- helpers
@@ -279,11 +283,13 @@ def test_keychain_reads_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(keyring, "get_password", fake_get)
     assert keychain("openai") == "value"
     assert asked == [(SERVICE, "openai")]
-    assert source_from(None) is keychain
+    monkeypatch.delenv("TEXO_ALLOW_ENV_SECRETS", raising=False)
+    assert source_from(None)("openai") == "value"  # the default source reads the keychain
+    assert asked[-1] == (SERVICE, "openai")
 
     def broken(service: str, name: str) -> str:
         raise KeyringError("locked")
 
     monkeypatch.setattr(keyring, "get_password", broken)
-    with pytest.raises(RunError, match="keychain could not be read"):
+    with pytest.raises(RunError, match="keychain could not be used"):
         keychain("openai")

@@ -28,6 +28,8 @@ class ToolCall:
     id: str
     name: str
     arguments: dict[str, Any] = field(default_factory=dict)
+    provider_data: dict[str, str] = field(default_factory=dict)
+    """Opaque values a provider needs back on the next turn (Gemini's thought signatures)."""
 
 
 @dataclass(frozen=True)
@@ -62,7 +64,7 @@ class ChatResponse:
     tool_calls: tuple[ToolCall, ...] = ()
     usage: Usage = Usage()
     cost_usd: float | None = None
-    """Set by adapters that know the price; otherwise the runtime estimates it."""
+    """Set by adapters that know the price; otherwise the runtime prices it from models.toml."""
     stop_reason: str = "stop"
 
 
@@ -76,5 +78,10 @@ class Provider(Protocol):
 class ProviderError(RunError):
     """A provider call failed. ``retryable`` errors (timeouts, rate limits, 5xx) are retried."""
 
-    def __init__(self, message: str, fix: str = "", *, retryable: bool = False) -> None:
-        super().__init__(message, fix, code="provider", retryable=retryable)
+    usage: Usage | None = None
+    """Tokens billed for a call that answered but could not be used (charged to the budget)."""
+
+    def __init__(
+        self, message: str, fix: str = "", *, retryable: bool = False, code: str = "provider"
+    ) -> None:
+        super().__init__(message, fix, code=code, retryable=retryable)

@@ -48,9 +48,6 @@ STUBS = [
     ["agents", "new"],
     ["agents", "list"],
     ["agents", "try"],
-    ["secrets", "set"],
-    ["secrets", "list"],
-    ["secrets", "rm"],
 ]
 
 

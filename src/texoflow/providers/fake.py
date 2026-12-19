@@ -24,6 +24,7 @@ from texoflow.providers.base import (
     ToolCall,
     Usage,
 )
+from texoflow.security.redact import redact_value
 
 Scripted = ChatResponse | str | dict[str, Any] | list[Any] | BaseException
 Script = Callable[[ChatRequest], Scripted]
@@ -81,7 +82,7 @@ class FakeProvider:
                 "Add more responses to FakeProvider([...]) or pass a function.",
             )
         response = to_response(item, request)
-        if response.cost_usd is None and self.cost_per_call:
+        if response.cost_usd is None:
             response = ChatResponse(
                 text=response.text,
                 tool_calls=response.tool_calls,
@@ -106,7 +107,12 @@ def _response_from_json(data: dict[str, Any]) -> ChatResponse:
     return ChatResponse(
         text=str(data.get("text", "")),
         tool_calls=tuple(
-            ToolCall(id=str(c["id"]), name=str(c["name"]), arguments=dict(c.get("arguments", {})))
+            ToolCall(
+                id=str(c["id"]),
+                name=str(c["name"]),
+                arguments=dict(c.get("arguments", {})),
+                provider_data={str(k): str(v) for k, v in c.get("provider_data", {}).items()},
+            )
             for c in data.get("tool_calls", [])
         ),
         usage=Usage(
@@ -139,7 +145,10 @@ class Recorder:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         data = {
             "version": 1,
-            "responses": {k: _response_to_json(v) for k, v in sorted(self._saved.items())},
+            # Recordings are often committed as fixtures: mask any secret a model repeated.
+            "responses": {
+                k: redact_value(_response_to_json(v)) for k, v in sorted(self._saved.items())
+            },
         }
         self.path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         return response

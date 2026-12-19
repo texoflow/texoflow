@@ -26,6 +26,7 @@ from texoflow.project import CONFIG_NAME, Project
 from texoflow.providers.base import Provider
 from texoflow.runtime.budget import Budget, tightest
 from texoflow.runtime.context import Providers, RunContext, Runtime, ToolFunction, Tools
+from texoflow.security.redact import redact_value
 from texoflow.security.secrets import Secrets, SecretSource, source_from
 from texoflow.spec.agent import AgentBody, AgentSpec
 from texoflow.spec.yamlio import AGENT_SUFFIX, Document, load_agent, new_document, validate
@@ -169,11 +170,12 @@ class Agent:
             )
         value = fields if fields else input
         project = self.project or _project_for(Path.cwd())
+        source = source_from(self.secrets, project.root)
         runtime = Runtime(
             project=project,
-            providers=Providers(project, self.provider, self.providers),
+            providers=Providers(project, self.provider, self.providers, secret_source=source),
             tools=Tools(project, self.tool_functions),
-            secret_source=source_from(self.secrets),
+            secret_source=source,
         )
         limit = tightest(project.config.limits.max_cost_usd_per_run)
         ctx = RunContext(
@@ -185,4 +187,8 @@ class Agent:
         )
         for tool in self.body.tools:
             runtime.tools.config(tool)  # unknown tools fail before any model call
-        return await run_agent(ctx, self.body, value, budget=ctx.budget)
+        result = await run_agent(ctx, self.body, value, budget=ctx.budget)
+        # Like RunResult: what leaves the runtime has secret values masked.
+        result.output = redact_value(result.output)
+        result.tool_calls = redact_value(result.tool_calls)
+        return result

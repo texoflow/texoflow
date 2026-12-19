@@ -10,26 +10,33 @@ import asyncio
 import importlib
 import inspect
 import json
-import logging
 import math
 import sys
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, cast
+from urllib.parse import urlsplit
 
 from texoflow.errors import PermissionDenied, RunError
-from texoflow.project import ModelRef, Project, ToolConfig
-from texoflow.providers.base import ChatRequest, ChatResponse, Provider
+from texoflow.project import ModelRef, Project, ProviderConfig, ToolConfig
+from texoflow.providers._sdk import DEFAULT_URLS
+from texoflow.providers.base import ChatRequest, ChatResponse, Provider, ProviderError
+from texoflow.providers.pricing import Price, is_local, price_for
 from texoflow.runtime.budget import Budget
 from texoflow.runtime.checkpoints import MemoryStore, RunStore
 from texoflow.runtime.schema import problems
 from texoflow.runtime.values import ensure_json
-from texoflow.security.secrets import Secrets, SecretSource
+from texoflow.security.redact import log, redact, redact_value
+from texoflow.security.secrets import (
+    Secrets,
+    SecretSource,
+    check_destination,
+    default_source,
+    fetch,
+)
 from texoflow.spec.fields import object_of
 from texoflow.spec.yamlio import read_text
-
-log = logging.getLogger("texoflow")
 
 MAX_RENDERED_CHARS = 1_000_000
 MAX_TOOL_ERROR_CHARS = 300
@@ -64,6 +71,10 @@ class ApprovalRequest:
     node: str
     message: str
     value: Any
+    """What the person is asked to approve; secret values in it are masked."""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "value", redact_value(self.value))
 
 
 @dataclass(frozen=True)
@@ -85,11 +96,34 @@ class Providers:
         project: Project,
         provider: Provider | None = None,
         providers: Mapping[str, Provider] | None = None,
+        *,
+        secret_source: SecretSource | None = None,
+        http_client: Any = None,
     ) -> None:
         self.project = project
         self.default = provider
         self.named = dict(providers or {})
+        self.secret_source = secret_source
+        self.http_client = http_client
+        """An ``httpx2.AsyncClient`` for the SDKs (tests pass one with a mock transport)."""
         self._built: dict[str, Provider] = {}
+        self._overrides = {k: Price(v.input, v.output) for k, v in project.config.prices.items()}
+
+    def __repr__(self) -> str:
+        return f"Providers(configured={sorted(self.project.config.providers)})"
+
+    def cost(self, ref: ModelRef, response: ChatResponse) -> float:
+        """What a call cost: as reported, or priced from models.toml / texo.toml."""
+        if response.cost_usd is not None:
+            return response.cost_usd
+        config = self.project.config.providers.get(ref.provider)
+        if config is not None and config.kind == "fake":
+            return 0.0
+        if config is not None and is_local(config.base_url) and config.secret is None:
+            return 0.0  # a local server without a key; a keyed local proxy may forward to paid APIs
+        kind = config.kind if config is not None else ""
+        priced = price_for(kind, ref.provider, ref.model, self._overrides)
+        return priced.price.cost(response.usage)
 
     def resolve(self, name: str) -> ModelRef:
         """The provider and model for an alias or ``provider:model``."""
@@ -114,17 +148,58 @@ class Providers:
         if ref.provider in self._built:
             return self._built[ref.provider]
         config = self.project.config.providers.get(ref.provider)
-        if config is not None and config.kind == "fake":
+        if config is None:
+            raise RunError(
+                f"Provider '{ref.provider}' is not configured.",
+                f"Add [providers.{ref.provider}] to texo.toml, or pass provider= when loading.",
+                code="unknown_provider",
+            )
+        self._built[ref.provider] = self._build(ref.provider, config)
+        return self._built[ref.provider]
+
+    def _build(self, name: str, config: ProviderConfig) -> Provider:
+        if config.kind == "fake":
             from texoflow.providers.fake import FakeProvider  # noqa: PLC0415 - lazy
 
-            self._built[ref.provider] = FakeProvider()
-            return self._built[ref.provider]
-        kind = config.kind if config else "unknown"
-        raise RunError(
-            f"Provider '{ref.provider}' ({kind}) cannot be called in this development build yet.",
-            "Pass provider= (for example texoflow.providers.FakeProvider) when loading.",
-            code="provider_unavailable",
+            return FakeProvider()
+        adapter: type[Any]
+        if config.kind == "openai_compat":
+            from texoflow.providers.openai_compat import OpenAICompatProvider  # noqa: PLC0415
+
+            adapter = OpenAICompatProvider
+        elif config.kind == "anthropic":
+            from texoflow.providers.anthropic import AnthropicProvider  # noqa: PLC0415
+
+            adapter = AnthropicProvider
+        else:
+            from texoflow.providers.gemini import GeminiProvider  # noqa: PLC0415
+
+            adapter = GeminiProvider
+        built: Provider = adapter(
+            # The key goes straight into the call, never into a local variable that error
+            # reporters capturing frame locals could record.
+            api_key=self._key(config) if config.secret is not None else None,
+            base_url=config.base_url,
+            timeout_s=config.timeout_s,
+            name=name,
+            http_client=self.http_client,
         )
+        return built
+
+    def _key(self, config: ProviderConfig) -> str:
+        """The provider's key, after checking it may be sent where texo.toml points."""
+        secret = cast(str, config.secret)
+        source = self.secret_source or default_source(self.project.root)
+        value = fetch(source, secret)
+        home = urlsplit(DEFAULT_URLS[config.kind]).hostname or ""
+        address = config.base_url or DEFAULT_URLS[config.kind]
+        host = (urlsplit(address).hostname or "").lower()
+        try:
+            check_destination(source, secret, host, home=home, local=is_local(address))
+        except RunError:
+            del value  # not left in this frame for error reporters that capture locals
+            raise
+        return value
 
 
 class Tools:
@@ -235,8 +310,8 @@ class RunContext:
         if callback is None:
             return
         try:
-            callback(Event(kind=kind, run_id=self.run_id, node=node, data=data))
-        except Exception:  # a broken listener must never break a run
+            callback(Event(kind=kind, run_id=self.run_id, node=node, data=redact_value(data)))
+        except Exception:  # noqa: BLE001 - a broken listener must never break a run
             log.exception("texoflow: an event listener raised; the run continues")
 
     async def call_model(
@@ -245,19 +320,29 @@ class RunContext:
         """One provider call, after the budget check. The spend is saved at once."""
         budget.check(node)
         provider = self.runtime.providers.get(ref)
-        response = await provider.complete(replace(request, model=ref.model))
-        cost = response.cost_usd
-        if cost is not None and (not math.isfinite(cost) or cost < 0):
+        try:
+            response = await provider.complete(replace(request, model=ref.model))
+        except ProviderError as error:
+            if error.usage is not None:  # answered, but unusably: still paid for
+                self._charge(ref, ChatResponse(usage=error.usage), budget, node)
+            raise
+        self._charge(ref, response, budget, node)
+        return response
+
+    def _charge(
+        self, ref: ModelRef, response: ChatResponse, budget: Budget, node: str | None
+    ) -> None:
+        cost = self.runtime.providers.cost(ref, response)
+        if not math.isfinite(cost) or cost < 0:
             raise RunError(
                 f"The provider reported an impossible cost ({cost!r}).",
                 "This is a bug in the provider adapter; please report it.",
                 node=node,
                 code="bad_cost",
             )
-        budget.add(cost or 0.0)
+        budget.add(cost)
         if self.on_spend is not None:
             self.on_spend()
-        return response
 
     async def call_tool(self, name: str, arguments: Any, node: str | None) -> Any:
         """Run one registered tool after checking its input; its result must be plain JSON."""
@@ -294,7 +379,7 @@ class RunContext:
         except RunError:
             raise
         except Exception as exc:  # noqa: BLE001 - tool code is the user's; any failure is reported
-            detail = str(exc)[:MAX_TOOL_ERROR_CHARS]
+            detail = redact(str(exc))[:MAX_TOOL_ERROR_CHARS]  # redact first: a cut hides a key
             raise RunError(
                 f"Tool '{name}' failed: {type(exc).__name__}: {detail}",
                 "Check the tool's input, or the tool function itself.",

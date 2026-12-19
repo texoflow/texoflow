@@ -89,3 +89,22 @@ def test_scanner_catches_each_banned_pattern(tmp_path: Path) -> None:
     ]:
         assert expected in found
     assert "YAML(typ='unsafe')" in found
+
+
+REDACTING_LOGGER = SRC / "security" / "redact.py"
+
+
+@pytest.mark.parametrize("path", SOURCES, ids=lambda p: p.relative_to(SRC).as_posix())
+def test_modules_log_through_the_redacting_logger(path: Path) -> None:
+    """Logger filters skip child loggers, so only redact.py may create a logger."""
+    if path == REDACTING_LOGGER:
+        return
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    calls = [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "getLogger"
+    ]
+    assert calls == [], "use 'from texoflow.security.redact import log' instead"

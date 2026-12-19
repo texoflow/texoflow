@@ -7,6 +7,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from texoflow.security.redact import redact_value
 from texoflow.spec.fields import FieldSpec, object_of
 
 _FENCE_RE = re.compile(r"^```[a-zA-Z]*\s*\n(.*)\n```\s*$", re.DOTALL)
@@ -62,7 +63,8 @@ def _check(value: Any, spec: FieldSpec, path: str, found: list[str]) -> None:
         return
     if spec.enum is not None and value not in spec.enum:
         options = ", ".join(json.dumps(v) for v in spec.enum)
-        found.append(f"{path} should be one of {options}, got {json.dumps(value)[:60]}")
+        shown = json.dumps(redact_value(value))[:60]  # redact first: a cut hides a key
+        found.append(f"{path} should be one of {options}, got {shown}")
         return
     if isinstance(value, list) and spec.items is not None:
         for index, item in enumerate(value):

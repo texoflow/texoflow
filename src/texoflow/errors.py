@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from texoflow.security.redact import redact
+
 Severity = Literal["error", "warning"]
 
 
@@ -24,6 +26,11 @@ class Diagnostic:
     file: Path | None = None
     line: int | None = None
     node: str | None = None
+
+    def __post_init__(self) -> None:
+        # Errors are shown, logged and saved: no secret value may ever be part of one.
+        object.__setattr__(self, "message", redact(self.message))
+        object.__setattr__(self, "fix", redact(self.fix))
 
     def render(self) -> str:
         """Plain-text form: ``file:line: [node] message`` then ``Fix: ...``."""

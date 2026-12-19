@@ -27,6 +27,7 @@ from texoflow.runtime.budget import Budget
 from texoflow.runtime.checkpoints import NodeRecord
 from texoflow.runtime.context import ApprovalRequest, RunContext
 from texoflow.runtime.values import Scope, ensure_json
+from texoflow.security.redact import redact, redact_value
 from texoflow.spec.nodes import BranchNode
 
 Recorder = Callable[[NodeRecord], None]
@@ -67,7 +68,7 @@ def _convert(error: Exception, node: str) -> RunError:
     if isinstance(error, TexoError):
         return RunError(error.message, error.fix, node=node, code=error.diagnostic.code)
     return RunError(
-        f"Node '{node}' failed unexpectedly: {type(error).__name__}: {str(error)[:300]}",
+        f"Node '{node}' failed unexpectedly: {type(error).__name__}: {redact(str(error))[:300]}",
         "This looks like a bug in Texo Flow; please report it with the flow file.",
         node=node,
         code="internal",
@@ -198,8 +199,11 @@ class _Scheduler:
         self.outcome = GraphOutcome(results=scope.results)
 
     def record(self, node: NodeRecord) -> None:
+        """Save a node's result; secret values in it are masked in the saved copy only."""
         if self._record is not None:
-            self._record(node)
+            self._record(
+                replace(node, output=redact_value(node.output), meta=redact_value(node.meta))
+            )
 
     async def run(self, done: dict[str, NodeRecord]) -> GraphOutcome:
         for node_id, prior in done.items():

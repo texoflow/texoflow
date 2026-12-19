@@ -1,0 +1,147 @@
+"""Shared helpers for the provider adapters (official SDKs behind one interface)."""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Iterable
+from typing import Any
+
+from texoflow.providers.base import ProviderError
+
+RETRYABLE_STATUS = frozenset({408, 409, 425, 429, 500, 502, 503, 504, 529})
+DEFAULT_MAX_TOKENS = 4096
+DEFAULT_URLS = {
+    "openai_compat": "https://api.openai.com/v1",
+    "anthropic": "https://api.anthropic.com",
+    "gemini": "https://generativelanguage.googleapis.com/",
+}
+"""Where each kind sends requests when texo.toml gives no base_url (its vendor's cloud)."""
+NO_KEY = "not-needed"
+"""Sent when no key is configured (local servers): never let an SDK read its own env vars."""
+
+
+def safe_client(
+    timeout_s: float, *, transport: Any = None, strip_headers: Iterable[str] = ()
+) -> Any:
+    """The HTTP client every adapter uses unless the app supplies its own.
+
+    The SDKs' own clients follow redirects (Anthropic and Gemini key headers survive a redirect
+    to another host) and read proxy and CA settings from the environment. This one does neither.
+    ``strip_headers`` are removed from every request (SDK headers taken from the environment).
+    """
+    import httpx2  # noqa: PLC0415 - comes with every provider SDK, not with the core package
+
+    names = tuple(strip_headers)
+
+    async def strip(request: Any) -> None:
+        for header in names:
+            request.headers.pop(header, None)
+
+    return httpx2.AsyncClient(
+        timeout=timeout_s,
+        follow_redirects=False,
+        trust_env=False,
+        transport=transport,
+        event_hooks={"request": [strip]} if names else None,
+    )
+
+
+def refuse_env_headers(variable: str, provider: str) -> None:
+    """The SDK would add headers from this variable to every request; Texo Flow does not."""
+    if os.environ.get(variable):
+        raise ProviderError(
+            f"{variable} is set; the {provider} SDK would add its headers to every request.",
+            f"Unset {variable}. Texo Flow never sends headers taken from the environment.",
+        )
+
+
+def missing_extra(kind: str, extra: str, package: str) -> ProviderError:
+    return ProviderError(
+        f"Provider kind '{kind}' needs the '{package}' package, which is not installed.",
+        f"Install it with: pip install 'texoflow[{extra}]'",
+    )
+
+
+def provider_error(exc: Exception, provider: str) -> ProviderError:
+    """An SDK exception as a ProviderError: what happened, whether a retry can help, no secrets.
+
+    Only the status code and the exception type are used; SDK messages can echo request details.
+    """
+    name = type(exc).__name__
+    status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+    if not isinstance(status, int):
+        status = None
+    timeout = "Timeout" in name or "DeadlineExceeded" in name
+    connection = "Connection" in name
+    if status in {401, 403}:
+        return ProviderError(
+            f"{provider} refused the API key ({status}).",
+            "Check the key, then store it again with: texo secrets set <name>",
+        )
+    if status == 404:
+        return ProviderError(
+            f"{provider} does not know this model, or the address is wrong (404).",
+            "Check the model name in texo.toml [models] and the provider's base_url.",
+        )
+    if status in {400, 422}:
+        return ProviderError(
+            f"{provider} rejected the request ({status}, {name}).",
+            "The model may not support tools or structured output; try another model.",
+        )
+    if timeout or connection or (status is not None and status in RETRYABLE_STATUS):
+        what = (
+            "timed out"
+            if timeout
+            else "could not be reached"
+            if connection
+            else f"answered {status}"
+        )
+        return ProviderError(
+            f"{provider} {what}.",
+            "Try again later; the node's retry setting does this automatically.",
+            retryable=True,
+        )
+    detail = f" ({status})" if status else ""
+    return ProviderError(
+        f"{provider} call failed: {name}{detail}.", "Try again, or check the provider."
+    )
+
+
+def parse_arguments(raw: str | None, tool: str) -> dict[str, Any]:
+    """Tool-call arguments sent as JSON text by the model."""
+    if not raw:
+        return {}
+    try:
+        value = json.loads(raw)
+    except (json.JSONDecodeError, RecursionError):
+        raise ProviderError(
+            f"The model sent arguments for tool '{tool}' that are not valid JSON.",
+            "This is usually a one-off; retry the node, or use a stronger model.",
+            retryable=True,
+        ) from None
+    if not isinstance(value, dict):
+        raise ProviderError(
+            f"The model sent arguments for tool '{tool}' that are not an object.",
+            "Retry the node, or use a stronger model.",
+            retryable=True,
+        )
+    return value
+
+
+def strict_compatible(schema: dict[str, Any]) -> bool:
+    """Whether OpenAI's strict mode accepts this schema.
+
+    Strict mode needs every object to list all its properties as required and to forbid extra
+    ones. Other schemas are still sent, unenforced, and checked by Texo Flow afterwards.
+    """
+    if schema.get("type") == "object":
+        properties = schema.get("properties", {})
+        if set(schema.get("required", [])) != set(properties):
+            return False
+        if schema.get("additionalProperties") is not False:
+            return False
+        return all(strict_compatible(p) for p in properties.values())
+    if schema.get("type") == "array" and isinstance(schema.get("items"), dict):
+        return strict_compatible(schema["items"])
+    return True

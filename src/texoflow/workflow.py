@@ -53,6 +53,7 @@ from texoflow.runtime.context import (
 from texoflow.runtime.executor import Executor
 from texoflow.runtime.schema import problems
 from texoflow.runtime.values import Scope, ensure_json, resolve
+from texoflow.security.redact import redact_value
 from texoflow.security.secrets import Secrets, SecretSource, source_from
 from texoflow.spec.flow import FlowSpec
 from texoflow.spec.nodes import OutputNode
@@ -248,7 +249,7 @@ class Workflow:
                 flow=self.name,
                 fingerprint=self.fingerprint,
                 status="running",
-                inputs=checked,
+                inputs=redact_value(checked),
                 started=now,
                 updated=now,
             )
@@ -400,7 +401,7 @@ class Workflow:
             elif pending:
                 status = "paused"
             else:
-                outputs = self._outputs(scope)
+                outputs = redact_value(self._outputs(scope))
         except RunError as exc:
             status, error = "failed", str(exc)
         except TimeoutError:
@@ -416,7 +417,7 @@ class Workflow:
                 flow=self.name,
                 fingerprint=self.fingerprint,
                 status=status,
-                inputs=inputs,
+                inputs=redact_value(inputs),  # a resumed run sees masked secrets, by design
                 outputs=outputs if status == "completed" else None,
                 cost_usd=budget.spent,
                 error=error,
@@ -485,6 +486,7 @@ def load(
     store: RunStore | None = None,
     checkpoints: bool = True,
     http_transport: Any = None,
+    provider_http_client: Any = None,
     on_event: EventCallback | None = None,
     approve: ApproveCallback | None = None,
 ) -> Workflow:
@@ -494,6 +496,8 @@ def load(
       provider names from ``texo.toml`` to providers.
     - ``tools`` maps tool names to Python functions (instead of importing them).
     - ``secrets`` is a mapping or function for secret values (default: the OS keychain).
+    - ``http_transport`` (httpx) is used by http nodes, ``provider_http_client`` (an
+      ``httpx2.AsyncClient``) by the provider SDKs; both exist for tests and proxies.
     - Runs are kept in ``.texo/runs.sqlite``; ``checkpoints=False`` keeps them in memory only.
     """
     file = Path(path)
@@ -506,13 +510,16 @@ def load(
         found = Project.load(Path(project))
     result = compile_document(doc, found)
     plan = result.raise_for_errors()
+    source = source_from(secrets, found.root)
     if store is None:
         store = SqliteStore(found.root / ".texo" / DB_NAME) if checkpoints else MemoryStore()
     runtime = Runtime(
         project=found,
-        providers=Providers(found, provider, providers),
+        providers=Providers(
+            found, provider, providers, secret_source=source, http_client=provider_http_client
+        ),
         tools=Tools(found, tools),
-        secret_source=source_from(secrets),
+        secret_source=source,
         store=store,
         http_transport=http_transport,
         on_event=on_event,

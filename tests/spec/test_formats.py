@@ -238,7 +238,7 @@ def test_size_limit(tmp_path: Path) -> None:
     with pytest.raises(SpecError) as exc:
         load_flow(path)
     assert "the limit is" in exc.value.message
-    with pytest.raises(SpecError, match="larger than 1 MiB"):
+    with pytest.raises(SpecError, match="larger than 256 KiB"):
         parse_yaml("a: " + "x" * (MAX_FILE_BYTES + 1))
 
 
@@ -263,7 +263,7 @@ def test_utf8_bom_is_accepted(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        "a: " + "[" * 5000 + "]" * 5000 + "\n",
+        "a: " + "[" * 120_000 + "]" * 120_000 + "\n",  # close to the size limit
         "".join(f"{'  ' * i}k{i}:\n" for i in range(80)) + "  " * 80 + "v: 1\n",
     ],
     ids=["brackets", "indentation"],
@@ -274,7 +274,9 @@ def test_deep_nesting_is_rejected_quickly(text: str) -> None:
     start = time.perf_counter()
     with pytest.raises(SpecError, match="nested more than 64 levels"):
         parse_yaml(text)
-    assert time.perf_counter() - start < 1.0
+    # The scanner reads ahead a fixed amount (about 0.5 s plain, more under coverage tracing);
+    # an input near the size limit must still stop early, so growth with size would fail here.
+    assert time.perf_counter() - start < 5.0
 
 
 def test_brackets_inside_quotes_and_comments_do_not_count() -> None:

@@ -26,7 +26,13 @@ from pydantic_core import ErrorDetails
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.error import MarkedYAMLError, YAMLError
-from ruamel.yaml.events import AliasEvent, CollectionStartEvent, NodeEvent, ScalarEvent
+from ruamel.yaml.events import (
+    AliasEvent,
+    CollectionEndEvent,
+    CollectionStartEvent,
+    NodeEvent,
+    ScalarEvent,
+)
 
 from texoflow.errors import Diagnostic, SpecError
 from texoflow.spec.agent import AgentSpec
@@ -34,7 +40,7 @@ from texoflow.spec.flow import FlowSpec
 from texoflow.spec.layout import Layout
 from texoflow.spec.nodes import NODE_CLASSES
 
-MAX_FILE_BYTES = 1_048_576
+MAX_FILE_BYTES = 262_144  # 256 KiB: far beyond any real flow
 MAX_NESTING = 64
 FLOW_SUFFIX = ".flow.yaml"
 AGENT_SUFFIX = ".agent.yaml"
@@ -97,10 +103,24 @@ def read_text(path: Path) -> str:
 
 
 def _reject_unsafe_constructs(loader: YAML, text: str, file: Path | None) -> None:
-    """Fail on anchors, aliases and explicit tags before anything is constructed."""
+    """Fail on anchors, aliases, tags and deep nesting before anything is constructed.
+
+    Events are read lazily, so a document that nests too deeply is stopped as soon as it
+    passes the limit, before the parser has to work through the rest of it.
+    """
+    depth = 0
     for event in loader.parse(io.StringIO(text)):
         problem = None
-        if isinstance(event, AliasEvent) or (
+        if isinstance(event, CollectionStartEvent):
+            depth += 1
+        elif isinstance(event, CollectionEndEvent):
+            depth -= 1
+        if depth > MAX_NESTING:
+            problem = (
+                f"The file is nested more than {MAX_NESTING} levels deep.",
+                "Flatten the structure.",
+            )
+        elif isinstance(event, AliasEvent) or (
             isinstance(event, NodeEvent) and event.anchor is not None
         ):
             problem = (
@@ -114,38 +134,8 @@ def _reject_unsafe_constructs(loader: YAML, text: str, file: Path | None) -> Non
             )
         if problem is not None:
             line = event.start_mark.line + 1 if event.start_mark else None
-            raise SpecError(
-                [Diagnostic(problem[0], problem[1], file=file, line=line, code="unsafe_yaml")]
-            )
-
-
-def _nesting_depth(text: str) -> int:
-    """Deepest bracket or indentation nesting, found without parsing.
-
-    Very deep documents make the YAML parser slow (seconds for a few KB), so they are
-    rejected before parsing.
-    """
-    deepest = depth = 0
-    quote: str | None = None
-    for line in text.splitlines():
-        stripped = line.lstrip(" ")
-        if stripped and not stripped.startswith("#"):
-            deepest = max(deepest, (len(line) - len(stripped)) // 2)
-        for char in line:
-            if quote is not None:
-                if char == quote:
-                    quote = None
-            elif char in "'\"":
-                quote = char
-            elif char == "#":
-                break
-            elif char in "[{":
-                depth += 1
-                deepest = max(deepest, depth)
-            elif char in "]}":
-                depth = max(depth - 1, 0)
-        quote = None if quote == "'" else quote
-    return deepest
+            code = "too_deep" if depth > MAX_NESTING else "unsafe_yaml"
+            raise SpecError([Diagnostic(problem[0], problem[1], file=file, line=line, code=code)])
 
 
 def parse_yaml(text: str, file: Path | None = None) -> CommentedMap:
@@ -154,18 +144,10 @@ def parse_yaml(text: str, file: Path | None = None) -> CommentedMap:
         raise SpecError(
             [
                 Diagnostic(
-                    "Document is larger than 1 MiB.", "Split it up.", file=file, code="too_large"
-                )
-            ]
-        )
-    if _nesting_depth(text) > MAX_NESTING:
-        raise SpecError(
-            [
-                Diagnostic(
-                    f"The file is nested more than {MAX_NESTING} levels deep.",
-                    "Flatten the structure.",
+                    f"Document is larger than {MAX_FILE_BYTES // 1024} KiB.",
+                    "Split it up.",
                     file=file,
-                    code="too_deep",
+                    code="too_large",
                 )
             ]
         )

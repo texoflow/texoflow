@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import Field, field_validator
 
-from texoflow.spec.common import Identifier, Limits, Permissions, SpecModel
+from texoflow.spec.common import MAX_EDGES, MAX_NODES, Identifier, Limits, Permissions, SpecModel
 from texoflow.spec.fields import FieldSpec, OutputSpec
 from texoflow.spec.nodes import Edge, Node
 
@@ -21,8 +21,8 @@ class FlowSpec(SpecModel):
     description: str | None = None
     inputs: dict[Identifier, FieldSpec] = Field(default_factory=dict)
     outputs: dict[Identifier, OutputSpec] = Field(default_factory=dict)
-    nodes: dict[Identifier, Node] = Field(min_length=1)
-    edges: list[Edge] = Field(default_factory=list)
+    nodes: dict[Identifier, Node] = Field(min_length=1, max_length=MAX_NODES)
+    edges: list[Edge] = Field(default_factory=list, max_length=MAX_EDGES)
     limits: Limits = Field(default_factory=Limits)
     permissions: Permissions = Field(default_factory=Permissions)
     accept_risk: dict[Literal["trifecta"], str] | None = None

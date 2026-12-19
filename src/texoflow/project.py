@@ -17,21 +17,28 @@ from pydantic import Field, ValidationError, field_validator
 
 from texoflow.errors import Diagnostic, SpecError
 from texoflow.spec.agent import AgentSpec
-from texoflow.spec.common import Identifier, SpecModel
+from texoflow.spec.common import Identifier, SpecModel, check_secret_name
 from texoflow.spec.fields import FieldSpec
 from texoflow.spec.yamlio import AGENT_SUFFIX, Document, load_agent, read_text
 
 CONFIG_NAME = "texo.toml"
-SECRET_PREFIX = "secret:"  # noqa: S105  # nosec B105 - a prefix for secret names, not a secret
-_SECRET_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+# A prefix that marks a secret name in texo.toml, not a secret value.
+SECRET_PREFIX = "secret:"  # noqa: S105  # nosec B105
+_DEVICE_NAMES = frozenset(
+    {"con", "prn", "aux", "nul", "conin$", "conout$", "clock$"}
+    | {f"{p}{n}" for p in ("com", "lpt") for n in [*"123456789", "¹", "²", "³"]}
+)
 _FUNCTION_RE = re.compile(r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$")
 _MODEL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*:\S+$")
 
 
-def check_secret_name(name: str) -> str:
-    if not _SECRET_NAME_RE.match(name):
-        raise ValueError(f"secret name '{name}' may use letters, digits, '_', '-' and '.' only")
-    return name
+def _safe_part(part: str) -> bool:
+    """One path segment that is safe on every OS (Windows rules included)."""
+    if part in {"", "."}:
+        return True
+    if ":" in part or part != part.rstrip(". ") or any(ord(c) < 32 for c in part):
+        return False
+    return part.split(".", 1)[0].lower() not in _DEVICE_NAMES
 
 
 class ProviderConfig(SpecModel):
@@ -197,9 +204,16 @@ class Project:
         return ModelRef(provider=provider, model=model, alias=alias)
 
     def resolve_path(self, relative: str) -> Path | None:
-        """A project-relative path, or None if it would leave the project folder."""
+        """A project-relative path, or None if it would leave the project folder.
+
+        Refused on every OS, so a project behaves the same on Windows: absolute, drive and
+        UNC paths, ``:`` (alternate data streams), device names such as ``NUL`` or
+        ``COM1.txt``, control characters, and segments ending in a dot or space.
+        """
         candidate = Path(relative)
-        if candidate.is_absolute() or candidate.drive:
+        if candidate.is_absolute() or candidate.drive or relative.startswith(("/", "\\")):
+            return None
+        if not all(_safe_part(part) for part in relative.replace("\\", "/").split("/")):
             return None
         resolved = (self.root / candidate).resolve()
         return resolved if resolved.is_relative_to(self.root.resolve()) else None
@@ -210,7 +224,18 @@ class Project:
             found: dict[str, Document[AgentSpec]] = {}
             folder = self.root / "agents"
             problems: list[Diagnostic] = []
+            root = self.root.resolve()
             for path in sorted(folder.glob(f"*{AGENT_SUFFIX}")) if folder.is_dir() else []:
+                if not path.resolve().is_relative_to(root):
+                    problems.append(
+                        Diagnostic(
+                            f"Agent file {path.name} links to a file outside the project.",
+                            "Copy the agent file into agents/ instead of linking to it.",
+                            file=path,
+                            code="path_outside",
+                        )
+                    )
+                    continue
                 try:
                     doc = load_agent(path)
                 except SpecError as exc:

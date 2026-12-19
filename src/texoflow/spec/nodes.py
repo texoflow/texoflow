@@ -8,10 +8,20 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from texoflow.spec.agent import AgentBody
-from texoflow.spec.common import Identifier, InputValue, Limits, Retry, SpecModel
+from texoflow.spec.common import (
+    MAX_EDGES,
+    MAX_NODES,
+    Identifier,
+    InputValue,
+    Limits,
+    Retry,
+    SecretName,
+    SpecModel,
+    looks_like_key,
+)
 from texoflow.spec.fields import FieldSpec
 
 Edge = tuple[Identifier, Identifier]
@@ -75,8 +85,8 @@ class LoopNode(NodeBase):
     input: InputValue = None
     max_rounds: int = Field(ge=1, le=50)
     until: str | None = None
-    nodes: dict[Identifier, Node] = Field(min_length=1)
-    edges: list[Edge] = Field(default_factory=list)
+    nodes: dict[Identifier, Node] = Field(min_length=1, max_length=MAX_NODES)
+    edges: list[Edge] = Field(default_factory=list, max_length=MAX_EDGES)
 
 
 class LlmNode(NodeBase):
@@ -84,7 +94,7 @@ class LlmNode(NodeBase):
 
     type: Literal["llm"]
     model: str = Field(min_length=1)
-    prompt: str = Field(min_length=1)
+    prompt: str = Field(min_length=1, max_length=100_000)
     system: str | None = None
     input: InputValue = None
     output_schema: dict[str, FieldSpec] | None = None
@@ -103,7 +113,7 @@ class ToolNode(NodeBase):
 class HttpAuth(SpecModel):
     """Attach a stored secret to the request without it ever appearing in the file."""
 
-    secret: str = Field(min_length=1)
+    secret: SecretName
     scheme: Literal["bearer", "header"] = "bearer"
     header: str = "Authorization"
 
@@ -120,6 +130,24 @@ class HttpNode(NodeBase):
     auth: HttpAuth | None = None
     response: Literal["json", "text"] = "json"
     max_bytes: int = Field(default=1_000_000, ge=1, le=50_000_000)
+
+    @field_validator("headers")
+    @classmethod
+    def _no_credentials(cls, value: dict[str, str] | None) -> dict[str, str] | None:
+        for name, header in (value or {}).items():
+            lowered = name.lower()
+            sensitive = lowered in _CREDENTIAL_HEADERS or any(
+                word in lowered for word in ("key", "token", "secret", "password")
+            )
+            if sensitive or looks_like_key(header):
+                raise ValueError(
+                    f"header '{name}' looks like it holds a credential; never put keys in files. "
+                    f"Use auth: {{secret: <name>, scheme: header, header: {name}}}"
+                )
+        return value
+
+
+_CREDENTIAL_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie"})
 
 
 class BranchCase(SpecModel):
@@ -150,7 +178,7 @@ class TransformNode(NodeBase):
 
     type: Literal["transform"]
     input: InputValue = None
-    template: str | None = None
+    template: str | None = Field(default=None, max_length=20_000)
     set: InputValue = None
 
     @model_validator(mode="after")

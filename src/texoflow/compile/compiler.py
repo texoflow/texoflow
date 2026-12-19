@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import difflib
+import heapq
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -53,6 +54,14 @@ from texoflow.spec.nodes import (
 from texoflow.spec.yamlio import Document, line_of
 
 _FILE_SUFFIXES = (".md", ".txt")
+MAX_DIAGNOSTICS = 200
+
+
+class _TooManyProblemsError(Exception):
+    """Stops compiling once MAX_DIAGNOSTICS problems are found (bounds the work done)."""
+
+
+_MAX_SUGGESTION_OPTIONS = 500
 DEFAULT_ROUTER_MODEL = "fast"
 _HTTP_OUTPUT = object_of(
     {
@@ -110,7 +119,10 @@ class _Scope:
 
 
 def _suggest(word: str, options: Iterable[str]) -> str:
-    match = difflib.get_close_matches(word, list(options), n=1, cutoff=0.6)
+    choices = list(options)
+    if len(choices) > _MAX_SUGGESTION_OPTIONS:
+        return ""
+    match = difflib.get_close_matches(word, choices, n=1, cutoff=0.6)
     return f" Did you mean '{match[0]}'?" if match else ""
 
 
@@ -151,6 +163,16 @@ class _Compiler:
         node: str | None = None,
         severity: Severity = "error",
     ) -> None:
+        if len(self.diagnostics) >= MAX_DIAGNOSTICS:
+            self.diagnostics.append(
+                Diagnostic(
+                    f"Stopped after {MAX_DIAGNOSTICS} problems.",
+                    "Fix these first, then check again.",
+                    code="too_many",
+                    file=self.file,
+                )
+            )
+            raise _TooManyProblemsError
         line = line_of(self.tree, loc)[0] if self.tree is not None and loc else None
         self.diagnostics.append(
             Diagnostic(
@@ -183,21 +205,22 @@ class _Compiler:
                 )
             if bad:
                 continue
-            if dst not in succs[src]:
+            if src not in scope.preds[dst]:  # set lookup: duplicate edges are ignored
                 succs[src].append(dst)
                 scope.preds[dst].add(src)
         position = {n: i for i, n in enumerate(scope.ids)}
         indegree = {n: len(scope.preds[n]) for n in scope.ids}
-        ready = sorted((n for n in scope.ids if indegree[n] == 0), key=position.__getitem__)
+        # Kahn's algorithm with a heap: ties keep the order nodes appear in the file.
+        ready = [(position[n], n) for n in scope.ids if indegree[n] == 0]
+        heapq.heapify(ready)
         order: list[str] = []
         while ready:
-            current = ready.pop(0)
+            _, current = heapq.heappop(ready)
             order.append(current)
             for nxt in succs[current]:
                 indegree[nxt] -= 1
                 if indegree[nxt] == 0:
-                    ready.append(nxt)
-                    ready.sort(key=position.__getitem__)
+                    heapq.heappush(ready, (position[nxt], nxt))
         if len(order) != len(scope.ids):
             cycle = self._find_cycle(scope.preds, {n for n in scope.ids if n not in order})
             first = min(range(len(cycle) - 1), key=lambda i: position[cycle[i]])
@@ -938,6 +961,14 @@ class _Compiler:
 
         try:
             SandboxedEnvironment(autoescape=False).parse(template)
+        except (RecursionError, MemoryError):
+            self.report(
+                "bad_template",
+                f"Transform '{name}' template is nested too deeply to read.",
+                "Simplify the template.",
+                (*scope.loc, name, "template"),
+                name,
+            )
         except TemplateSyntaxError as exc:
             self.report(
                 "bad_template",
@@ -964,6 +995,12 @@ class _Compiler:
         return Plan(name=name, nodes=plan_nodes, order=order)
 
     def run(self) -> CompileResult:
+        try:
+            return self._run()
+        except _TooManyProblemsError:
+            return CompileResult(None, self.diagnostics)
+
+    def _run(self) -> CompileResult:
         flow = self.flow
         scope = _Scope(loc=("nodes",), ids=list(flow.nodes))
         plan = self.compile_graph(scope, flow.nodes, flow.edges, flow.name)

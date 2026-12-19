@@ -10,6 +10,29 @@ from typing import Annotated, Any
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 MAX_ID_LENGTH = 64
+MAX_NODES = 500
+"""Nodes per graph (a flow or a loop body). Far beyond real flows; keeps checks fast."""
+MAX_EDGES = 2_000
+_SECRET_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+_KEY_PREFIXES = (
+    "sk-",
+    "sk_",
+    "pk_live",
+    "rk_live",
+    "ghp_",
+    "gho_",
+    "ghs_",
+    "github_pat_",
+    "glpat-",
+    "xoxb-",
+    "xoxp-",
+    "AKIA",
+    "AIza",
+    "ya29.",
+    "hf_",
+    "gsk_",
+    "r8_",
+)
 RESERVED_NAMES = frozenset({"inputs", "item", "loop", "true", "false", "null", "none"})
 _ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 _REF_RE = re.compile(r"^\$([A-Za-z][A-Za-z0-9_]*)((?:\.[A-Za-z0-9_]+)*)$")
@@ -23,6 +46,7 @@ class SpecModel(BaseModel):
         populate_by_name=True,
         validate_assignment=True,
         str_strip_whitespace=False,
+        hide_input_in_errors=True,  # never echo a value (it might be a pasted key) in errors
     )
 
 
@@ -40,6 +64,39 @@ def check_identifier(value: str, what: str = "id") -> str:
 
 
 Identifier = Annotated[str, AfterValidator(check_identifier)]
+
+
+def looks_like_key(value: str) -> bool:
+    """Whether text looks like an API key or token rather than a name."""
+    text = value.strip()
+    if text.startswith(_KEY_PREFIXES):
+        return True
+    classes = sum(
+        (
+            any(c.islower() for c in text),
+            any(c.isupper() for c in text),
+            any(c.isdigit() for c in text),
+        )
+    )
+    return len(text) >= 32 and " " not in text and classes == 3
+
+
+def check_secret_name(name: str) -> str:
+    """Validate the name of a stored secret. Never repeats the value in the error."""
+    if looks_like_key(name):
+        raise ValueError(
+            "this looks like an API key, not a secret name; never put keys in files. "
+            "Store it with 'texo secrets set <name>' and use the name here"
+        )
+    if not _SECRET_NAME_RE.match(name):
+        raise ValueError(
+            f"secret name is invalid ({len(name)} characters); use up to 64 letters, digits, "
+            "'_', '-' or '.'"
+        )
+    return name
+
+
+SecretName = Annotated[str, AfterValidator(check_secret_name)]
 
 
 @dataclass(frozen=True)
@@ -118,7 +175,7 @@ class Permissions(SpecModel):
 
     network: list[str] = Field(default_factory=list)
     files: FilePermissions = Field(default_factory=FilePermissions)
-    secrets: list[str] = Field(default_factory=list)
+    secrets: list[SecretName] = Field(default_factory=list)
 
 
 class Retry(SpecModel):

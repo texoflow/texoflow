@@ -1,0 +1,141 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "texoflow"
+dynamic = ["version"]
+description = "Weave AI agents into secure, auditable workflows, on a canvas or in code, inside your own project."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "Texo Flow maintainers" }]
+keywords = ["agents", "llm", "workflow", "orchestration", "security"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Libraries",
+    "Typing :: Typed",
+]
+dependencies = [
+    "pydantic>=2.9",
+    "ruamel.yaml>=0.18.6",
+    "httpx>=0.27",
+    "keyring>=25",
+    "typer>=0.12",
+    "rich>=13.7",
+    "jinja2>=3.1.5",
+]
+
+[project.optional-dependencies]
+openai = ["openai>=1.50"]
+anthropic = ["anthropic>=0.40"]
+gemini = ["google-genai>=1.0"]
+studio = ["starlette>=0.41", "uvicorn>=0.32", "watchfiles>=1.0"]
+
+[project.scripts]
+texo = "texoflow.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=6.0",
+    "hypothesis>=6.115",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "bandit>=1.8",
+    "pip-audit>=2.7",
+    "playwright>=1.49",
+    "build>=1.2",
+    "twine>=6.0",
+]
+
+[tool.uv]
+default-groups = ["dev"]
+
+[tool.hatch.version]
+path = "src/texoflow/_version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/texoflow"]
+# The built Studio frontend is git-ignored but must ship in the wheel.
+artifacts = ["src/texoflow/studio/static/**"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/texoflow", "LICENSE", "README.md", "pyproject.toml"]
+artifacts = ["src/texoflow/studio/static/**"]
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+# Markdown is excluded so prose docs (SPEC.md, the brief) are never reformatted.
+extend-exclude = ["frontend", "src/texoflow/studio/static", "*.md"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", "I", "B", "UP", "S", "C4", "SIM", "RUF", "PT", "N",
+    "ANN", "PL", "TRY", "BLE", "A", "PTH", "ERA", "T20", "DTZ", "LOG", "G",
+]
+ignore = [
+    "TRY003",   # long messages are deliberate: errors must say how to fix the problem
+    "PLR0913",  # explicit keyword arguments are clearer than option objects here
+    "PLR2004",  # magic-value comparisons are fine in small, typed code
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "ANN", "PLR2004", "S105", "S106", "PLC0415"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["typer.Option", "typer.Argument"]
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src"]
+plugins = ["pydantic.mypy"]
+warn_unreachable = true
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "live: calls a real provider; runs only when TEXO_LIVE=1",
+    "e2e: drives the Studio in a browser with Playwright",
+]
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["texoflow"]
+branch = true
+omit = ["*/texoflow/studio/static/*"]
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "@overload"]
+
+# ---------------------------------------------------------------- bandit
+[tool.bandit]
+exclude_dirs = ["tests", "frontend"]

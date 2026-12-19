@@ -1,0 +1,6 @@
+# Keep LF everywhere: YAML round-trip tests compare bytes.
+* text=auto eol=lf
+*.png binary
+*.woff2 binary
+*.ttf binary
+*.docx binary

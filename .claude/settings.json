@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "deny": ["Read(./.env)", "Read(./.env.*)", "Read(./secrets/**)"],
+    "ask": ["Bash(git push *)", "Bash(uv publish *)", "Bash(twine *)"]
+  },
+  "hooks": {
+    "Stop": [
+      { "hooks": [
+        { "type": "command", "command": "bash scripts/stop-hook.sh" }
+      ] }
+    ]
+  }
+}

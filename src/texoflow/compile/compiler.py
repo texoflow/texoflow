@@ -200,6 +200,8 @@ class _Compiler:
                     ready.sort(key=position.__getitem__)
         if len(order) != len(scope.ids):
             cycle = self._find_cycle(scope.preds, {n for n in scope.ids if n not in order})
+            first = min(range(len(cycle) - 1), key=lambda i: position[cycle[i]])
+            cycle = [*cycle[first:-1], *cycle[:first], cycle[first]]
             self.report(
                 "cycle",
                 f"Edges form a cycle: {' → '.join(cycle)}.",

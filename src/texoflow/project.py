@@ -22,7 +22,7 @@ from texoflow.spec.fields import FieldSpec
 from texoflow.spec.yamlio import AGENT_SUFFIX, Document, load_agent, read_text
 
 CONFIG_NAME = "texo.toml"
-SECRET_PREFIX = "secret:"  # noqa: S105 - a prefix for secret names, not a secret
+SECRET_PREFIX = "secret:"  # noqa: S105  # nosec B105 - a prefix for secret names, not a secret
 _SECRET_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _FUNCTION_RE = re.compile(r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$")
 _MODEL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*:\S+$")

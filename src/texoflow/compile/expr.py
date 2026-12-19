@@ -62,28 +62,45 @@ class Expr:
     """Every value used: (root name, field path), e.g. ("classify", ("category",))."""
 
 
-def _strip_dollars(source: str) -> str:
-    """Drop the optional ``$`` before names, leaving string literals untouched."""
+def _normalise(source: str) -> str:
+    """Make reference syntax valid Python, leaving string literals untouched.
+
+    - drops the optional ``$`` before names: ``$classify.urgent`` → ``classify.urgent``
+    - turns numeric fields into indexes: ``$review.sources.0`` → ``review.sources[0]``
+    """
     out: list[str] = []
     quote: str | None = None
+    in_name = False
     i = 0
     while i < len(source):
         char = source[i]
+        nxt = source[i + 1] if i + 1 < len(source) else ""
         if quote is not None:
             out.append(char)
-            if char == "\\" and i + 1 < len(source):
-                out.append(source[i + 1])
+            if char == "\\" and nxt:
+                out.append(nxt)
                 i += 1
             elif char == quote:
                 quote = None
         elif char in "'\"":
             quote = char
+            in_name = False
             out.append(char)
         elif char == "$":
-            nxt = source[i + 1] if i + 1 < len(source) else ""
             if not (nxt.isascii() and nxt.isalpha()):
                 raise ExprError(f"Unexpected '$' in expression: {source!r}.", _FIX, code="expr")
+        elif char == "." and nxt.isdigit() and (in_name or (out and out[-1] == "]")):
+            j = i + 1
+            while j < len(source) and source[j].isdigit():
+                j += 1
+            out.append(f"[{source[i + 1 : j]}]")
+            i = j
+            continue
         else:
+            if char.isalpha() or char == "_":
+                in_name = True
+            elif not char.isdigit():
+                in_name = False
             out.append(char)
         i += 1
     return "".join(out)
@@ -167,7 +184,7 @@ def parse_expr(source: str) -> Expr:
             "Split it across several branch cases.",
             code="expr",
         )
-    text = _strip_dollars(source)
+    text = _normalise(source)
     try:
         tree = ast.parse(text.strip(), mode="eval")
     except (SyntaxError, ValueError, RecursionError, MemoryError):
@@ -221,7 +238,15 @@ def _compare(  # noqa: PLR0911 - one return per comparison operator
             raise ExprError(
                 f"'in' text needs text on the left in {expr.source!r}.", "", code="expr_eval"
             )
-        found = left in right
+        try:
+            found = left in right
+        except TypeError:  # e.g. looking for a mapping among mapping keys
+            raise ExprError(
+                f"Cannot look for a {type(left).__name__} in a {type(right).__name__} in "
+                f"{expr.source!r}.",
+                "Look for text or a number.",
+                code="expr_eval",
+            ) from None
         return found if isinstance(op, ast.In) else not found
     if not (
         (_number(left) and _number(right)) or (isinstance(left, str) and isinstance(right, str))

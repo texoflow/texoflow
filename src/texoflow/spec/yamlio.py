@@ -35,6 +35,7 @@ from texoflow.spec.layout import Layout
 from texoflow.spec.nodes import NODE_CLASSES
 
 MAX_FILE_BYTES = 1_048_576
+MAX_NESTING = 64
 FLOW_SUFFIX = ".flow.yaml"
 AGENT_SUFFIX = ".agent.yaml"
 LAYOUT_SUFFIX = ".layout.json"
@@ -118,6 +119,35 @@ def _reject_unsafe_constructs(loader: YAML, text: str, file: Path | None) -> Non
             )
 
 
+def _nesting_depth(text: str) -> int:
+    """Deepest bracket or indentation nesting, found without parsing.
+
+    Very deep documents make the YAML parser slow (seconds for a few KB), so they are
+    rejected before parsing.
+    """
+    deepest = depth = 0
+    quote: str | None = None
+    for line in text.splitlines():
+        stripped = line.lstrip(" ")
+        if stripped and not stripped.startswith("#"):
+            deepest = max(deepest, (len(line) - len(stripped)) // 2)
+        for char in line:
+            if quote is not None:
+                if char == quote:
+                    quote = None
+            elif char in "'\"":
+                quote = char
+            elif char == "#":
+                break
+            elif char in "[{":
+                depth += 1
+                deepest = max(deepest, depth)
+            elif char in "]}":
+                depth = max(depth - 1, 0)
+        quote = None if quote == "'" else quote
+    return deepest
+
+
 def parse_yaml(text: str, file: Path | None = None) -> CommentedMap:
     """Parse YAML text into a round-trip tree; the document must be a mapping."""
     if len(text.encode("utf-8")) > MAX_FILE_BYTES:
@@ -125,6 +155,17 @@ def parse_yaml(text: str, file: Path | None = None) -> CommentedMap:
             [
                 Diagnostic(
                     "Document is larger than 1 MiB.", "Split it up.", file=file, code="too_large"
+                )
+            ]
+        )
+    if _nesting_depth(text) > MAX_NESTING:
+        raise SpecError(
+            [
+                Diagnostic(
+                    f"The file is nested more than {MAX_NESTING} levels deep.",
+                    "Flatten the structure.",
+                    file=file,
+                    code="too_deep",
                 )
             ]
         )
@@ -137,10 +178,10 @@ def parse_yaml(text: str, file: Path | None = None) -> CommentedMap:
     except MarkedYAMLError as exc:
         mark = exc.problem_mark or exc.context_mark
         line = mark.line + 1 if mark is not None else None
-        what = (exc.problem or exc.context or "invalid YAML").strip()
+        what = (exc.problem or exc.context or "invalid YAML").strip().rstrip(".")
         fix = "Check indentation and quoting near this line."
         if "duplicate key" in str(exc).lower():
-            what, fix = "A key appears twice in the same mapping.", "Remove one of them."
+            what, fix = "A key appears twice in the same mapping", "Remove one of them."
         raise SpecError(
             [Diagnostic(f"Invalid YAML: {what}.", fix, file=file, line=line, code="yaml_syntax")]
         ) from None
@@ -173,7 +214,7 @@ def parse_yaml(text: str, file: Path | None = None) -> CommentedMap:
 def to_plain(value: Any) -> Any:  # noqa: PLR0911 - one return per plain type
     """Convert a round-trip tree into plain dicts, lists, str, int, float, bool, None."""
     if isinstance(value, Mapping):
-        return {str(k): to_plain(v) for k, v in value.items()}
+        return {_text(str(k)): to_plain(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [to_plain(v) for v in value]
     if isinstance(value, bool) or value is None:
@@ -185,7 +226,17 @@ def to_plain(value: Any) -> Any:  # noqa: PLR0911 - one return per plain type
         return float(value)
     if isinstance(value, dt.date | dt.datetime):
         return value.isoformat()
-    return str(value)
+    return _text(str(value))
+
+
+def _text(value: str) -> str:
+    """Join surrogate pairs (YAML/JSON escapes like "\\ud83d\\ude00"); refuse lone halves."""
+    if not any("\ud800" <= char <= "\udfff" for char in value):
+        return value
+    joined = value.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    if "\ufffd" in joined and "\ufffd" not in value:
+        raise UnicodeError("text contains an invalid character (a lone surrogate)")
+    return joined
 
 
 # ------------------------------------------------------------- validation
@@ -303,6 +354,17 @@ def validate(model: type[M], tree: Any, file: Path | None = None) -> M:
     """Validate a parsed tree against a file model, with plain-language errors."""
     try:
         return model.model_validate(to_plain(tree))
+    except UnicodeError:
+        raise SpecError(
+            [
+                Diagnostic(
+                    "The file contains an invalid character.",
+                    "Remove escaped characters such as \\ud800 that do not form a valid pair.",
+                    file=file,
+                    code="encoding",
+                )
+            ]
+        ) from None
     except ValidationError as exc:
         raise SpecError([_diagnostic(e, tree, file) for e in exc.errors()]) from None
 

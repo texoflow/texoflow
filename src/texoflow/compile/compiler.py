@@ -631,6 +631,7 @@ class _Compiler:
                     name,
                 )
             data["tools"] = [t for t in spec.tools if t in base.tools]
+            self._check_delegated_tools(base, set(data["tools"]), name, scope, label)
         if spec.limits is not None:
             data["limits"] = self._tighter_limits(
                 base.limits, spec.limits, name, scope
@@ -640,6 +641,32 @@ class _Compiler:
         pn.agent = AgentBody.model_validate(data)
         pn.model = self.project.resolve_model(pn.agent.model)
         pn.output_type = pn.agent.output_type()
+
+    def _check_delegated_tools(
+        self, base: AgentBody, allowed: set[str], name: str, scope: _Scope, label: str
+    ) -> None:
+        """A node that narrows an agent's tools must not leave them reachable via delegates."""
+        reachable: dict[str, str] = {}
+        stack, seen = list(base.delegates), set()
+        while stack:
+            agent_id = stack.pop()
+            agent = self.library.get(agent_id)
+            if agent is None or agent_id in seen:
+                continue
+            seen.add(agent_id)
+            for tool in agent.tools:
+                reachable.setdefault(tool, agent_id)
+            stack.extend(agent.delegates)
+        for tool, via in sorted(reachable.items()):
+            if tool not in allowed:
+                self.report(
+                    "tool_via_delegate",
+                    f"Node '{name}' removes tool '{tool}' from {label}, but its delegate "
+                    f"'{via}' can still use it.",
+                    f"Allow '{tool}' on this node, or use an agent without that delegate.",
+                    (*scope.loc, name, "tools"),
+                    name,
+                )
 
     def _tighter_limits(self, base: Limits, override: Limits, name: str, scope: _Scope) -> Limits:
         merged = base.model_dump()
@@ -747,6 +774,14 @@ class _Compiler:
     def approval_node(
         self, name: str, spec: HumanApprovalNode, scope: _Scope, pn: PlanNode
     ) -> None:
+        if scope.loop_input is not False or scope.item is not False:
+            self.report(
+                "approval_nested",
+                f"Approval node '{name}' is inside a loop or map, where a run cannot pause.",
+                "Move the human_approval node after the loop or map.",
+                (*scope.loc, name),
+                name,
+            )
         value = self.value_type(spec.input, name, scope, f"node '{name}' input")
         pn.output_type = object_of(
             {
@@ -827,6 +862,14 @@ class _Compiler:
                 "bad_url",
                 f"HTTP node '{name}' url must start with https://.",
                 "Write the full address, e.g. https://api.example.com/items.",
+                loc,
+                name,
+            )
+        elif spec.url.startswith("http://") and spec.auth is not None:
+            self.report(
+                "insecure_secret",
+                f"HTTP node '{name}' would send secret '{spec.auth.secret}' over plain http://.",
+                "Use https://, so the key cannot be read on the way.",
                 loc,
                 name,
             )

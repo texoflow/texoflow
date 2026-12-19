@@ -32,7 +32,7 @@ dependencies = [
     "keyring>=25",
     "typer>=0.12",
     "rich>=13.7",
-    "jinja2>=3.1.5",
+    "jinja2>=3.1.6",  # 3.1.6 fixes a sandbox escape (CVE-2025-27516)
 ]
 
 [project.optional-dependencies]

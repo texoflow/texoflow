@@ -28,6 +28,14 @@ _DEVICE_NAMES = frozenset(
     {"con", "prn", "aux", "nul", "conin$", "conout$", "clock$"}
     | {f"{p}{n}" for p in ("com", "lpt") for n in [*"123456789", "¹", "²", "³"]}
 )
+_FORBIDDEN_TOOL_MODULES = frozenset(
+    {
+        "builtins", "os", "posix", "nt", "sys", "subprocess", "importlib", "shutil", "pickle",
+        "marshal", "shelve", "ctypes", "code", "codeop", "runpy", "pty", "socket", "platform",
+        "inspect", "gc", "types", "operator", "functools", "multiprocessing", "threading",
+        "asyncio", "signal", "texoflow",
+    }
+)  # fmt: skip
 _FUNCTION_RE = re.compile(r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$")
 _MODEL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*:\S+$")
 
@@ -88,6 +96,15 @@ class ToolConfig(SpecModel):
     def _import_path(cls, value: str) -> str:
         if not _FUNCTION_RE.match(value):
             raise ValueError(f"function '{value}' must look like 'package.module:function'")
+        module, function = value.split(":", 1)
+        top = module.split(".", 1)[0]
+        if top in _FORBIDDEN_TOOL_MODULES or any(p.startswith("_") for p in module.split(".")):
+            raise ValueError(
+                f"function '{value}' points into '{top}', which could run any code; "
+                "write the tool as a function in your project, e.g. tools.py:search"
+            )
+        if function.startswith("_"):
+            raise ValueError(f"function '{value}' names a private function; use a public one")
         return value
 
 

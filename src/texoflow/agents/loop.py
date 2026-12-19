@@ -1,0 +1,276 @@
+"""The agent tool loop: the model picks tools until it gives a final answer.
+
+Every loop is capped: ``max_steps`` model calls, ``max_cost_usd``, ``timeout_s``, only the tools
+the agent lists, and delegation to other agents at most ``MAX_DEPTH`` levels deep. A call to a
+tool the agent does not list is never executed; the model is told it is not allowed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import dataclass, field
+from typing import Any
+
+from texoflow.errors import BudgetError, RunError
+from texoflow.project import ModelRef
+from texoflow.providers.base import ChatRequest, Message, ToolCall, ToolSpec
+from texoflow.runtime.budget import Budget
+from texoflow.runtime.context import RunContext, as_text
+from texoflow.runtime.replies import check_reply, repair_message, schema_failure
+from texoflow.runtime.schema import object_schema, problems
+from texoflow.spec.agent import AgentBody
+from texoflow.spec.fields import object_of
+
+MAX_DEPTH = 3
+"""How deep delegation may go: an agent's delegate's delegate's delegate."""
+MAX_CALLS_PER_STEP = 16
+MAX_TOOL_RESULT_CHARS = 20_000
+DELEGATE_PREFIX = "agent__"
+DEFAULT_MAX_STEPS = 8
+DEFAULT_MAX_DELEGATIONS = 4
+
+
+@dataclass
+class Steps:
+    """Model calls an agent may make. Delegates draw from their caller's steps too, so one
+    agent node can never make more calls than its own ``max_steps``, however it delegates."""
+
+    limit: int
+    agent: str
+    parent: Steps | None = None
+    used: int = 0
+
+    def take(self, node: str | None) -> None:
+        counter: Steps | None = self
+        while counter is not None:
+            if counter.used >= counter.limit:
+                raise BudgetError(
+                    f"Agent '{counter.agent}' used all {counter.limit} steps "
+                    "(its own and its delegates') without a final answer.",
+                    "Raise limits.max_steps on the agent, or make its task narrower.",
+                    node=node,
+                )
+            counter = counter.parent
+        counter = self
+        while counter is not None:
+            counter.used += 1
+            counter = counter.parent
+
+
+@dataclass
+class AgentResult:
+    """What an agent produced, and what it took."""
+
+    output: Any
+    steps: int = 0
+    cost_usd: float = 0.0
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    """Each call: ``tool`` (or ``agent``), ``arguments`` and ``ok``."""
+
+
+def system_prompt(ctx: RunContext, agent: AgentBody) -> str:
+    parts = []
+    if agent.instructions:
+        parts.append(ctx.runtime.text(agent.instructions).strip())
+    else:
+        parts.append(f"You are {agent.name}. {agent.description}")
+    parts.append(f"Your task: {agent.task}")
+    if agent.output_schema is not None:
+        names = ", ".join(agent.output_schema)
+        parts.append(f"When you are done, reply with only a JSON object with the fields: {names}.")
+    return "\n\n".join(parts)
+
+
+class _Loop:
+    def __init__(
+        self,
+        ctx: RunContext,
+        agent: AgentBody,
+        model: ModelRef,
+        *,
+        budget: Budget,
+        node: str | None,
+        depth: int,
+        steps: Steps,
+    ) -> None:
+        self.ctx = ctx
+        self.steps = steps
+        self.agent = agent
+        self.model = model
+        self.budget = budget
+        self.node = node
+        self.depth = depth
+        self.result = AgentResult(output=None)
+        self.delegations = 0
+        self.library = ctx.runtime.project.agents() if agent.delegates else {}
+
+    def tool_specs(self) -> tuple[ToolSpec, ...]:
+        specs = []
+        for name in self.agent.tools:
+            config = self.ctx.runtime.tools.config(name)
+            params = (
+                object_schema(config.input_schema)
+                if config.input_schema
+                else {"type": "object", "additionalProperties": True}
+            )
+            description = config.description or name
+            specs.append(ToolSpec(name=name, description=description, parameters=params))
+        if self.depth < MAX_DEPTH:
+            for agent_id in self.agent.delegates:
+                delegate = self.library[agent_id].model
+                params = (
+                    object_schema(delegate.input_schema)
+                    if delegate.input_schema
+                    else {
+                        "type": "object",
+                        "properties": {"request": {"type": "string"}},
+                        "required": ["request"],
+                    }
+                )
+                specs.append(
+                    ToolSpec(
+                        name=DELEGATE_PREFIX + agent_id,
+                        description=f"Ask {delegate.name}: {delegate.description}",
+                        parameters=params,
+                    )
+                )
+        return tuple(specs)
+
+    async def dispatch(self, call: ToolCall) -> str:
+        """Run one tool call and return what the model sees (errors included, as data)."""
+        if call.name.startswith(DELEGATE_PREFIX):
+            return await self.delegate(call)
+        record: dict[str, Any] = {"tool": call.name, "arguments": call.arguments, "ok": False}
+        self.result.tool_calls.append(record)
+        if call.name not in self.agent.tools:
+            allowed = ", ".join(self.agent.tools) or "none"
+            return json.dumps(
+                {"error": f"Tool '{call.name}' is not allowed for this agent. Allowed: {allowed}."}
+            )
+        try:
+            value = await self.ctx.call_tool(call.name, call.arguments, self.node)
+        except BudgetError:
+            raise
+        except RunError as exc:
+            # Only our own wording reaches the model: a tool's exception text could hold a key.
+            return json.dumps({"error": exc.model_message or exc.message})
+        record["ok"] = True
+        return _clip(json.dumps(value, ensure_ascii=False))
+
+    async def delegate(self, call: ToolCall) -> str:
+        agent_id = call.name.removeprefix(DELEGATE_PREFIX)
+        record: dict[str, Any] = {"agent": agent_id, "arguments": call.arguments, "ok": False}
+        self.result.tool_calls.append(record)
+        if agent_id not in self.agent.delegates or self.depth >= MAX_DEPTH:
+            return json.dumps({"error": f"Delegating to '{agent_id}' is not allowed here."})
+        cap = self.agent.limits.max_delegations
+        if cap is None:
+            cap = DEFAULT_MAX_DELEGATIONS
+        if self.delegations >= cap:
+            return json.dumps({"error": f"The delegation limit ({cap}) is reached."})
+        self.delegations += 1
+        delegate = self.library[agent_id].model
+        arguments: Any = call.arguments
+        if delegate.input_schema is None and set(arguments) == {"request"}:
+            arguments = arguments["request"]
+        elif delegate.input_schema is not None:
+            found = problems(arguments, object_of(delegate.input_schema))
+            if found:
+                return json.dumps({"error": f"Bad input for {agent_id}: {'; '.join(found)}."})
+        result = await run_agent(
+            self.ctx,
+            delegate,
+            arguments,
+            budget=self.budget,
+            node=self.node,
+            depth=self.depth + 1,
+            steps=self.steps,
+        )
+        self.result.steps += result.steps
+        record["ok"] = True
+        return _clip(json.dumps(result.output, ensure_ascii=False))
+
+    async def run(self, value: Any) -> AgentResult:
+        messages: list[Message] = [
+            Message(role="system", content=system_prompt(self.ctx, self.agent)),
+            Message(role="user", content=as_text(value) if value is not None else self.agent.task),
+        ]
+        tools = self.tool_specs()
+        output_schema = self.agent.output_schema
+        schema = object_schema(output_schema) if output_schema is not None else None
+        repaired = False
+        while True:
+            self.steps.take(self.node)
+            self.result.steps += 1
+            request = ChatRequest(
+                model=self.model.model, messages=tuple(messages), tools=tools, output_schema=schema
+            )
+            response = await self.ctx.call_model(self.model, request, self.budget, self.node)
+            if response.tool_calls:
+                calls = response.tool_calls[:MAX_CALLS_PER_STEP]
+                messages.append(Message(role="assistant", content=response.text, tool_calls=calls))
+                for call in calls:
+                    content = await self.dispatch(call)
+                    messages.append(
+                        Message(role="tool", content=content, tool_call_id=call.id, name=call.name)
+                    )
+                continue
+            if self.agent.output_schema is None:
+                self.result.output = {"text": response.text}
+                return self.result
+            checked = check_reply(response.text, self.agent.output_schema)
+            if checked.ok:
+                self.result.output = checked.value
+                return self.result
+            if repaired:
+                raise schema_failure(self.node, checked.problems, f"Agent '{self.agent.name}'")
+            repaired = True
+            messages.append(Message(role="assistant", content=response.text))
+            messages.append(repair_message(checked.problems))
+
+
+def _clip(text: str) -> str:
+    if len(text) <= MAX_TOOL_RESULT_CHARS:
+        return text
+    return text[:MAX_TOOL_RESULT_CHARS] + " …(cut: the result was too long)"
+
+
+async def run_agent(
+    ctx: RunContext,
+    agent: AgentBody,
+    value: Any,
+    *,
+    budget: Budget,
+    node: str | None = None,
+    model: ModelRef | None = None,
+    depth: int = 0,
+    steps: Steps | None = None,
+) -> AgentResult:
+    """Run one agent on ``value`` within its own limits (and the caller's budget and steps)."""
+    ref = model or ctx.runtime.providers.resolve(agent.model)
+    own_steps = Steps(
+        limit=agent.limits.max_steps or DEFAULT_MAX_STEPS, agent=agent.name, parent=steps
+    )
+    own = budget.child(
+        agent.limits.max_cost_usd,
+        f"agent '{agent.name}'",
+        "Raise limits.max_cost_usd on the agent, or use a cheaper model.",
+    )
+    loop = _Loop(ctx, agent, ref, budget=own, node=node, depth=depth, steps=own_steps)
+    if agent.limits.timeout_s is None:
+        result = await loop.run(value)
+    else:
+        try:
+            async with asyncio.timeout(agent.limits.timeout_s):
+                result = await loop.run(value)
+        except TimeoutError:
+            raise RunError(
+                f"Agent '{agent.name}' took longer than {agent.limits.timeout_s:g} s.",
+                "Raise limits.timeout_s on the agent, or make its task narrower.",
+                node=node,
+                code="timeout",
+                retryable=True,
+            ) from None
+    result.cost_usd = own.spent
+    return result

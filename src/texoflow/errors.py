@@ -99,3 +99,40 @@ class CompileError(SpecError):
 
 class ExprError(TexoError):
     """A branch, loop or router expression is not allowed or failed to evaluate."""
+
+
+class RunError(TexoError):
+    """A run failed: a node raised, a limit was reached, or a check refused a call.
+
+    ``retryable`` errors (timeouts, rate limits, flaky tools) are retried when the node has
+    ``retry:``; the others fail the node at once.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        fix: str = "",
+        *,
+        node: str | None = None,
+        code: str = "run",
+        retryable: bool = False,
+        model_message: str | None = None,
+    ) -> None:
+        super().__init__(message, fix, node=node, code=code)
+        self.retryable = retryable
+        self.model_message = model_message
+        """What an agent's model may be told, when ``message`` holds text from outside code."""
+
+
+class BudgetError(RunError):
+    """A cost, step or time limit was reached. Never retried."""
+
+    def __init__(self, message: str, fix: str = "", *, node: str | None = None) -> None:
+        super().__init__(message, fix, node=node, code="budget")
+
+
+class PermissionDenied(RunError):  # noqa: N818 - reads naturally at the raise site
+    """A call outside what the flow, node or agent declared. Never retried."""
+
+    def __init__(self, message: str, fix: str = "", *, node: str | None = None) -> None:
+        super().__init__(message, fix, node=node, code="permission")

@@ -163,6 +163,30 @@ class Limits(SpecModel):
     max_delegations: int | None = Field(default=None, ge=0, le=50)
 
 
+_HOST_RE = re.compile(
+    r"^(\*\.)?(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
+)
+
+
+def check_host(value: str) -> str:
+    """A ``permissions.network`` host: ``api.example.com``, ``127.0.0.1`` or ``*.example.com``."""
+    if not _HOST_RE.match(value):
+        raise ValueError(
+            f"'{value[:80]}' is not a host name; write it like api.example.com (no https:// "
+            "or path), or *.example.com for its subdomains"
+        )
+    if value.startswith("*.") and "." not in value[2:]:
+        raise ValueError(
+            f"'{value}' would allow every host under a top-level domain; "
+            "name the site, like *.example.com"
+        )
+    return value.lower()
+
+
+NetworkHost = Annotated[str, AfterValidator(check_host)]
+
+
 class FilePermissions(SpecModel):
     """Project-relative paths or glob patterns a node may read or write."""
 
@@ -173,7 +197,7 @@ class FilePermissions(SpecModel):
 class Permissions(SpecModel):
     """What a flow, node or agent may reach. Anything not listed is blocked at run time."""
 
-    network: list[str] = Field(default_factory=list)
+    network: list[NetworkHost] = Field(default_factory=list)
     files: FilePermissions = Field(default_factory=FilePermissions)
     secrets: list[SecretName] = Field(default_factory=list)
 

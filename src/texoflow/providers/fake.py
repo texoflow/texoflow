@@ -1,0 +1,165 @@
+"""A provider for tests, demos and offline development: scripted, recorded or replayed.
+
+- ``FakeProvider(["Hello", {"category": "bug"}])`` answers calls in order.
+- ``FakeProvider(lambda request: ...)`` answers from a function.
+- ``Recorder(real_provider, path)`` saves real responses; ``Replayer(path)`` plays them back,
+  so tests are free and repeatable. Files are JSON; nothing is ever unpickled.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from collections.abc import Callable, Iterable
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+from texoflow.providers.base import (
+    ChatRequest,
+    ChatResponse,
+    Provider,
+    ProviderError,
+    ToolCall,
+    Usage,
+)
+
+Scripted = ChatResponse | str | dict[str, Any] | list[Any] | BaseException
+Script = Callable[[ChatRequest], Scripted]
+
+
+def _estimate_tokens(text: str) -> int:
+    return max(1, len(text) // 4) if text else 0
+
+
+def to_response(item: Scripted, request: ChatRequest) -> ChatResponse:
+    """Turn a scripted item into a response (dicts and lists become JSON text)."""
+    if isinstance(item, BaseException):
+        raise item
+    if isinstance(item, ChatResponse):
+        return item
+    text = item if isinstance(item, str) else json.dumps(item)
+    prompt = sum(_estimate_tokens(m.content) for m in request.messages)
+    return ChatResponse(text=text, usage=Usage(prompt, _estimate_tokens(text)))
+
+
+def tool_call(name: str, call_id: str = "call_1", **arguments: Any) -> ChatResponse:
+    """A scripted response asking to call a tool."""
+    return ChatResponse(
+        tool_calls=(ToolCall(id=call_id, name=name, arguments=arguments),), stop_reason="tool_calls"
+    )
+
+
+class FakeProvider:
+    """Answers from a list (in order) or a function. Every request is kept in ``calls``."""
+
+    def __init__(
+        self,
+        script: Iterable[Scripted] | Script | None = None,
+        *,
+        cost_per_call: float = 0.0,
+        delay_s: float = 0.0,
+    ) -> None:
+        self._fn: Script | None = script if callable(script) else None
+        self._queue: list[Scripted] = [] if script is None or callable(script) else list(script)
+        self.cost_per_call = cost_per_call
+        self.delay_s = delay_s
+        self.calls: list[ChatRequest] = []
+
+    async def complete(self, request: ChatRequest) -> ChatResponse:
+        self.calls.append(request)
+        if self.delay_s:
+            await asyncio.sleep(self.delay_s)
+        if self._fn is not None:
+            item = self._fn(request)
+        elif self._queue:
+            item = self._queue.pop(0)
+        else:
+            raise ProviderError(
+                f"The fake provider has no scripted response left (call {len(self.calls)}).",
+                "Add more responses to FakeProvider([...]) or pass a function.",
+            )
+        response = to_response(item, request)
+        if response.cost_usd is None and self.cost_per_call:
+            response = ChatResponse(
+                text=response.text,
+                tool_calls=response.tool_calls,
+                usage=response.usage,
+                cost_usd=self.cost_per_call,
+                stop_reason=response.stop_reason,
+            )
+        return response
+
+
+def request_key(request: ChatRequest) -> str:
+    """A stable fingerprint of a request, used to match recordings."""
+    data = json.dumps(asdict(request), sort_keys=True, ensure_ascii=True, default=str)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def _response_to_json(response: ChatResponse) -> dict[str, Any]:
+    return asdict(response)
+
+
+def _response_from_json(data: dict[str, Any]) -> ChatResponse:
+    return ChatResponse(
+        text=str(data.get("text", "")),
+        tool_calls=tuple(
+            ToolCall(id=str(c["id"]), name=str(c["name"]), arguments=dict(c.get("arguments", {})))
+            for c in data.get("tool_calls", [])
+        ),
+        usage=Usage(
+            int(data.get("usage", {}).get("input_tokens", 0)),
+            int(data.get("usage", {}).get("output_tokens", 0)),
+        ),
+        cost_usd=data.get("cost_usd"),
+        stop_reason=str(data.get("stop_reason", "stop")),
+    )
+
+
+def load_recording(path: Path) -> dict[str, ChatResponse]:
+    if not path.exists():
+        return {}
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    return {key: _response_from_json(value) for key, value in raw.get("responses", {}).items()}
+
+
+class Recorder:
+    """Pass calls to a real provider and save every response to a JSON file."""
+
+    def __init__(self, provider: Provider, path: Path) -> None:
+        self.provider = provider
+        self.path = Path(path)
+        self._saved = load_recording(self.path)
+
+    async def complete(self, request: ChatRequest) -> ChatResponse:
+        response = await self.provider.complete(request)
+        self._saved[request_key(request)] = response
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        data = {
+            "version": 1,
+            "responses": {k: _response_to_json(v) for k, v in sorted(self._saved.items())},
+        }
+        self.path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        return response
+
+
+class Replayer:
+    """Answer from a recording made by ``Recorder``; unknown requests fail clearly."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        self._saved = load_recording(self.path)
+        self.calls: list[ChatRequest] = []
+
+    async def complete(self, request: ChatRequest) -> ChatResponse:
+        self.calls.append(request)
+        key = request_key(request)
+        if key not in self._saved:
+            raise ProviderError(
+                f"No recorded response for this request in {self.path.as_posix()}.",
+                "The prompt, model or input changed since recording. Record again with a real "
+                "provider, or use FakeProvider for this test.",
+            )
+        return self._saved[key]

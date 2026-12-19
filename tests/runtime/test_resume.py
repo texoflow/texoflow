@@ -1,0 +1,351 @@
+"""Approvals, pausing and resuming, crash recovery, checkpoints and record/replay."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sqlite3
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.runtime.conftest import FlowFactory
+from texoflow import load
+from texoflow.errors import RunError
+from texoflow.providers import ChatRequest, FakeProvider, ProviderError, Recorder, Replayer
+from texoflow.runtime.checkpoints import RunRecord
+from texoflow.runtime.context import ApprovalRequest, Decision
+
+APPROVAL = """
+inputs:
+  draft: {type: string}
+outputs:
+  sent: {type: object, from: $send}
+nodes:
+  write: {type: transform, set: {text: $inputs.draft}}
+  check:
+    type: human_approval
+    input: $write.text
+    message: Send this reply?
+  send: {type: transform, set: {sent: $check.value, ok: $check.approved}}
+edges:
+  - [write, check]
+  - [check, send]
+"""
+
+
+def test_run_pauses_at_an_approval_and_resumes(make_flow: FlowFactory) -> None:
+    flow = make_flow(APPROVAL)
+    paused = flow.run(draft="Hello")
+    assert paused.status == "paused"
+    assert paused.outputs == {}
+    (request,) = paused.pending
+    assert (request.node, request.message, request.value) == ("check", "Send this reply?", "Hello")
+    assert paused.nodes["check"].status == "pending"
+    assert "send" not in paused.nodes
+    with pytest.raises(RunError, match="is paused for approval at check"):
+        paused.raise_for_status()
+
+    done = flow.resume(paused.run_id, approved=True, note="looks fine")
+    assert done.status == "completed"
+    assert done.outputs == {"sent": {"sent": "Hello", "ok": True}}
+    assert done.nodes["check"].output == {"approved": True, "value": "Hello", "note": "looks fine"}
+
+
+def test_rejection_stops_the_run(make_flow: FlowFactory) -> None:
+    flow = make_flow(APPROVAL)
+    paused = flow.run(draft="Hello")
+    stopped = flow.resume(paused.run_id, approved=False)
+    assert stopped.status == "rejected"
+    assert "send" not in stopped.nodes
+    with pytest.raises(RunError, match="already finished"):
+        flow.resume(paused.run_id, approved=True)
+
+
+def test_on_reject_continue(make_flow: FlowFactory) -> None:
+    flow = make_flow(APPROVAL.replace("message: Send this reply?", "on_reject: continue"))
+    paused = flow.run(draft="Hi")
+    done = flow.resume(paused.run_id, approved=False)
+    assert done.outputs == {"sent": {"sent": "Hi", "ok": False}}
+
+
+def test_approve_callback_decides_without_pausing(make_flow: FlowFactory) -> None:
+    seen: list[ApprovalRequest] = []
+
+    def approve(request: ApprovalRequest) -> bool:
+        seen.append(request)
+        return True
+
+    flow = make_flow(APPROVAL)
+    result = flow.run(draft="Hi", approve=approve)
+    assert result.status == "completed"
+    assert seen[0].value == "Hi"
+
+
+def test_async_approve_callback_with_a_note(make_flow: FlowFactory) -> None:
+    async def approve(request: ApprovalRequest) -> Decision:
+        await asyncio.sleep(0)
+        return Decision(approved=False, note="too rude")
+
+    flow = make_flow(APPROVAL)
+    result = flow.run(draft="Hi", approve=approve)
+    assert result.status == "rejected"
+    assert result.nodes["check"].output["note"] == "too rude"
+
+
+@pytest.mark.parametrize("answer", ["yes", 1, None, [True]])
+def test_only_true_approves(make_flow: FlowFactory, answer: object) -> None:
+    flow = make_flow(APPROVAL)
+    result = flow.run(draft="Hi", approve=lambda request: answer)  # type: ignore[arg-type,return-value]  # testing bad callbacks
+    assert result.status == "rejected"
+
+
+def test_resume_refuses_a_different_node(make_flow: FlowFactory) -> None:
+    flow = make_flow(APPROVAL)
+    paused = flow.run(draft="Hi")
+    with pytest.raises(RunError, match="not waiting for an approval at 'send'"):
+        flow.resume(paused.run_id, approved=True, node="send")
+
+
+def test_resume_refuses_a_changed_flow(make_flow: FlowFactory) -> None:
+    flow = make_flow(APPROVAL)
+    paused = flow.run(draft="Hi")
+    changed = make_flow(APPROVAL.replace("Send this reply?", "Send it now?"))
+    with pytest.raises(RunError, match="different version"):
+        changed.resume(paused.run_id, approved=True)
+
+
+def test_resume_refuses_unknown_and_malformed_run_ids(make_flow: FlowFactory) -> None:
+    flow = make_flow(APPROVAL)
+    with pytest.raises(RunError, match="no run"):
+        flow.resume("0" * 32, approved=True)
+    with pytest.raises(RunError, match="is not a run id"):
+        flow.resume("../../etc/passwd", approved=True)
+
+
+def test_resume_needs_a_real_boolean(make_flow: FlowFactory) -> None:
+    flow = make_flow(APPROVAL)
+    paused = flow.run(draft="Hi")
+    with pytest.raises(RunError, match="True or False"):
+        flow.resume(paused.run_id, approved="yes")  # type: ignore[arg-type]  # testing bad input
+
+
+def test_a_run_cannot_be_resumed_twice_at_once(
+    make_flow: FlowFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    flow = make_flow(APPROVAL)
+    paused = flow.run(draft="Hi")
+    store = flow.runtime.store
+    # Two resumes read 'paused' at the same moment; only the first claim can succeed.
+    assert store.claim(paused.run_id, "paused")
+    monkeypatch.setattr(store, "get", lambda run_id, real=store.get: _as_paused(real(run_id)))
+    with pytest.raises(RunError, match="being continued somewhere else"):
+        flow.resume(paused.run_id, approved=True)
+
+
+def _as_paused(record: RunRecord | None) -> RunRecord | None:
+    return None if record is None else replace(record, status="paused")
+
+
+def test_other_branches_finish_while_an_approval_waits(make_flow: FlowFactory) -> None:
+    flow = make_flow(
+        """
+        nodes:
+          fan: {type: parallel}
+          ask: {type: human_approval}
+          after_ask: {type: transform, set: 1}
+          other: {type: transform, set: 2}
+        edges: [[fan, ask], [ask, after_ask], [fan, other]]
+        """
+    )
+    paused = flow.run()
+    assert paused.status == "paused"
+    assert paused.nodes["other"].status == "completed"
+    assert "after_ask" not in paused.nodes
+    done = flow.resume(paused.run_id, approved=True)
+    assert done.nodes["after_ask"].status == "completed"
+
+
+def test_several_waiting_approvals_must_be_named(make_flow: FlowFactory) -> None:
+    flow = make_flow(
+        """
+        nodes:
+          fan: {type: parallel}
+          one: {type: human_approval}
+          two: {type: human_approval}
+        edges: [[fan, one], [fan, two]]
+        """
+    )
+    paused = flow.run()
+    assert {p.node for p in paused.pending} == {"one", "two"}
+    with pytest.raises(RunError, match="several approvals"):
+        flow.resume(paused.run_id, approved=True)
+    still = flow.resume(paused.run_id, approved=True, node="one")
+    assert still.status == "paused"
+    assert [p.node for p in still.pending] == ["two"]
+    done = flow.resume(paused.run_id, approved=True)
+    assert done.status == "completed"
+
+
+TWO_STEPS = """
+nodes:
+  first: {type: llm, model: fast, prompt: First.}
+  second: {type: llm, model: fast, prompt: Second.}
+edges:
+  - [first, second]
+"""
+
+
+def _flaky(request: ChatRequest) -> str | ProviderError:
+    if request.messages[-1].content == "Second.":
+        return ProviderError("the provider crashed")
+    return "first done"
+
+
+def test_a_failed_run_resumes_without_repeating_finished_nodes(
+    make_flow: FlowFactory,
+) -> None:
+    flow = make_flow(TWO_STEPS, provider=FakeProvider(_flaky, cost_per_call=0.01))
+    failed = flow.run()
+    assert failed.status == "failed"
+    assert failed.nodes["first"].status == "completed"
+
+    healthy = FakeProvider(["second done"], cost_per_call=0.01)
+    again = load(flow.path, provider=healthy)  # a new process, the same project
+    done = again.resume(failed.run_id)
+    assert done.status == "completed"
+    assert len(healthy.calls) == 1  # 'first' was not called again (or paid for again)
+    assert done.nodes["first"].output == {"text": "first done"}
+    assert done.cost_usd == pytest.approx(0.02)  # the earlier spending still counts
+
+
+def test_an_interrupted_run_resumes_from_its_checkpoint(make_flow: FlowFactory) -> None:
+    flow = make_flow(TWO_STEPS, provider=FakeProvider(_flaky))
+    failed = flow.run()
+    db = flow.project.root / ".texo" / "runs.sqlite"
+    with sqlite3.connect(db) as conn:  # what a killed process leaves behind, long ago
+        conn.execute(
+            "UPDATE runs SET status = 'running', updated = 0 WHERE run_id = ?", (failed.run_id,)
+        )
+        conn.execute("DELETE FROM nodes WHERE node_id = 'second'")
+    healthy = FakeProvider(["second done"])
+    done = load(flow.path, provider=healthy).resume(failed.run_id)
+    assert done.status == "completed"
+    assert len(healthy.calls) == 1
+
+
+def test_a_run_that_may_still_be_running_cannot_be_taken_over(make_flow: FlowFactory) -> None:
+    flow = make_flow(TWO_STEPS, provider=FakeProvider(_flaky))
+    failed = flow.run()
+    db = flow.project.root / ".texo" / "runs.sqlite"
+    with sqlite3.connect(db) as conn:  # another process is working on it right now
+        conn.execute(
+            "UPDATE runs SET status = 'running', updated = ? WHERE run_id = ?",
+            (time.time(), failed.run_id),
+        )
+    with pytest.raises(RunError, match="still running"):
+        flow.resume(failed.run_id)
+
+
+def test_spend_is_saved_as_it_happens(make_flow: FlowFactory) -> None:
+    seen: list[float] = []
+    holder: dict[str, Any] = {}
+
+    def answer(request: ChatRequest) -> str:
+        if request.messages[-1].content == "Second.":
+            # Mid-run, as a crash would find it: the first call's cost is already saved.
+            store = holder["flow"].runtime.store
+            seen.append(store.recent(1)[0].cost_usd)
+        return "ok"
+
+    flow = make_flow(TWO_STEPS, provider=FakeProvider(answer, cost_per_call=0.25))
+    holder["flow"] = flow
+    assert flow.run().cost_usd == pytest.approx(0.5)
+    assert seen == [pytest.approx(0.25)]
+
+
+def test_resume_without_approved_on_a_paused_run_pauses_again(make_flow: FlowFactory) -> None:
+    flow = make_flow(APPROVAL)
+    paused = flow.run(draft="Hi")
+    again = flow.resume(paused.run_id)
+    assert again.status == "paused"
+
+
+def test_approved_on_a_failed_run_is_refused(make_flow: FlowFactory) -> None:
+    flow = make_flow(TWO_STEPS, provider=FakeProvider(_flaky))
+    failed = flow.run()
+    with pytest.raises(RunError, match="not waiting for an approval"):
+        flow.resume(failed.run_id, approved=True)
+
+
+def test_checkpoints_hold_json_only(make_flow: FlowFactory) -> None:
+    flow = make_flow(APPROVAL)
+    paused = flow.run(draft="Hi")
+    db = flow.project.root / ".texo" / "runs.sqlite"
+    with sqlite3.connect(db) as conn:
+        rows = conn.execute(
+            "SELECT output, meta FROM nodes WHERE run_id = ?", (paused.run_id,)
+        ).fetchall()
+        inputs = conn.execute("SELECT inputs FROM runs").fetchone()[0]
+    for output, meta in rows:
+        json.loads(output)
+        json.loads(meta)
+    assert json.loads(inputs) == {"draft": "Hi"}
+    assert (flow.project.root / ".texo" / ".gitignore").read_text(encoding="utf-8") == "*\n"
+
+
+def test_concurrent_runs_keep_separate_checkpoints(make_flow: FlowFactory) -> None:
+    fake = FakeProvider(lambda r: "ok", delay_s=0.01)
+    flow = make_flow(TWO_STEPS, provider=fake)
+
+    async def many() -> list[str]:
+        results = await asyncio.gather(*(flow.arun() for _ in range(8)))
+        return [r.run_id for r in results if r.status == "completed"]
+
+    ids = asyncio.run(many())
+    assert len(set(ids)) == 8
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        threaded = list(pool.map(lambda _: flow.run().status, range(8)))
+    assert threaded == ["completed"] * 8
+    assert len(flow.history(limit=50)) == 16
+    for run_id in ids:
+        assert set(flow.runtime.store.nodes(run_id)) == {"first", "second"}
+
+
+def test_memory_store_when_checkpoints_are_off(make_flow: FlowFactory) -> None:
+    flow = make_flow(APPROVAL, checkpoints=False)
+    paused = flow.run(draft="Hi")
+    assert not (flow.project.root / ".texo").exists()
+    assert flow.resume(paused.run_id, approved=True).status == "completed"
+
+
+def test_record_then_replay(make_flow: FlowFactory, tmp_path: Path) -> None:
+    recording = tmp_path / "recordings" / "t.json"
+    live = FakeProvider(["first done", "second done"])
+    recorded = make_flow(TWO_STEPS, provider=Recorder(live, recording)).run()
+    assert recorded.status == "completed"
+    assert json.loads(recording.read_text(encoding="utf-8"))["version"] == 1
+
+    replayer = Replayer(recording)
+    replayed = make_flow(TWO_STEPS, provider=replayer).run()
+    assert replayed.nodes["second"].output == recorded.nodes["second"].output
+    assert len(replayer.calls) == 2
+
+    changed = make_flow(TWO_STEPS.replace("Second.", "Second again."), provider=replayer)
+    result = changed.run()
+    assert result.status == "failed"
+    assert "No recorded response" in (result.error or "")
+
+
+def test_run_inside_an_event_loop_points_to_arun(make_flow: FlowFactory) -> None:
+    flow = make_flow(APPROVAL)
+
+    async def inside() -> None:
+        with pytest.raises(RunError, match=r"await flow\.arun"):
+            flow.run(draft="x")
+
+    asyncio.run(inside())

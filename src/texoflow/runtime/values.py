@@ -1,0 +1,173 @@
+"""Resolve value references (``$inputs.x``, ``$node.field``, ``$item``, ``$loop...``) at run time.
+
+Every value a node produces is plain JSON (checked by ``ensure_json``), so it can be stored in a
+checkpoint and shown in the Studio without any custom types.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from texoflow.errors import RunError
+from texoflow.spec.common import Ref, parse_ref
+
+MAX_VALUE_BYTES = 10_000_000
+"""Largest value one node may produce (as JSON): keeps checkpoints and the Studio responsive."""
+
+_NO_ITEM = object()
+
+
+@dataclass
+class Scope:
+    """What references can see while one node runs."""
+
+    inputs: Mapping[str, Any]
+    results: dict[str, Any] = field(default_factory=dict)
+    """Outputs of nodes in this graph that have finished (None for skipped nodes)."""
+    skipped: set[str] = field(default_factory=set)
+    item: Any = _NO_ITEM
+    loop: Mapping[str, Any] | None = None
+    """Inside a loop: ``round``, ``input`` and ``last`` (the previous round's outputs)."""
+    outer: Scope | None = None
+    """The enclosing graph, for a loop body or a map step."""
+
+    def child(
+        self,
+        *,
+        item: Any = _NO_ITEM,
+        loop: Mapping[str, Any] | None = None,
+    ) -> Scope:
+        """A scope for a nested graph that can still see this one."""
+        return Scope(
+            inputs=self.inputs,
+            results={},
+            item=self.item if item is _NO_ITEM else item,
+            loop=self.loop if loop is None else loop,
+            outer=self,
+        )
+
+    def root(self, name: str) -> Any:
+        """The value of a reference root: ``inputs``, ``item``, ``loop`` or a node id."""
+        if name == "inputs":
+            return dict(self.inputs)
+        if name == "item":
+            if self.item is _NO_ITEM:
+                raise RunError("$item is only available inside a map node's step.", code="ref")
+            return self.item
+        if name == "loop":
+            if self.loop is None:
+                raise RunError("$loop is only available inside a loop node.", code="ref")
+            return self.loop
+        scope: Scope | None = self
+        while scope is not None:
+            if name in scope.results:
+                return scope.results[name]
+            scope = scope.outer
+        raise RunError(
+            f"'{name}' has no result yet.",
+            "Add an edge so that it runs before the node that uses it.",
+            code="ref",
+        )
+
+    def has(self, name: str) -> bool:
+        if name in {"inputs", "item", "loop"}:
+            return True
+        scope: Scope | None = self
+        while scope is not None:
+            if name in scope.results:
+                return True
+            scope = scope.outer
+        return False
+
+
+def _step(value: Any, part: str, ref: Ref) -> Any:
+    if value is None:
+        return None  # a skipped node (or an empty $loop.last) reads as null all the way down
+    if isinstance(value, Mapping):
+        if part not in value:
+            fields = ", ".join(sorted(str(k) for k in value)[:20])
+            raise RunError(
+                f"{ref} has no field '{part}' at run time (it has: {fields or 'no fields'}).",
+                "Declare an output_schema on the node that produces it, or fix the reference.",
+                code="ref",
+            )
+        return value[part]
+    if isinstance(value, list) and part.isdigit():
+        index = int(part)
+        if index >= len(value):
+            raise RunError(
+                f"{ref}: index {index} is past the end of a list of {len(value)} items.",
+                "Check the list has enough items before reading this one.",
+                code="ref",
+            )
+        return value[index]
+    raise RunError(
+        f"{ref}: cannot read '{part}' from a {type(value).__name__}.",
+        "Fix the reference.",
+        code="ref",
+    )
+
+
+def lookup(ref: Ref, scope: Scope) -> Any:
+    """The value of one reference."""
+    value = scope.root(ref.root)
+    for part in ref.path:
+        value = _step(value, part, ref)
+    return value
+
+
+def resolve(value: Any, scope: Scope) -> Any:
+    """Replace every reference inside ``value`` with its run-time value."""
+    if isinstance(value, str):
+        if value.startswith("$$"):
+            return value[1:]
+        ref = parse_ref(value)
+        return value if ref is None else lookup(ref, scope)
+    if isinstance(value, Mapping):
+        return {str(k): resolve(v, scope) for k, v in value.items()}
+    if isinstance(value, list):
+        return [resolve(v, scope) for v in value]
+    return value
+
+
+class ExprScope(Mapping[str, Any]):
+    """Names an expression may use, looked up lazily (only what the expression reads)."""
+
+    def __init__(self, scope: Scope) -> None:
+        self._scope = scope
+
+    def __getitem__(self, name: str) -> Any:
+        if not self._scope.has(name):
+            raise KeyError(name)
+        return self._scope.root(name)
+
+    def __contains__(self, name: object) -> bool:
+        return isinstance(name, str) and self._scope.has(name)
+
+    def __iter__(self) -> Iterator[str]:  # pragma: no cover - expressions never iterate scopes
+        return iter(())
+
+    def __len__(self) -> int:  # pragma: no cover
+        return 0
+
+
+def ensure_json(value: Any, what: str) -> Any:
+    """A plain-JSON copy of ``value`` (tuples become lists), or a clear error."""
+    try:
+        text = json.dumps(value, allow_nan=False, ensure_ascii=False)
+    except (TypeError, ValueError) as exc:
+        raise RunError(
+            f"{what} is not plain JSON data ({exc}).",
+            "Return only dicts, lists, strings, numbers, booleans and None.",
+            code="not_json",
+        ) from None
+    if len(text.encode("utf-8")) > MAX_VALUE_BYTES:
+        raise RunError(
+            f"{what} is larger than {MAX_VALUE_BYTES // 1_000_000} MB.",
+            "Return a smaller value, or save large data to a file and return its path.",
+            code="too_large",
+        )
+    return json.loads(text)

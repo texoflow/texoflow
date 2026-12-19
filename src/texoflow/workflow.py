@@ -1,0 +1,520 @@
+"""The public API for workflows: ``load()``, ``Workflow`` and ``RunResult``.
+
+::
+
+    from texoflow import load
+
+    flow = load("workflows/support_triage.flow.yaml")
+    result = flow.run(ticket="I was charged twice this month")   # or: await flow.arun(...)
+    if result.status == "paused":
+        result = flow.resume(result.run_id, approved=True)
+    print(result.outputs["reply"], result.cost_usd, result.run_id)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import time
+import uuid
+from collections.abc import Coroutine, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from texoflow.compile import Plan, compile_document
+from texoflow.errors import Diagnostic, RunError
+from texoflow.project import Project
+from texoflow.providers.base import Provider
+from texoflow.runtime.budget import Budget, tightest
+from texoflow.runtime.checkpoints import (
+    DB_NAME,
+    STALE_AFTER_S,
+    MemoryStore,
+    NodeRecord,
+    RunRecord,
+    RunStatus,
+    RunStore,
+    SqliteStore,
+    check_run_id,
+)
+from texoflow.runtime.context import (
+    ApprovalRequest,
+    ApproveCallback,
+    Decision,
+    EventCallback,
+    Providers,
+    RunContext,
+    Runtime,
+    ToolFunction,
+    Tools,
+)
+from texoflow.runtime.executor import Executor
+from texoflow.runtime.schema import problems
+from texoflow.runtime.values import Scope, ensure_json, resolve
+from texoflow.security.secrets import Secrets, SecretSource, source_from
+from texoflow.spec.flow import FlowSpec
+from texoflow.spec.nodes import OutputNode
+from texoflow.spec.yamlio import load_flow
+
+NodeResult = NodeRecord
+"""What one node did in a run: status, output, cost, attempts, time and details."""
+
+
+@dataclass
+class RunResult:
+    """The result of ``run()`` or ``resume()``."""
+
+    run_id: str
+    status: RunStatus
+    outputs: dict[str, Any] = field(default_factory=dict)
+    cost_usd: float = 0.0
+    duration_s: float = 0.0
+    nodes: dict[str, NodeResult] = field(default_factory=dict)
+    error: str | None = None
+    pending: list[ApprovalRequest] = field(default_factory=list)
+    """For a paused run: the approvals it waits for."""
+
+    @property
+    def ok(self) -> bool:
+        return self.status == "completed"
+
+    def raise_for_status(self) -> RunResult:
+        """This result if the run completed; otherwise a RunError saying why not."""
+        if self.status == "completed":
+            return self
+        if self.status == "paused":
+            nodes = ", ".join(p.node for p in self.pending)
+            raise RunError(
+                f"Run {self.run_id} is paused for approval at {nodes}.",
+                f"Continue with flow.resume('{self.run_id}', approved=True) (or False).",
+                code="paused",
+            )
+        if self.status == "rejected":
+            raise RunError(
+                f"Run {self.run_id} was stopped: an approval was rejected.", code="rejected"
+            )
+        raise RunError(self.error or f"Run {self.run_id} failed.", code="run_failed")
+
+
+def _fingerprint(spec: FlowSpec, plan: Plan, runtime: Runtime) -> str:
+    """Changes when anything that decides what a run does changes: the flow, texo.toml (models,
+    providers, tools), any library agent, or any prompt or instructions file it uses. A paused
+    run must not continue with behaviour the person approving it never saw."""
+    project = runtime.project
+    library = {k: d.model.model_dump(mode="json") for k, d in sorted(project.agents().items())}
+    texts: list[str] = []
+    stack = [plan]
+    inline: dict[str, Any] = {}
+    while stack:
+        current = stack.pop()
+        for node in current.nodes.values():
+            node_spec = node.spec
+            for name in ("prompt", "system"):
+                value = getattr(node_spec, name, None)
+                if isinstance(value, str):
+                    texts.append(value)
+            for agent in (node.agent, *node.agents.values()):
+                if agent is not None:
+                    inline[f"{current.name}.{node.id}"] = agent.model_dump(mode="json")
+                    if agent.instructions:
+                        texts.append(agent.instructions)
+            if node.body is not None:
+                stack.append(node.body)
+    texts += [a.model.instructions for a in project.agents().values() if a.model.instructions]
+    data = {
+        "flow": spec.model_dump(mode="json", by_alias=True),
+        "project": project.config.model_dump(mode="json"),
+        "library": library,
+        "agents": inline,
+        "texts": sorted({runtime.text(x) for x in texts}),
+    }
+    text = json.dumps(data, sort_keys=True, ensure_ascii=True)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _check_inputs(spec: FlowSpec, given: Mapping[str, Any]) -> dict[str, Any]:
+    bad = sorted(name for name in given if not isinstance(name, str) or name.startswith("_"))
+    if bad:
+        raise RunError(
+            f"Input names may not start with '_': {', '.join(map(str, bad))}.",
+            "Rename the inputs in the flow and in the call.",
+            code="bad_input",
+        )
+    unknown = sorted(set(given) - set(spec.inputs))
+    if unknown:
+        declared = ", ".join(spec.inputs) or "none"
+        raise RunError(
+            f"Unknown input(s): {', '.join(unknown)}. The flow takes: {declared}.",
+            "Fix the input names, or declare them under inputs: in the flow.",
+            code="unknown_input",
+        )
+    values: dict[str, Any] = {}
+    for name, field_spec in spec.inputs.items():
+        if name in given:
+            value = given[name]
+        elif field_spec.default is not None:
+            value = field_spec.default
+        elif field_spec.required:
+            raise RunError(
+                f"Missing input '{name}' ({field_spec.kind}).",
+                f"Pass {name}=... to run().",
+                code="missing_input",
+            )
+        else:
+            continue
+        found = problems(value, field_spec, name)
+        if found:
+            raise RunError(
+                f"Input {'; '.join(found)}.",
+                "Pass a value of the declared type.",
+                code="bad_input",
+            )
+        values[name] = value
+    checked: dict[str, Any] = ensure_json(values, "The run inputs")
+    return checked
+
+
+class Workflow:
+    """A loaded, checked workflow, ready to run."""
+
+    def __init__(
+        self,
+        spec: FlowSpec,
+        plan: Plan,
+        runtime: Runtime,
+        *,
+        path: Path | None = None,
+        warnings: list[Diagnostic] | None = None,
+        approve: ApproveCallback | None = None,
+    ) -> None:
+        self.spec = spec
+        self.plan = plan
+        self.runtime = runtime
+        self.path = path
+        self.warnings = warnings or []
+        self.approve = approve
+        self.fingerprint = _fingerprint(spec, plan, runtime)
+        self._executor = Executor()
+
+    @property
+    def name(self) -> str:
+        return self.spec.name
+
+    @property
+    def project(self) -> Project:
+        return self.runtime.project
+
+    def __repr__(self) -> str:
+        return f"Workflow(name={self.name!r}, nodes={len(self.plan.nodes)})"
+
+    # ------------------------------------------------------------------ run
+
+    def run(
+        self,
+        inputs: Mapping[str, Any] | None = None,
+        *,
+        approve: ApproveCallback | None = None,
+        **values: Any,
+    ) -> RunResult:
+        """Run the workflow: ``run(ticket="...")`` or ``run(inputs={"ticket": "..."})``.
+
+        Without an ``approve`` callback, a run that reaches a ``human_approval`` node pauses
+        and returns ``status="paused"``; continue it with ``resume(run_id, approved=...)``.
+        """
+        return _sync(self.arun(inputs, approve=approve, **values))
+
+    async def arun(
+        self,
+        inputs: Mapping[str, Any] | None = None,
+        *,
+        approve: ApproveCallback | None = None,
+        **values: Any,
+    ) -> RunResult:
+        """The async form of ``run()``."""
+        if inputs is not None and values:
+            raise RunError(
+                "Pass inputs either as keywords or as inputs={...}, not both.",
+                "Use one of the two forms.",
+                code="bad_input",
+            )
+        checked = _check_inputs(self.spec, dict(inputs) if inputs is not None else values)
+        run_id = uuid.uuid4().hex
+        now = time.time()
+        self.runtime.store.start(
+            RunRecord(
+                run_id=run_id,
+                flow=self.name,
+                fingerprint=self.fingerprint,
+                status="running",
+                inputs=checked,
+                started=now,
+                updated=now,
+            )
+        )
+        return await self._execute(run_id, checked, approve=approve or self.approve)
+
+    def resume(
+        self,
+        run_id: str,
+        approved: bool | None = None,
+        *,
+        note: str | None = None,
+        node: str | None = None,
+        approve: ApproveCallback | None = None,
+    ) -> RunResult:
+        """Continue a paused, failed or interrupted run from its last checkpoint.
+
+        Finished nodes are not run again. For a paused run, ``approved`` decides the waiting
+        approval (name it with ``node`` when several are waiting).
+        """
+        return _sync(self.aresume(run_id, approved, note=note, node=node, approve=approve))
+
+    async def aresume(
+        self,
+        run_id: str,
+        approved: bool | None = None,
+        *,
+        note: str | None = None,
+        node: str | None = None,
+        approve: ApproveCallback | None = None,
+    ) -> RunResult:
+        """The async form of ``resume()``."""
+        check_run_id(run_id)
+        store = self.runtime.store
+        record = store.get(run_id)
+        if record is None:
+            raise RunError(
+                f"There is no run {run_id} in this project's history.",
+                "Check the run id, and that you loaded the flow from the same project.",
+                code="unknown_run",
+            )
+        if record.flow != self.name or record.fingerprint != self.fingerprint:
+            raise RunError(
+                f"Run {run_id} was started with a different version of '{record.flow}'.",
+                "A changed flow or agent cannot continue an old run; start a new run instead.",
+                code="flow_changed",
+            )
+        if record.status in {"completed", "rejected"}:
+            raise RunError(
+                f"Run {run_id} has already finished ({record.status}).",
+                "Start a new run instead.",
+                code="finished",
+            )
+        decisions = self._decisions(record, approved, note, node)
+        if not store.claim(run_id, record.status):
+            raise RunError(
+                f"Run {run_id} is being continued somewhere else, or is still running.",
+                "Wait for it to finish. A run left 'running' by a crashed process can be "
+                f"resumed {int(STALE_AFTER_S // 60)} minutes after its last step.",
+                code="busy",
+            )
+        return await self._execute(
+            run_id,
+            record.inputs,
+            approve=approve or self.approve,
+            decisions=decisions,
+            done=store.nodes(run_id),
+            spent=record.cost_usd,
+        )
+
+    def _decisions(
+        self, record: RunRecord, approved: bool | None, note: str | None, node: str | None
+    ) -> dict[str, Decision]:
+        if approved is not None and not isinstance(approved, bool):
+            raise RunError(
+                "approved must be True or False.", "Pass approved=True or approved=False."
+            )
+        waiting = [str(p.get("node")) for p in record.pending or []]
+        if approved is None:
+            return {}
+        if record.status != "paused":
+            raise RunError(
+                f"Run {record.run_id} is not waiting for an approval ({record.status}).",
+                "Call resume(run_id) without approved= to continue it.",
+                code="not_paused",
+            )
+        target = node if node is not None else (waiting[0] if len(waiting) == 1 else None)
+        if target is None:
+            raise RunError(
+                f"Run {record.run_id} waits for several approvals: {', '.join(waiting)}.",
+                "Say which one with resume(run_id, approved=..., node='<id>').",
+                code="which_approval",
+            )
+        if target not in waiting:
+            raise RunError(
+                f"Run {record.run_id} is not waiting for an approval at '{target}'.",
+                f"It waits at: {', '.join(waiting) or 'nothing'}.",
+                code="not_pending",
+            )
+        return {target: Decision(approved=approved, note=note)}
+
+    async def _execute(
+        self,
+        run_id: str,
+        inputs: dict[str, Any],
+        *,
+        approve: ApproveCallback | None,
+        decisions: dict[str, Decision] | None = None,
+        done: dict[str, NodeRecord] | None = None,
+        spent: float = 0.0,
+    ) -> RunResult:
+        runtime = self.runtime
+        store = runtime.store
+        started = time.perf_counter()
+        limit = tightest(
+            self.spec.limits.max_cost_usd, self.project.config.limits.max_cost_usd_per_run
+        )
+        budget = Budget(max_cost_usd=limit, label=f"this run of '{self.name}'", spent=spent)
+        ctx = RunContext(
+            runtime=runtime,
+            run_id=run_id,
+            budget=budget,
+            secrets=Secrets(runtime.secret_source, self.plan.secrets),
+            network=tuple(self.spec.permissions.network),
+            approve=approve,
+            decisions=dict(decisions or {}),
+            on_spend=lambda: store.save_spend(run_id, budget.spent),
+        )
+        scope = Scope(inputs=inputs)
+        prior = {k: v for k, v in (done or {}).items() if v.status in {"completed", "skipped"}}
+
+        def record(node: NodeRecord) -> None:
+            store.save_node(run_id, node)
+
+        ctx.emit("run_started", resumed=bool(done))
+        status: RunStatus = "completed"
+        error: str | None = None
+        pending: list[ApprovalRequest] = []
+        outputs: dict[str, Any] = {}
+        timeout = self.spec.limits.timeout_s
+        try:
+            async with asyncio.timeout(timeout):
+                outcome = await self._executor.graph(
+                    ctx, self.plan, scope, budget, record=record, done=prior
+                )
+            pending = outcome.pending
+            if outcome.rejected:
+                status = "rejected"
+            elif pending:
+                status = "paused"
+            else:
+                outputs = self._outputs(scope)
+        except RunError as exc:
+            status, error = "failed", str(exc)
+        except TimeoutError:
+            status = "failed"
+            error = RunError(
+                f"The run took longer than the flow's timeout ({timeout:g} s).",
+                "Raise limits.timeout_s in the flow, or make the work smaller.",
+                code="timeout",
+            ).diagnostic.render()
+        store.update(
+            RunRecord(
+                run_id=run_id,
+                flow=self.name,
+                fingerprint=self.fingerprint,
+                status=status,
+                inputs=inputs,
+                outputs=outputs if status == "completed" else None,
+                cost_usd=budget.spent,
+                error=error,
+                pending=(
+                    [{"node": p.node, "message": p.message} for p in pending] if pending else None
+                ),
+            )
+        )
+        ctx.emit("run_finished", status=status, cost_usd=budget.spent)
+        return RunResult(
+            run_id=run_id,
+            status=status,
+            outputs=outputs,
+            cost_usd=budget.spent,
+            duration_s=time.perf_counter() - started,
+            nodes=store.nodes(run_id),
+            error=error,
+            pending=pending,
+        )
+
+    def _outputs(self, scope: Scope) -> dict[str, Any]:
+        setters = {
+            key: node_id
+            for node_id in self.plan.order
+            if isinstance(spec := self.plan.nodes[node_id].spec, OutputNode)
+            for key in spec.values
+        }
+        values: dict[str, Any] = {}
+        for key, source in self.plan.outputs.items():
+            if key in setters:
+                node_id = setters[key]
+                produced = scope.results.get(node_id)
+                ran = node_id not in scope.skipped and isinstance(produced, dict)
+                values[key] = produced.get(key) if ran and isinstance(produced, dict) else None
+            else:
+                values[key] = resolve(source, scope)
+        outputs: dict[str, Any] = ensure_json(values, "The flow outputs")
+        return outputs
+
+    def history(self, limit: int = 20) -> list[RunRecord]:
+        """Recent runs of this workflow, newest first."""
+        return [r for r in self.runtime.store.recent(limit * 5) if r.flow == self.name][:limit]
+
+
+def _sync(coroutine: Coroutine[Any, Any, RunResult]) -> RunResult:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coroutine)
+    coroutine.close()
+    raise RunError(
+        "run() and resume() cannot be called from async code.",
+        "Use 'await flow.arun(...)' or 'await flow.aresume(...)' instead.",
+        code="in_event_loop",
+    )
+
+
+def load(
+    path: str | Path,
+    *,
+    project: Project | str | Path | None = None,
+    provider: Provider | None = None,
+    providers: Mapping[str, Provider] | None = None,
+    tools: Mapping[str, ToolFunction] | None = None,
+    secrets: Mapping[str, str] | SecretSource | None = None,
+    store: RunStore | None = None,
+    checkpoints: bool = True,
+    http_transport: Any = None,
+    on_event: EventCallback | None = None,
+    approve: ApproveCallback | None = None,
+) -> Workflow:
+    """Load and check a ``*.flow.yaml`` file. Raises ``CompileError`` listing every problem.
+
+    - ``provider`` answers every model call (tests use ``FakeProvider``); ``providers`` maps
+      provider names from ``texo.toml`` to providers.
+    - ``tools`` maps tool names to Python functions (instead of importing them).
+    - ``secrets`` is a mapping or function for secret values (default: the OS keychain).
+    - Runs are kept in ``.texo/runs.sqlite``; ``checkpoints=False`` keeps them in memory only.
+    """
+    file = Path(path)
+    doc = load_flow(file)
+    if project is None:
+        found = Project.find(file.resolve().parent)
+    elif isinstance(project, Project):
+        found = project
+    else:
+        found = Project.load(Path(project))
+    result = compile_document(doc, found)
+    plan = result.raise_for_errors()
+    if store is None:
+        store = SqliteStore(found.root / ".texo" / DB_NAME) if checkpoints else MemoryStore()
+    runtime = Runtime(
+        project=found,
+        providers=Providers(found, provider, providers),
+        tools=Tools(found, tools),
+        secret_source=source_from(secrets),
+        store=store,
+        http_transport=http_transport,
+        on_event=on_event,
+    )
+    return Workflow(doc.model, plan, runtime, path=file, warnings=result.warnings, approve=approve)

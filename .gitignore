@@ -1,0 +1,33 @@
+# Texo Flow run data and local state
+.texo/
+
+# Secrets
+.env
+.env.*
+secrets/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.hypothesis/
+.coverage
+coverage.xml
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Frontend
+node_modules/
+frontend/dist/
+src/texoflow/studio/static/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

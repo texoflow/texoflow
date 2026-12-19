@@ -17,7 +17,7 @@ BANNED_ATTR_CALLS = {
     ("yaml", "unsafe_load"),
     ("yaml", "full_load"),
 }
-BANNED_MODULES = {"pickle", "cPickle", "dill", "marshal", "shelve"}
+BANNED_MODULES = {"pickle", "cPickle", "dill", "marshal", "shelve", "yaml"}  # yaml = PyYAML
 
 
 def _violations(path: Path) -> list[str]:
@@ -68,6 +68,7 @@ def test_scanner_catches_each_banned_pattern(tmp_path: Path) -> None:
     sample = tmp_path / "bad.py"
     sample.write_text(
         "import pickle\n"
+        "import yaml\n"
         "import os, subprocess\n"
         "from ruamel.yaml import YAML\n"
         "eval('1')\n"
@@ -78,6 +79,13 @@ def test_scanner_catches_each_banned_pattern(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     found = _violations(sample)
-    for expected in ["import pickle", "eval()", "exec()", "os.system()", "shell=True"]:
+    for expected in [
+        "import pickle",
+        "import yaml",
+        "eval()",
+        "exec()",
+        "os.system()",
+        "shell=True",
+    ]:
         assert expected in found
     assert "YAML(typ='unsafe')" in found

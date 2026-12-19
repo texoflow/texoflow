@@ -1,0 +1,58 @@
+version: 1
+name: digest
+description: Search, summarise each result, and post a digest; urgent ones need approval.
+inputs:
+  query: {type: string}
+  urgent: {type: boolean, required: false, default: false}
+outputs:
+  summary: {type: string}
+nodes:
+  start:
+    type: input
+  search:
+    type: tool
+    tool: web_search
+    input: {query: $inputs.query}
+  summarise:
+    type: map
+    over: $search.results
+    node:
+      type: llm
+      model: fast
+      prompt: Summarise this result in one sentence.
+      input: {result: $item}
+    concurrency: 2
+    max_items: 20
+  triage:
+    type: branch
+    cases:
+      - {when: $inputs.urgent == true, goto: approve}
+    default: digest
+  approve:
+    type: human_approval
+    input: $summarise
+    message: Post this urgent digest?
+  digest:
+    type: transform
+    input: {items: $summarise}
+    template: 'Digest: {{ items }}'
+  post:
+    type: http
+    method: POST
+    url: https://hooks.example.com/digest
+    body: {text: $digest.text}
+    auth: {secret: hooks}
+  finish:
+    type: output
+    values: {summary: $digest.text}
+edges:
+  - [start, search]
+  - [search, summarise]
+  - [summarise, triage]
+  - [triage, approve]
+  - [triage, digest]
+  - [digest, post]
+  - [post, finish]
+permissions:
+  network: [api.openai.com, hooks.example.com]
+  secrets: [openai, hooks]

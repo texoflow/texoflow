@@ -1,0 +1,9 @@
+version: 1
+id: billing_agent
+name: Billing agent
+description: Answers questions about charges, refunds and invoices.
+task: Draft a reply to the billing ticket.
+model: fast
+output_schema:
+  reply: {type: string}
+color: teal

@@ -1,0 +1,32 @@
+[project]
+name = "fixture"
+
+[providers.openai]
+kind = "openai_compat"
+base_url = "https://api.openai.com/v1"
+api_key = "secret:openai"
+
+[providers.ollama]
+kind = "openai_compat"
+base_url = "http://127.0.0.1:11434/v1"
+
+[models]
+fast = "openai:gpt-4.1-mini"
+smart = "openai:gpt-4.1"
+local = "ollama:llama3.2"
+
+[tools.web_search]
+function = "fixture_tools:web_search"
+output_trust = "untrusted"
+outbound = true
+output_schema = { results = { type = "array", items = { type = "string" } } }
+
+[tools.read_url]
+function = "fixture_tools:read_url"
+output_trust = "untrusted"
+outbound = true
+input_schema = { url = { type = "string" } }
+
+[limits]
+max_cost_usd_per_run = 1.0
+max_cost_usd_per_day = 5.0

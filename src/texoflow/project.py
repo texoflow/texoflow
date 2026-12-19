@@ -1,0 +1,227 @@
+"""The project: ``texo.toml`` settings and the files around it.
+
+``texo.toml`` holds providers, model aliases (``fast``, ``smart``), the tool registry and
+project-wide limits. It never holds secret values: providers name a keychain entry with
+``api_key = "secret:<name>"``.
+"""
+
+from __future__ import annotations
+
+import re
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, ValidationError, field_validator
+
+from texoflow.errors import Diagnostic, SpecError
+from texoflow.spec.agent import AgentSpec
+from texoflow.spec.common import Identifier, SpecModel
+from texoflow.spec.fields import FieldSpec
+from texoflow.spec.yamlio import AGENT_SUFFIX, Document, load_agent, read_text
+
+CONFIG_NAME = "texo.toml"
+SECRET_PREFIX = "secret:"  # noqa: S105 - a prefix for secret names, not a secret
+_SECRET_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+_FUNCTION_RE = re.compile(r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$")
+_MODEL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*:\S+$")
+
+
+def check_secret_name(name: str) -> str:
+    if not _SECRET_NAME_RE.match(name):
+        raise ValueError(f"secret name '{name}' may use letters, digits, '_', '-' and '.' only")
+    return name
+
+
+class ProviderConfig(SpecModel):
+    """One model provider. ``kind`` picks the adapter."""
+
+    kind: Literal["openai_compat", "anthropic", "gemini", "fake"]
+    base_url: str | None = None
+    api_key: str | None = None
+
+    @field_validator("api_key")
+    @classmethod
+    def _reference_only(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not value.startswith(SECRET_PREFIX):
+            raise ValueError(
+                'api_key must name a stored secret, like "secret:openai", never hold the key; '
+                "store the key with: texo secrets set openai"
+            )
+        check_secret_name(value.removeprefix(SECRET_PREFIX))
+        return value
+
+    @property
+    def secret(self) -> str | None:
+        """The keychain entry holding this provider's key, if it needs one."""
+        return self.api_key.removeprefix(SECRET_PREFIX) if self.api_key else None
+
+
+class ToolConfig(SpecModel):
+    """A Python function made available to flows and agents.
+
+    The labels feed the lethal-trifecta check: ``output_trust: untrusted`` for tools that
+    return web, email or file content; ``reads_private`` for tools that reach private data;
+    ``outbound`` for tools that can send data out.
+    """
+
+    function: str
+    description: str = ""
+    input_schema: dict[str, FieldSpec] | None = None
+    output_schema: dict[str, FieldSpec] | None = None
+    output_trust: Literal["trusted", "untrusted"] = "trusted"
+    reads_private: bool = False
+    outbound: bool = False
+
+    @field_validator("function")
+    @classmethod
+    def _import_path(cls, value: str) -> str:
+        if not _FUNCTION_RE.match(value):
+            raise ValueError(f"function '{value}' must look like 'package.module:function'")
+        return value
+
+
+class ProjectLimits(SpecModel):
+    max_cost_usd_per_run: float | None = Field(default=None, ge=0)
+    max_cost_usd_per_day: float | None = Field(default=None, ge=0)
+
+
+class ProjectInfo(SpecModel):
+    name: str = "texo-project"
+
+
+class ProjectConfig(SpecModel):
+    """The contents of ``texo.toml``."""
+
+    project: ProjectInfo = Field(default_factory=ProjectInfo)
+    providers: dict[Identifier, ProviderConfig] = Field(default_factory=dict)
+    models: dict[Identifier, str] = Field(default_factory=dict)
+    tools: dict[Identifier, ToolConfig] = Field(default_factory=dict)
+    limits: ProjectLimits = Field(default_factory=ProjectLimits)
+
+    @field_validator("models")
+    @classmethod
+    def _provider_model(cls, value: dict[str, str]) -> dict[str, str]:
+        for alias, target in value.items():
+            if not _MODEL_RE.match(target):
+                raise ValueError(
+                    f"model alias '{alias}' must point to 'provider:model', like 'ollama:llama3.2'"
+                )
+        return value
+
+
+@dataclass(frozen=True)
+class ModelRef:
+    """A model resolved through the project: which provider, which model name."""
+
+    provider: str
+    model: str
+    alias: str | None = None
+
+
+@dataclass
+class Project:
+    """A folder with ``texo.toml``, ``agents/``, ``workflows/`` and ``prompts/``."""
+
+    root: Path
+    config: ProjectConfig = field(default_factory=ProjectConfig)
+    _agents: dict[str, Document[AgentSpec]] | None = field(default=None, repr=False)
+
+    @classmethod
+    def load(cls, root: Path) -> Project:
+        """Load ``root/texo.toml``."""
+        root = Path(root).resolve()
+        path = root / CONFIG_NAME
+        text = read_text(path)
+        try:
+            data = tomllib.loads(text)
+        except tomllib.TOMLDecodeError as exc:
+            raise SpecError(
+                [
+                    Diagnostic(
+                        f"texo.toml is not valid TOML: {exc}.",
+                        "Fix the syntax near the reported line.",
+                        file=path,
+                        code="toml_syntax",
+                    )
+                ]
+            ) from None
+        try:
+            config = ProjectConfig.model_validate(data)
+        except ValidationError as exc:
+            raise SpecError(
+                [
+                    Diagnostic(
+                        f"texo.toml: {'.'.join(str(p) for p in e['loc'])}: "
+                        f"{e['msg'].removeprefix('Value error, ')}.",
+                        "Correct texo.toml.",
+                        file=path,
+                        code=e["type"],
+                    )
+                    for e in exc.errors()
+                ]
+            ) from None
+        return cls(root=root, config=config)
+
+    @classmethod
+    def find(cls, start: Path) -> Project:
+        """Find ``texo.toml`` in ``start`` or any parent folder."""
+        start = Path(start).resolve()
+        folder = start if start.is_dir() else start.parent
+        for candidate in (folder, *folder.parents):
+            if (candidate / CONFIG_NAME).is_file():
+                return cls.load(candidate)
+        raise SpecError(
+            [
+                Diagnostic(
+                    f"No texo.toml found in {folder.as_posix()} or its parent folders.",
+                    "Run 'texo init' in your project folder.",
+                    code="no_project",
+                )
+            ]
+        )
+
+    def resolve_model(self, name: str) -> ModelRef | None:
+        """Resolve an alias (``fast``) or a direct ``provider:model``; None if unknown."""
+        target = self.config.models.get(name)
+        alias = name if target is not None else None
+        target = target or name
+        if ":" not in target:
+            return None
+        provider, model = target.split(":", 1)
+        if provider not in self.config.providers:
+            return None
+        return ModelRef(provider=provider, model=model, alias=alias)
+
+    def resolve_path(self, relative: str) -> Path | None:
+        """A project-relative path, or None if it would leave the project folder."""
+        candidate = Path(relative)
+        if candidate.is_absolute() or candidate.drive:
+            return None
+        resolved = (self.root / candidate).resolve()
+        return resolved if resolved.is_relative_to(self.root.resolve()) else None
+
+    def agents(self) -> dict[str, Document[AgentSpec]]:
+        """Every agent in ``agents/``, by id (loaded once)."""
+        if self._agents is None:
+            found: dict[str, Document[AgentSpec]] = {}
+            folder = self.root / "agents"
+            problems: list[Diagnostic] = []
+            for path in sorted(folder.glob(f"*{AGENT_SUFFIX}")) if folder.is_dir() else []:
+                try:
+                    doc = load_agent(path)
+                except SpecError as exc:
+                    problems.extend(exc.diagnostics)
+                    continue
+                found[doc.model.id] = doc
+            if problems:
+                raise SpecError(problems)
+            self._agents = found
+        return self._agents
+
+    def add_agent(self, doc: Document[AgentSpec]) -> None:
+        """Register an agent that is not (yet) on disk, e.g. created in code."""
+        self.agents()[doc.model.id] = doc

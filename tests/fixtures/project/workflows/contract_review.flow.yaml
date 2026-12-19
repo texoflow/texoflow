@@ -1,0 +1,38 @@
+version: 1
+name: contract_review
+description: Three reviewers read a contract at once; their findings are combined.
+inputs:
+  contract: {type: string, trust: untrusted}
+outputs:
+  findings: {type: object, from: $combine}
+nodes:
+  fan_out:
+    type: parallel
+    input: $inputs.contract
+  legal:
+    type: llm
+    model: smart
+    prompt: prompts/review.md
+    input: {text: $fan_out, focus: legal}
+  finance:
+    type: llm
+    model: smart
+    prompt: prompts/review.md
+    input: {text: $fan_out, focus: finance}
+  privacy:
+    type: llm
+    model: local
+    prompt: prompts/review.md
+    input: {text: $fan_out, focus: privacy}
+  combine:
+    type: merge
+edges:
+  - [fan_out, legal]
+  - [fan_out, finance]
+  - [fan_out, privacy]
+  - [legal, combine]
+  - [finance, combine]
+  - [privacy, combine]
+permissions:
+  network: [api.openai.com, 127.0.0.1]
+  secrets: [openai]

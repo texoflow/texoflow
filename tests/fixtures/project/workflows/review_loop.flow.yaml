@@ -1,0 +1,35 @@
+version: 1
+name: review_loop
+description: Research a topic, then improve a draft until the critic approves.
+inputs:
+  topic: {type: string}
+outputs:
+  draft: {type: string, from: $review.writer.draft}
+nodes:
+  research:
+    type: agent
+    agent: researcher
+    input: {question: $inputs.topic}
+    tools: [web_search]
+    limits: {max_steps: 4}
+  review:
+    type: loop
+    input: {notes: $research.answer}
+    max_rounds: 3
+    until: $critic.approved
+    nodes:
+      writer:
+        type: agent
+        agent: writer
+        input: {notes: $loop.input.notes, feedback: $loop.last.critic.feedback}
+      critic:
+        type: agent
+        agent: critic
+        input: {draft: $writer.draft}
+    edges:
+      - [writer, critic]
+edges:
+  - [research, review]
+permissions:
+  network: [api.openai.com]
+  secrets: [openai]

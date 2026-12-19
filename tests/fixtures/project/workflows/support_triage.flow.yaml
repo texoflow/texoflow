@@ -1,0 +1,31 @@
+version: 1
+name: support_triage
+description: Classify a ticket, hand it to the right agent, ask a human before sending.
+inputs:
+  ticket: {type: string, trust: untrusted}
+outputs:
+  reply: {type: string, from: $approve.value}
+nodes:
+  classify:
+    type: llm
+    model: fast                  # alias defined in texo.toml
+    prompt: prompts/classify.md
+    input: {text: $inputs.ticket}
+    output_schema:
+      category: {enum: [billing, bug, other]}
+      urgent: {type: boolean}
+    retry: {attempts: 2}
+  route:
+    type: router
+    agents: [billing_agent, tech_agent]   # picks one by reading their descriptions
+    input: {ticket: $inputs.ticket, category: $classify.category}
+  approve:
+    type: human_approval
+    input: $route.reply
+edges:
+  - [classify, route]
+  - [route, approve]
+limits: {max_cost_usd: 0.05, timeout_s: 60}
+permissions:
+  network: [api.openai.com]
+  secrets: [openai]

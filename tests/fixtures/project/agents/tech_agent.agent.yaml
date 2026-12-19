@@ -1,0 +1,10 @@
+version: 1
+id: tech_agent
+name: Technical agent
+description: Diagnoses bugs and explains workarounds.
+task: Draft a reply to the technical ticket.
+model: fast
+output_schema:
+  reply: {type: string}
+  severity: {enum: [low, medium, high]}
+color: plum

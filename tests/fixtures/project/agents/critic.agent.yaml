@@ -1,0 +1,11 @@
+version: 1
+id: critic
+name: Critic
+description: Checks drafts for unsupported claims.
+task: Approve the draft, or give specific feedback.
+model: smart
+output_schema:
+  approved: {type: boolean}
+  feedback: {type: string}
+limits: {max_steps: 4}
+color: madder

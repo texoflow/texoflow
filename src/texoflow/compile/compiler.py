@@ -1,0 +1,1126 @@
+"""Compile a validated flow into a run plan, finding every problem before anything runs.
+
+Checks: unknown nodes, agents, tools and models; references to nodes that do not run first;
+unknown output fields; enum values that can never match; type mismatches where types are
+declared; cycles; secrets used but not declared; agent tool and limit overrides that would
+widen an agent; branch cases that disagree with edges; prompt files missing or outside the
+project. Every problem is reported at once, each with a fix.
+"""
+
+from __future__ import annotations
+
+import ast
+import difflib
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from ruamel.yaml.comments import CommentedMap
+
+from texoflow.compile.expr import Expr, parse_expr
+from texoflow.compile.plan import Plan, PlanNode
+from texoflow.errors import CompileError, Diagnostic, ExprError, Severity, SpecError
+from texoflow.project import ModelRef, Project
+from texoflow.spec.agent import AgentBody, AgentSpec
+from texoflow.spec.common import Limits, Ref, parse_ref
+from texoflow.spec.fields import (
+    TEXT_OUTPUT,
+    FieldSpec,
+    compatible,
+    object_of,
+    value_matches,
+)
+from texoflow.spec.flow import FlowSpec
+from texoflow.spec.nodes import (
+    AgentNode,
+    BranchNode,
+    Edge,
+    HttpNode,
+    HumanApprovalNode,
+    InputNode,
+    LlmNode,
+    LoopNode,
+    MapNode,
+    MergeNode,
+    Node,
+    OutputNode,
+    ParallelNode,
+    RouterNode,
+    ToolNode,
+    TransformNode,
+)
+from texoflow.spec.yamlio import Document, line_of
+
+_FILE_SUFFIXES = (".md", ".txt")
+DEFAULT_ROUTER_MODEL = "fast"
+_HTTP_OUTPUT = object_of(
+    {
+        "status": FieldSpec(type="integer"),
+        "headers": FieldSpec(type="object"),
+        "body": FieldSpec(type="any"),
+    }
+)
+
+
+@dataclass
+class CompileResult:
+    """The plan (when there are no errors) and every diagnostic found."""
+
+    plan: Plan | None
+    diagnostics: list[Diagnostic]
+
+    @property
+    def errors(self) -> list[Diagnostic]:
+        return [d for d in self.diagnostics if d.severity == "error"]
+
+    @property
+    def warnings(self) -> list[Diagnostic]:
+        return [d for d in self.diagnostics if d.severity == "warning"]
+
+    @property
+    def ok(self) -> bool:
+        return self.plan is not None and not self.errors
+
+    def raise_for_errors(self) -> Plan:
+        """The plan, or a CompileError listing every error."""
+        if self.plan is None or self.errors:
+            raise CompileError(self.errors)
+        return self.plan
+
+
+@dataclass
+class _Scope:
+    """What references may see while checking one graph (the flow, a loop body, a map step)."""
+
+    loc: tuple[str | int, ...]
+    ids: list[str]
+    preds: dict[str, set[str]] = field(default_factory=dict)
+    succs: dict[str, list[str]] = field(default_factory=dict)
+    ancestors: dict[str, set[str]] = field(default_factory=dict)
+    types: dict[str, FieldSpec | None] = field(default_factory=dict)
+    outer_types: dict[str, FieldSpec | None] = field(default_factory=dict)
+    """Nodes of enclosing graphs that run before this one."""
+    outer_all: set[str] = field(default_factory=set)
+    item: FieldSpec | bool | None = False
+    """False outside a map; otherwise the item type (None if unknown)."""
+    loop_input: FieldSpec | bool | None = False
+    """False outside a loop; otherwise the loop input type (None if unknown)."""
+    loop_types: dict[str, FieldSpec | None] = field(default_factory=dict)
+
+
+def _suggest(word: str, options: Iterable[str]) -> str:
+    match = difflib.get_close_matches(word, list(options), n=1, cutoff=0.6)
+    return f" Did you mean '{match[0]}'?" if match else ""
+
+
+def _looks_like_file(text: str) -> bool:
+    stripped = text.strip()
+    return "\n" not in stripped and len(stripped) < 256 and stripped.endswith(_FILE_SUFFIXES)
+
+
+def _fields_of(spec: FieldSpec | None) -> list[str]:
+    if spec is None or spec.properties is None:
+        return []
+    return list(spec.properties)
+
+
+class _Compiler:
+    def __init__(self, flow: FlowSpec, project: Project, file: Path | None, tree: Any) -> None:
+        self.flow = flow
+        self.project = project
+        self.file = file
+        self.tree = tree
+        self.diagnostics: list[Diagnostic] = []
+        self.used_secrets: dict[str, str] = {}
+        self.checked_agents: set[str] = set()
+        try:
+            self.library: dict[str, AgentSpec] = {k: d.model for k, d in project.agents().items()}
+        except SpecError as exc:
+            self.diagnostics.extend(exc.diagnostics)
+            self.library = {}
+
+    # ------------------------------------------------------------ reporting
+
+    def report(  # noqa: PLR0917 - (code, message, fix, loc, node) reads well at every call
+        self,
+        code: str,
+        message: str,
+        fix: str,
+        loc: tuple[str | int, ...] = (),
+        node: str | None = None,
+        severity: Severity = "error",
+    ) -> None:
+        line = line_of(self.tree, loc)[0] if self.tree is not None and loc else None
+        self.diagnostics.append(
+            Diagnostic(
+                message=message,
+                fix=fix,
+                severity=severity,
+                code=code,
+                file=self.file,
+                line=line,
+                node=node,
+            )
+        )
+
+    # ---------------------------------------------------------------- graph
+
+    def graph(
+        self, scope: _Scope, edges: list[Edge], nodes: Mapping[str, Node]
+    ) -> tuple[str, ...] | None:
+        succs: dict[str, list[str]] = {n: [] for n in scope.ids}
+        scope.succs = succs
+        scope.preds = {n: set() for n in scope.ids}
+        for index, (src, dst) in enumerate(edges):
+            bad = [n for n in (src, dst) if n not in nodes]
+            for name in bad:
+                self.report(
+                    "unknown_node",
+                    f"Edge [{src}, {dst}] uses unknown node '{name}'.",
+                    ("Add the node or fix the edge." + _suggest(name, scope.ids)).strip(),
+                    (*scope.loc[:-1], "edges", index),
+                )
+            if bad:
+                continue
+            if dst not in succs[src]:
+                succs[src].append(dst)
+                scope.preds[dst].add(src)
+        position = {n: i for i, n in enumerate(scope.ids)}
+        indegree = {n: len(scope.preds[n]) for n in scope.ids}
+        ready = sorted((n for n in scope.ids if indegree[n] == 0), key=position.__getitem__)
+        order: list[str] = []
+        while ready:
+            current = ready.pop(0)
+            order.append(current)
+            for nxt in succs[current]:
+                indegree[nxt] -= 1
+                if indegree[nxt] == 0:
+                    ready.append(nxt)
+                    ready.sort(key=position.__getitem__)
+        if len(order) != len(scope.ids):
+            cycle = self._find_cycle(scope.preds, {n for n in scope.ids if n not in order})
+            self.report(
+                "cycle",
+                f"Edges form a cycle: {' → '.join(cycle)}.",
+                "Workflows run top to bottom. To repeat steps, put them in a loop node "
+                "with max_rounds.",
+                (*scope.loc[:-1], "edges"),
+            )
+            return None
+        for name in order:
+            seen: set[str] = set()
+            for pred in scope.preds[name]:
+                seen.add(pred)
+                seen |= scope.ancestors[pred]
+            scope.ancestors[name] = seen
+        self._warn_isolated(scope)
+        return tuple(order)
+
+    def _warn_isolated(self, scope: _Scope) -> None:
+        if len(scope.ids) < 2:
+            return
+        for name in scope.ids:
+            if not scope.preds[name] and not scope.succs[name]:
+                self.report(
+                    "isolated",
+                    f"Node '{name}' is not connected to any other node.",
+                    "Connect it with an edge, or remove it.",
+                    (*scope.loc, name),
+                    name,
+                    "warning",
+                )
+
+    @staticmethod
+    def _find_cycle(preds: dict[str, set[str]], stuck: set[str]) -> list[str]:
+        """Every node left after topological sorting has a stuck predecessor: walk back."""
+        current = min(stuck)
+        path = [current]
+        while True:
+            current = min(p for p in preds[current] if p in stuck)
+            if current in path:
+                cycle = path[path.index(current) :]
+                cycle.reverse()
+                return [*cycle, cycle[0]]
+            path.append(current)
+
+    # ----------------------------------------------------------- references
+
+    def check_ref(self, ref: Ref, node: str, scope: _Scope, where: str) -> FieldSpec | None:
+        """Check one reference used by ``node``; return its type (None if unknown or invalid)."""
+        found = self._ref_base(ref, node, scope, where)
+        if found is None:
+            return None
+        base, path = found
+        if base is None:
+            return None
+        try:
+            return base.lookup(path)
+        except KeyError as missing:
+            self._unknown_field(ref, base, path, str(missing.args[0]), (node, scope, where))
+            return None
+
+    _Resolved = tuple[FieldSpec | None, tuple[str, ...]] | None
+    """(base type, remaining field path), or None when an error was reported."""
+
+    def _ref_base(self, ref: Ref, node: str, scope: _Scope, where: str) -> _Resolved:
+        loc = (*scope.loc, node)
+        if ref.root == "inputs":
+            return self._input_base(ref, node, loc, where)
+        if ref.root == "item":
+            if scope.item is False:
+                self.report(
+                    "item_outside_map",
+                    f"{where} uses {ref} outside a map node.",
+                    "$item is only available inside a map node's step.",
+                    loc,
+                    node,
+                )
+                return None
+            return (None if scope.item is True else scope.item), ref.path
+        if ref.root == "loop":
+            return self._loop_base(ref, node, scope, where)
+        return self._node_base(ref, node, scope, where)
+
+    def _input_base(self, ref: Ref, node: str, loc: tuple[str | int, ...], where: str) -> _Resolved:
+        if not ref.path:
+            return object_of(dict(self.flow.inputs)), ()
+        name = ref.path[0]
+        if name not in self.flow.inputs:
+            self.report(
+                "unknown_input",
+                f"{where} uses {ref}, but the flow has no input '{name}'.",
+                (
+                    "Declare it under inputs:, or fix the name." + _suggest(name, self.flow.inputs)
+                ).strip(),
+                loc,
+                node,
+            )
+            return None
+        return self.flow.inputs[name], ref.path[1:]
+
+    def _loop_base(self, ref: Ref, node: str, scope: _Scope, where: str) -> _Resolved:
+        loc = (*scope.loc, node)
+        if scope.loop_input is False:
+            self.report(
+                "loop_outside_loop",
+                f"{where} uses {ref} outside a loop.",
+                "$loop.round, $loop.input and $loop.last are only available inside a loop node.",
+                loc,
+                node,
+            )
+            return None
+        head, rest = (ref.path[0], ref.path[1:]) if ref.path else ("", ())
+        if head == "round":
+            return FieldSpec(type="integer"), rest
+        if head == "input":
+            return (None if scope.loop_input is True else scope.loop_input), rest
+        if head == "last" and rest and rest[0] in scope.loop_types:
+            return scope.loop_types[rest[0]], rest[1:]
+        self.report(
+            "unknown_ref",
+            f"{where} uses {ref}.",
+            "Use $loop.round, $loop.input.<field> or $loop.last.<node in this loop>.<field>.",
+            loc,
+            node,
+        )
+        return None
+
+    def _node_base(self, ref: Ref, node: str, scope: _Scope, where: str) -> _Resolved:
+        loc = (*scope.loc, node)
+        root = ref.root
+        if root in scope.ids:
+            if root in scope.ancestors.get(node, set()):
+                return scope.types.get(root), ref.path
+            self.report(
+                "not_before",
+                f"{where} uses {ref}, but '{root}' does not run before '{node}'.",
+                f"Add the edge [{root}, {node}] (or a path of edges).",
+                loc,
+                node,
+            )
+            return None
+        if root in scope.outer_types:
+            return scope.outer_types[root], ref.path
+        if root in scope.outer_all:
+            self.report(
+                "not_before",
+                f"{where} uses {ref}, but '{root}' does not run before this step.",
+                f"Add an edge from '{root}' to the node containing this step.",
+                loc,
+                node,
+            )
+            return None
+        known = [*scope.ids, *scope.outer_types, "inputs"]
+        self.report(
+            "unknown_ref",
+            f"{where} uses {ref}, but there is no node '{root}'.",
+            ("Fix the reference." + _suggest(root, known)).strip(),
+            loc,
+            node,
+        )
+        return None
+
+    def _unknown_field(
+        self,
+        ref: Ref,
+        base: FieldSpec,
+        path: tuple[str, ...],
+        name: str,
+        context: tuple[str, _Scope, str],
+    ) -> None:
+        node, scope, where = context
+        prefix = path[: path.index(name)] if name in path else ()
+        try:
+            parent = base.lookup(prefix)
+        except KeyError:  # pragma: no cover - the prefix resolved before the failing part
+            parent = None
+        fields = _fields_of(parent)
+        listing = f" Its fields: {', '.join(fields)}." if fields else ""
+        self.report(
+            "unknown_field",
+            f"{where} uses {ref}, but there is no field '{name}'.{listing}",
+            ("Fix the field name." + _suggest(name, fields)).strip(),
+            (*scope.loc, node),
+            node,
+        )
+
+    def value_type(  # noqa: PLR0911 - one return per kind of value
+        self, value: Any, node: str, scope: _Scope, where: str
+    ) -> FieldSpec | None:
+        """Check every reference in an input value and infer its type."""
+        if isinstance(value, str):
+            try:
+                ref = parse_ref(value)
+            except ValueError as exc:  # pragma: no cover - caught by spec validation
+                self.report("bad_ref", str(exc), "", (*scope.loc, node), node)
+                return None
+            if ref is not None:
+                return self.check_ref(ref, node, scope, where)
+            return FieldSpec(type="string")
+        if isinstance(value, Mapping):
+            return object_of(
+                {k: self.value_type(v, node, scope, where) or FieldSpec() for k, v in value.items()}
+            )
+        if isinstance(value, list):
+            for item in value:
+                self.value_type(item, node, scope, where)
+            return FieldSpec(type="array")
+        if value is None:
+            return None
+        if isinstance(value, bool):
+            return FieldSpec(type="boolean")
+        return FieldSpec(type="integer" if isinstance(value, int) else "number")
+
+    def expression(self, source: str, node: str, scope: _Scope, where: str) -> Expr | None:
+        try:
+            expr = parse_expr(source)
+        except ExprError as exc:
+            self.report(
+                "bad_expression", f"{where}: {exc.message}", exc.fix, (*scope.loc, node), node
+            )
+            return None
+        types: dict[str, FieldSpec | None] = {}
+        for root, path in expr.refs:
+            key = "$" + ".".join((root, *path))
+            types[key] = self.check_ref(Ref(root, path), node, scope, where)
+        self._check_enum_literals(expr, types, node, scope, where)
+        return expr
+
+    def _check_enum_literals(
+        self,
+        expr: Expr,
+        types: dict[str, FieldSpec | None],
+        node: str,
+        scope: _Scope,
+        where: str,
+    ) -> None:
+        """Flag comparisons with a value the field can never have (``== "refund"``)."""
+        for item in ast.walk(expr.tree):
+            if not isinstance(item, ast.Compare) or len(item.ops) != 1:
+                continue
+            sides = [item.left, item.comparators[0]]
+            for ref_side, lit_side in (sides, sides[::-1]):
+                spec = types.get(_ref_key(ref_side))
+                if spec is None or spec.enum is None:
+                    continue
+                literals = _literals(lit_side)
+                bad = [v for v in literals if v not in spec.enum]
+                for value in bad:
+                    options = ", ".join(str(v) for v in spec.enum)
+                    self.report(
+                        "enum_value",
+                        f"{where} compares with {value!r}, which is not one of: {options}.",
+                        (
+                            "Use one of the listed values."
+                            + _suggest(str(value), [str(v) for v in spec.enum])
+                        ).strip(),
+                        (*scope.loc, node),
+                        node,
+                    )
+
+    # --------------------------------------------------------------- models
+
+    def model(self, name: str, node: str, scope: _Scope, field_name: str) -> ModelRef | None:
+        ref = self.project.resolve_model(name)
+        loc = (*scope.loc, node, field_name)
+        if ref is None:
+            target = self.project.config.models.get(name)
+            if target is not None and ":" in target:
+                provider = target.split(":", 1)[0]
+                self.report(
+                    "unknown_provider",
+                    f"Model '{name}' points to provider '{provider}', which is not configured.",
+                    f"Add [providers.{provider}] to texo.toml.",
+                    loc,
+                    node,
+                )
+            else:
+                aliases = list(self.project.config.models)
+                self.report(
+                    "unknown_model",
+                    f"Model '{name}' is not defined.",
+                    f'Add it under [models] in texo.toml, e.g. {name} = "ollama:llama3.2".'
+                    + _suggest(name, aliases),
+                    loc,
+                    node,
+                )
+            return None
+        secret = self.project.config.providers[ref.provider].secret
+        if secret is not None:
+            self.used_secrets.setdefault(secret, f"model '{name}' (provider '{ref.provider}')")
+        return ref
+
+    def text_or_file(self, text: str | None, node: str, scope: _Scope, field_name: str) -> None:
+        if text is None or not _looks_like_file(text):
+            return
+        loc = (*scope.loc, node, field_name)
+        path = self.project.resolve_path(text.strip())
+        if path is None:
+            self.report(
+                "path_outside",
+                f"{field_name} file '{text}' is outside the project folder.",
+                "Keep prompt files inside the project, e.g. prompts/name.md.",
+                loc,
+                node,
+            )
+        elif not path.is_file():
+            self.report(
+                "file_missing",
+                f"{field_name} file '{text}' does not exist.",
+                f"Create {text}, or write the text inline.",
+                loc,
+                node,
+            )
+
+    # --------------------------------------------------------------- agents
+
+    def check_library_agent(self, agent_id: str, node: str, scope: _Scope) -> AgentSpec | None:
+        agent = self.library.get(agent_id)
+        if agent is None:
+            self.report(
+                "unknown_agent",
+                f"There is no agent '{agent_id}' in agents/.",
+                (
+                    f"Create agents/{agent_id}.agent.yaml, or fix the id."
+                    + _suggest(agent_id, self.library)
+                ),
+                (*scope.loc, node),
+                node,
+            )
+            return None
+        if agent_id not in self.checked_agents:
+            self.checked_agents.add(agent_id)
+            self.check_agent_body(agent, node, scope, f"agent '{agent_id}'")
+            self._check_delegate_cycle(agent_id, node, scope)
+        return agent
+
+    def check_agent_body(self, agent: AgentBody, node: str, scope: _Scope, label: str) -> None:
+        self.model(agent.model, node, scope, "agent")
+        self.text_or_file(agent.instructions, node, scope, "instructions")
+        for tool in agent.tools:
+            if tool not in self.project.config.tools:
+                self.report(
+                    "unknown_tool",
+                    f"{label} lists tool '{tool}', which is not registered.",
+                    f'Add [tools.{tool}] to texo.toml with function = "module:function".'
+                    + _suggest(tool, self.project.config.tools),
+                    (*scope.loc, node),
+                    node,
+                )
+        for delegate in agent.delegates:
+            if delegate not in self.library:
+                self.report(
+                    "unknown_agent",
+                    f"{label} delegates to unknown agent '{delegate}'.",
+                    (
+                        "Create it in agents/ or remove it from delegates."
+                        + _suggest(delegate, self.library)
+                    ),
+                    (*scope.loc, node),
+                    node,
+                )
+            else:
+                self.check_library_agent(delegate, node, scope)
+
+    def _check_delegate_cycle(self, start: str, node: str, scope: _Scope) -> None:
+        stack: list[tuple[str, list[str]]] = [(start, [start])]
+        while stack:
+            current, path = stack.pop()
+            agent = self.library.get(current)
+            for nxt in agent.delegates if agent else []:
+                if nxt == start:
+                    self.report(
+                        "delegate_cycle",
+                        f"Agents delegate in a circle: {' → '.join([*path, nxt])}.",
+                        "Remove one of the delegates.",
+                        (*scope.loc, node),
+                        node,
+                    )
+                    return
+                if nxt not in path and len(path) < 20:
+                    stack.append((nxt, [*path, nxt]))
+
+    def agent_node(self, name: str, spec: AgentNode, scope: _Scope, pn: PlanNode) -> None:
+        if isinstance(spec.agent, str):
+            base: AgentBody | None = self.check_library_agent(spec.agent, name, scope)
+            label = f"agent '{spec.agent}'"
+        else:
+            base = spec.agent
+            label = "inline agent"
+            self.check_agent_body(base, name, scope, label)
+        self.value_type(spec.input, name, scope, f"node '{name}' input")
+        if base is None:
+            return
+        data = base.model_dump(exclude={"version", "id"})
+        if spec.task is not None:
+            data["task"] = spec.task
+        if spec.tools is not None:
+            extra = [t for t in spec.tools if t not in base.tools]
+            for tool in extra:
+                self.report(
+                    "tool_not_allowed",
+                    f"Node '{name}' gives {label} tool '{tool}', which the agent does not allow.",
+                    f"Add '{tool}' to the agent's tools, or remove it from this node.",
+                    (*scope.loc, name, "tools"),
+                    name,
+                )
+            data["tools"] = [t for t in spec.tools if t in base.tools]
+        if spec.limits is not None:
+            data["limits"] = self._tighter_limits(
+                base.limits, spec.limits, name, scope
+            ).model_dump()
+        if base.input_schema is not None and isinstance(spec.input, Mapping):
+            self._check_inputs(base.input_schema, spec.input, name, scope, label)
+        pn.agent = AgentBody.model_validate(data)
+        pn.model = self.project.resolve_model(pn.agent.model)
+        pn.output_type = pn.agent.output_type()
+
+    def _tighter_limits(self, base: Limits, override: Limits, name: str, scope: _Scope) -> Limits:
+        merged = base.model_dump()
+        for key, value in override.model_dump(exclude_none=True).items():
+            current = merged.get(key)
+            if current is not None and value > current:
+                self.report(
+                    "looser_limit",
+                    f"Node '{name}' sets limits.{key} to {value}, looser "
+                    f"than the agent's {current}.",
+                    "A node may only tighten an agent's "
+                    "limits; lower the value or change the agent.",
+                    (*scope.loc, name, "limits"),
+                    name,
+                )
+                continue
+            merged[key] = value
+        return Limits.model_validate(merged)
+
+    def _check_inputs(
+        self,
+        schema: Mapping[str, FieldSpec],
+        given: Mapping[str, Any],
+        name: str,
+        scope: _Scope,
+        label: str,
+    ) -> None:
+        for key, spec in schema.items():
+            if key not in given:
+                if spec.required and spec.default is None:
+                    self.report(
+                        "missing_input",
+                        f"Node '{name}' does not pass '{key}', which {label} requires.",
+                        f"Add '{key}:' to the node's input.",
+                        (*scope.loc, name, "input"),
+                        name,
+                    )
+                continue
+            produced = self.value_type(given[key], name, scope, f"node '{name}' input")
+            if not compatible(produced, spec):
+                have = produced.kind if produced else "any"
+                self.report(
+                    "type_mismatch",
+                    f"Node '{name}' passes {have} as '{key}', but {label} expects {spec.kind}.",
+                    "Pass a value of the expected type.",
+                    (*scope.loc, name, "input"),
+                    name,
+                )
+
+    # ---------------------------------------------------------------- nodes
+
+    def node(self, name: str, spec: Node, scope: _Scope) -> PlanNode:
+        """Check one node and resolve what the runtime needs for it."""
+        pn = PlanNode(id=name, spec=spec, preds=tuple(sorted(scope.preds.get(name, ()))))
+        _HANDLERS[type(spec)](self, name, spec, scope, pn)
+        return pn
+
+    def llm_node(self, name: str, spec: LlmNode, scope: _Scope, pn: PlanNode) -> None:
+        pn.model = self.model(spec.model, name, scope, "model")
+        self.text_or_file(spec.prompt, name, scope, "prompt")
+        self.text_or_file(spec.system, name, scope, "system")
+        self.value_type(spec.input, name, scope, f"node '{name}' input")
+        pn.output_type = (
+            object_of(spec.output_schema) if spec.output_schema is not None else TEXT_OUTPUT
+        )
+
+    def tool_node(self, name: str, spec: ToolNode, scope: _Scope, pn: PlanNode) -> None:
+        self.value_type(spec.input, name, scope, f"node '{name}' input")
+        tool = self.project.config.tools.get(spec.tool)
+        if tool is None:
+            self.report(
+                "unknown_tool",
+                f"Tool '{spec.tool}' is not registered.",
+                f"Add [tools.{spec.tool}] to texo.toml."
+                + _suggest(spec.tool, self.project.config.tools),
+                (*scope.loc, name),
+                name,
+            )
+            return
+        if tool.input_schema is not None and isinstance(spec.input, Mapping):
+            self._check_inputs(tool.input_schema, spec.input, name, scope, f"tool '{spec.tool}'")
+        pn.output_type = object_of(tool.output_schema) if tool.output_schema else None
+
+    def http_node(self, name: str, spec: HttpNode, scope: _Scope, pn: PlanNode) -> None:
+        self.http(name, spec, scope)
+        pn.output_type = _HTTP_OUTPUT
+
+    def branch_node(self, name: str, spec: BranchNode, scope: _Scope, pn: PlanNode) -> None:
+        exprs = [
+            self.expression(c.when, name, scope, f"node '{name}' case {i + 1}")
+            for i, c in enumerate(spec.cases)
+        ]
+        pn.exprs = tuple(e for e in exprs if e is not None)
+        self.branch_edges(name, spec, scope)
+        pn.output_type = object_of({"goto": FieldSpec(type="string")})
+
+    def transform_node(self, name: str, spec: TransformNode, scope: _Scope, pn: PlanNode) -> None:
+        self.value_type(spec.input, name, scope, f"node '{name}' input")
+        if spec.template is not None:
+            self._check_template(spec.template, name, scope)
+            pn.output_type = TEXT_OUTPUT
+        else:
+            pn.output_type = self.value_type(spec.set, name, scope, f"node '{name}' set")
+
+    def approval_node(
+        self, name: str, spec: HumanApprovalNode, scope: _Scope, pn: PlanNode
+    ) -> None:
+        value = self.value_type(spec.input, name, scope, f"node '{name}' input")
+        pn.output_type = object_of(
+            {
+                "approved": FieldSpec(type="boolean"),
+                "value": value or FieldSpec(),
+                "note": FieldSpec(type="string", required=False),
+            }
+        )
+
+    def parallel_node(self, name: str, spec: ParallelNode, scope: _Scope, pn: PlanNode) -> None:
+        pn.output_type = self.value_type(spec.input, name, scope, f"node '{name}' input")
+
+    def merge_node(self, name: str, spec: MergeNode, scope: _Scope, pn: PlanNode) -> None:
+        preds = sorted(scope.preds.get(name, ()))
+        if not preds:
+            self.report(
+                "merge_without_inputs",
+                f"Merge node '{name}' has no incoming edges.",
+                "Connect the branches it should combine.",
+                (*scope.loc, name),
+                name,
+            )
+        pn.output_type = (
+            object_of({p: scope.types.get(p) or FieldSpec() for p in preds})
+            if spec.mode == "object"
+            else FieldSpec(type="array")
+        )
+
+    def input_node(self, name: str, spec: InputNode, scope: _Scope, pn: PlanNode) -> None:
+        pn.output_type = object_of(dict(self.flow.inputs))
+
+    def output_node(self, name: str, spec: OutputNode, scope: _Scope, pn: PlanNode) -> None:
+        for key, value in spec.values.items():
+            self.value_type(value, name, scope, f"node '{name}' value '{key}'")
+        pn.output_type = FieldSpec(type="object", properties={})
+
+    def router(self, name: str, spec: RouterNode, scope: _Scope, pn: PlanNode) -> None:
+        agents: dict[str, AgentBody] = {}
+        for agent_id in spec.agents:
+            agent = self.check_library_agent(agent_id, name, scope)
+            if agent is not None:
+                agents[agent_id] = agent
+        exprs = []
+        for index, rule in enumerate(spec.rules):
+            if rule.agent not in spec.agents:
+                self.report(
+                    "router_rule_agent",
+                    f"Router '{name}' rule {index + 1} picks "
+                    f"'{rule.agent}', which is not in its agents list.",
+                    "Add the agent to agents:, or fix the rule.",
+                    (*scope.loc, name),
+                    name,
+                )
+            exprs.append(
+                self.expression(rule.when, name, scope, f"router '{name}' rule {index + 1}")
+            )
+        pn.exprs = tuple(e for e in exprs if e is not None)
+        if spec.default is not None and spec.default not in spec.agents:
+            self.report(
+                "router_default",
+                f"Router '{name}' default '{spec.default}' is not in its agents list.",
+                "Add it to agents:, or change default.",
+                (*scope.loc, name),
+                name,
+            )
+        model_name = spec.model or DEFAULT_ROUTER_MODEL
+        needs_model = not (spec.rules and spec.default)
+        if needs_model or spec.model is not None:
+            pn.model = self.model(model_name, name, scope, "model")
+        self.value_type(spec.input, name, scope, f"node '{name}' input")
+        pn.agents = agents
+        pn.output_type = _common_output([a.output_type() for a in agents.values()])
+
+    def http(self, name: str, spec: HttpNode, scope: _Scope) -> None:
+        loc = (*scope.loc, name, "url")
+        if not spec.url.startswith(("https://", "http://")):
+            self.report(
+                "bad_url",
+                f"HTTP node '{name}' url must start with https://.",
+                "Write the full address, e.g. https://api.example.com/items.",
+                loc,
+                name,
+            )
+        elif spec.url.startswith("http://"):
+            self.report(
+                "insecure_url",
+                f"HTTP node '{name}' uses plain http://.",
+                "Use https:// so the request cannot be read or changed on the way.",
+                loc,
+                name,
+                "warning",
+            )
+        for part in (spec.query, spec.body):
+            self.value_type(part, name, scope, f"node '{name}'")
+        if spec.auth is not None:
+            self.used_secrets.setdefault(spec.auth.secret, f"HTTP node '{name}'")
+
+    def branch_edges(self, name: str, spec: BranchNode, scope: _Scope) -> None:
+        targets = [c.goto for c in spec.cases] + ([spec.default] if spec.default else [])
+        succs = set(scope.succs.get(name, ()))
+        for target in targets:
+            if target not in scope.ids:
+                self.report(
+                    "unknown_node",
+                    f"Branch '{name}' goes to unknown node '{target}'.",
+                    ("Fix the target." + _suggest(target, scope.ids)).strip(),
+                    (*scope.loc, name),
+                    name,
+                )
+            elif target not in succs:
+                self.report(
+                    "branch_edge",
+                    f"Branch '{name}' goes to '{target}', but there is no edge [{name}, {target}].",
+                    f"Add the edge [{name}, {target}].",
+                    (*scope.loc, name),
+                    name,
+                )
+        for target in sorted(succs - set(targets)):
+            self.report(
+                "branch_edge",
+                f"Edge [{name}, {target}] has no matching case in branch '{name}'.",
+                f"Add a case with goto: {target}, or set default: {target}.",
+                (*scope.loc, name),
+                name,
+            )
+
+    def map_node(self, name: str, spec: MapNode, scope: _Scope, pn: PlanNode) -> None:
+        over: FieldSpec | None = None
+        try:
+            ref = parse_ref(spec.over)
+        except ValueError:
+            ref = None
+        if ref is None:
+            self.report(
+                "map_over",
+                f"Map node '{name}' must take 'over' from a reference.",
+                "Use over: $<node>.<list field>.",
+                (*scope.loc, name, "over"),
+                name,
+            )
+        else:
+            over = self.check_ref(ref, name, scope, f"map node '{name}' over")
+            if over is not None and over.kind not in {"array", "any"}:
+                self.report(
+                    "map_not_list",
+                    f"Map node '{name}' runs over {spec.over}, which is {over.kind}, not a list.",
+                    "Point 'over' at a list (array) field.",
+                    (*scope.loc, name, "over"),
+                    name,
+                )
+        item: FieldSpec | bool | None = over.items if over is not None and over.items else True
+        inner = _Scope(
+            loc=(*scope.loc, name),
+            ids=["node"],
+            item=item,
+            outer_types={
+                **scope.outer_types,
+                **{a: scope.types.get(a) for a in scope.ancestors.get(name, set())},
+            },
+            outer_all={*scope.outer_all, *scope.ids},
+            loop_input=scope.loop_input,
+            loop_types=scope.loop_types,
+        )
+        inner.preds = {"node": set()}
+        inner.ancestors = {"node": set()}
+        step = self.node("node", spec.node, inner)
+        pn.body = Plan(name=f"{name}.node", nodes={"node": step}, order=("node",))
+        pn.output_type = FieldSpec(type="array", items=step.output_type or FieldSpec())
+
+    def loop(self, name: str, spec: LoopNode, scope: _Scope, pn: PlanNode) -> None:
+        loop_input = self.value_type(spec.input, name, scope, f"loop '{name}' input")
+        inner = _Scope(
+            loc=(*scope.loc, name, "nodes"),
+            ids=list(spec.nodes),
+            outer_types={
+                **scope.outer_types,
+                **{a: scope.types.get(a) for a in scope.ancestors.get(name, set())},
+            },
+            outer_all={*scope.outer_all, *scope.ids},
+            item=scope.item,
+            loop_input=loop_input if loop_input is not None else True,
+            loop_types=dict.fromkeys(spec.nodes),
+        )
+        body = self.compile_graph(inner, spec.nodes, spec.edges, f"{name}")
+        if body is None:
+            return
+        inner.loop_types = dict(inner.types)
+        if spec.until is not None:
+            until_scope = _Scope(
+                loc=(*scope.loc, name),
+                ids=[*inner.ids, "__until__"],
+                types=inner.types,
+                outer_types=inner.outer_types,
+                outer_all=inner.outer_all,
+                loop_input=inner.loop_input,
+                loop_types=inner.loop_types,
+            )
+            until_scope.ancestors = {"__until__": set(inner.ids)}
+            expr = self.expression(spec.until, "__until__", until_scope, f"loop '{name}' until")
+            pn.exprs = (expr,) if expr is not None else ()
+        pn.body = body
+        pn.output_type = object_of(
+            {
+                "rounds": FieldSpec(type="integer"),
+                **{k: v or FieldSpec() for k, v in inner.types.items()},
+            }
+        )
+
+    def _check_template(self, template: str, name: str, scope: _Scope) -> None:
+        from jinja2 import TemplateSyntaxError  # noqa: PLC0415 - imported lazily (lightweight)
+        from jinja2.sandbox import SandboxedEnvironment  # noqa: PLC0415
+
+        try:
+            SandboxedEnvironment(autoescape=False).parse(template)
+        except TemplateSyntaxError as exc:
+            self.report(
+                "bad_template",
+                f"Transform '{name}' template is not valid: {exc.message}.",
+                "Check the {{ }} and {% %} tags.",
+                (*scope.loc, name, "template"),
+                name,
+            )
+
+    # ---------------------------------------------------------------- graph
+
+    def compile_graph(
+        self, scope: _Scope, nodes: Mapping[str, Node], edges: list[Edge], name: str
+    ) -> Plan | None:
+        order = self.graph(scope, edges, nodes)
+        if order is None:
+            return None
+        plan_nodes: dict[str, PlanNode] = {}
+        for node_id in order:
+            pn = self.node(node_id, nodes[node_id], scope)
+            pn.succs = tuple(scope.succs[node_id])
+            scope.types[node_id] = pn.output_type
+            plan_nodes[node_id] = pn
+        return Plan(name=name, nodes=plan_nodes, order=order)
+
+    def run(self) -> CompileResult:
+        flow = self.flow
+        scope = _Scope(loc=("nodes",), ids=list(flow.nodes))
+        plan = self.compile_graph(scope, flow.nodes, flow.edges, flow.name)
+        if plan is None:
+            return CompileResult(None, self.diagnostics)
+        plan.outputs = self.outputs(scope, plan)
+        for node_id in plan.order:
+            spec = plan.nodes[node_id].spec
+            fallback = getattr(spec, "fallback_model", None)
+            if isinstance(fallback, str):
+                plan.nodes[node_id].fallback = self.model(
+                    fallback, node_id, scope, "fallback_model"
+                )
+        self.check_secrets()
+        plan.secrets = frozenset(flow.permissions.secrets)
+        for name, field_spec in flow.inputs.items():
+            if field_spec.default is not None and not value_matches(field_spec.default, field_spec):
+                self.report(
+                    "bad_default",
+                    f"Input '{name}' default does not match its type {field_spec.kind}.",
+                    "Change the default or the type.",
+                    ("inputs", name),
+                    None,
+                )
+        return CompileResult(plan, self.diagnostics)
+
+    def outputs(self, scope: _Scope, plan: Plan) -> dict[str, Any]:
+        sources: dict[str, Any] = {}
+        setters: dict[str, str] = {}
+        for node_id in plan.order:
+            spec = plan.nodes[node_id].spec
+            if isinstance(spec, OutputNode):
+                for key, value in spec.values.items():
+                    if key not in self.flow.outputs:
+                        self.report(
+                            "undeclared_output",
+                            f"Output node '{node_id}' sets '{key}', "
+                            "which is not declared under outputs.",
+                            f"Declare '{key}' under outputs:, with its type.",
+                            ("nodes", node_id),
+                            node_id,
+                        )
+                    if key in setters:
+                        self.report(
+                            "output_twice",
+                            f"Output '{key}' is set by both '{setters[key]}' and '{node_id}'.",
+                            "Set it in one place.",
+                            ("nodes", node_id),
+                            node_id,
+                        )
+                    setters[key] = node_id
+                    sources[key] = value
+        everything = _Scope(loc=("outputs",), ids=[*scope.ids, "__outputs__"], types=scope.types)
+        everything.ancestors = {"__outputs__": set(scope.ids)}
+        for key, out in self.flow.outputs.items():
+            if out.source is not None:
+                if key in setters:
+                    self.report(
+                        "output_twice",
+                        f"Output '{key}' has 'from' and is also set by '{setters[key]}'.",
+                        "Use one of them.",
+                        ("outputs", key),
+                    )
+                produced = self.value_type(out.source, "__outputs__", everything, f"output '{key}'")
+                sources[key] = out.source
+            elif key in setters:
+                produced = None
+            else:
+                self.report(
+                    "output_without_source",
+                    f"Output '{key}' is never set.",
+                    f"Add 'from: $<node>.<field>' to outputs.{key}, or an output node.",
+                    ("outputs", key),
+                )
+                continue
+            if out.source is not None and not compatible(produced, out):
+                have = produced.kind if produced else "any"
+                self.report(
+                    "type_mismatch",
+                    f"Output '{key}' is declared {out.kind} but {out.source} is {have}.",
+                    "Change the declared type or the source.",
+                    ("outputs", key),
+                )
+        return sources
+
+    def check_secrets(self) -> None:
+        declared = set(self.flow.permissions.secrets)
+        for secret, used_by in sorted(self.used_secrets.items()):
+            if secret not in declared:
+                self.report(
+                    "undeclared_secret",
+                    f"Secret '{secret}' is used by {used_by} but not declared.",
+                    f"Add '{secret}' to permissions.secrets in this flow.",
+                    ("permissions",),
+                )
+
+
+_Handler = Callable[[_Compiler, str, Any, _Scope, PlanNode], None]
+_HANDLERS: dict[type, _Handler] = {
+    AgentNode: _Compiler.agent_node,
+    RouterNode: _Compiler.router,
+    LlmNode: _Compiler.llm_node,
+    ToolNode: _Compiler.tool_node,
+    HttpNode: _Compiler.http_node,
+    BranchNode: _Compiler.branch_node,
+    MapNode: _Compiler.map_node,
+    LoopNode: _Compiler.loop,
+    TransformNode: _Compiler.transform_node,
+    HumanApprovalNode: _Compiler.approval_node,
+    ParallelNode: _Compiler.parallel_node,
+    MergeNode: _Compiler.merge_node,
+    InputNode: _Compiler.input_node,
+    OutputNode: _Compiler.output_node,
+}
+
+
+def _ref_key(node: ast.expr) -> str:
+    parts: list[str] = []
+    while True:
+        if isinstance(node, ast.Attribute):
+            parts.append(node.attr)
+            node = node.value
+        elif isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant):
+            parts.append(str(node.slice.value))
+            node = node.value
+        elif isinstance(node, ast.Name):
+            return "$" + ".".join([node.id, *reversed(parts)])
+        else:
+            return ""
+
+
+def _literals(node: ast.expr) -> list[Any]:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    if isinstance(node, ast.List | ast.Tuple):
+        return [
+            e.value for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)
+        ]
+    return []
+
+
+def _common_output(types: list[FieldSpec]) -> FieldSpec | None:
+    """Fields every candidate agent returns (what a router's output can safely offer)."""
+    if not types:
+        return None
+    common = set(types[0].properties or {})
+    for spec in types[1:]:
+        common &= set(spec.properties or {})
+    first = types[0].properties or {}
+    return object_of({k: first[k] for k in first if k in common})
+
+
+def compile_flow(
+    flow: FlowSpec, project: Project, *, file: Path | None = None, tree: CommentedMap | None = None
+) -> CompileResult:
+    """Check a flow against its project and build the run plan."""
+    return _Compiler(flow, project, file, tree).run()
+
+
+def compile_document(doc: Document[FlowSpec], project: Project) -> CompileResult:
+    """Compile a loaded flow file; diagnostics carry file and line numbers."""
+    return compile_flow(doc.model, project, file=doc.path, tree=doc.tree)

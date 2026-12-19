@@ -48,10 +48,10 @@ if [ -z "${SKIP_FRONTEND:-}" ]; then
   step "frontend build"          frontend npm run --silent build
 fi
 
-step "pytest + coverage"         "$UV" run pytest -q --cov --cov-report=term -m "not live and not e2e"
+step "pytest + coverage"         "$UV" run python -m pytest -q --cov --cov-report=term -m "not live and not e2e"
 
 if [ -d tests/e2e ] && [ -z "${SKIP_FRONTEND:-}" ]; then
-  step "e2e (Playwright)"        "$UV" run pytest -q -m e2e tests/e2e
+  step "e2e (Playwright)"        "$UV" run python -m pytest -q -m e2e tests/e2e
 fi
 
 step "bandit"                    "$UV" run bandit -q -c pyproject.toml -r src

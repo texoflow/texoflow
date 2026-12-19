@@ -1,0 +1,15 @@
+version: 1
+id: researcher
+name: Researcher
+description: Finds and summarises reliable sources on a question.   # shown on the card; routers read it
+task: Answer the question with 3-5 cited sources.
+instructions: prompts/researcher.md   # system prompt, or inline text
+model: smart                          # alias from texo.toml
+tools: [web_search, read_url]         # allowlisted tools only
+output_schema:
+  answer: {type: string}
+  sources: {type: array, items: {type: string}}
+limits: {max_steps: 8, max_cost_usd: 0.10}
+permissions:
+  network: [api.search.example.com]
+color: indigo                         # thread colour on the canvas

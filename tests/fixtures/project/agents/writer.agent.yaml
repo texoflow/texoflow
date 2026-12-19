@@ -1,0 +1,9 @@
+version: 1
+id: writer
+name: Writer
+description: Turns research notes into a clear draft.
+task: Write or revise the draft using the notes and any feedback.
+model: smart
+output_schema:
+  draft: {type: string}
+color: slate

@@ -31,3 +31,7 @@ src/texoflow/studio/static/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local planning and tracking documents (owner decision: never pushed)
+docs/
+CLAUDE.local.md

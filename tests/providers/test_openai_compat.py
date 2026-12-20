@@ -181,6 +181,18 @@ async def test_transport_errors_are_retryable(server: Server, error: Exception, 
     assert caught.value.retryable
 
 
+async def test_an_unreachable_local_server_says_how_to_start_it(server: Server) -> None:
+    server.answer(httpx2.ConnectError("down"))
+    local = provider(server, key=None, base_url="http://127.0.0.1:11434/v1")
+    with pytest.raises(ProviderError, match="could not be reached") as caught:
+        await local.complete(ask())
+    assert "ollama serve" in caught.value.fix
+    server.answer(httpx2.ConnectError("down"))
+    with pytest.raises(ProviderError) as remote:
+        await provider(server).complete(ask())
+    assert "Try again later" in remote.value.fix
+
+
 @pytest.mark.parametrize("arguments", ["{not json", "[1, 2]", "[" * 100_000])
 async def test_bad_tool_arguments_are_retryable(server: Server, arguments: str) -> None:
     call = {"id": "t", "type": "function", "function": {"name": "f", "arguments": arguments}}

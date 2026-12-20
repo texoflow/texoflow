@@ -23,6 +23,7 @@ from texoflow.compile.expr import Expr, parse_expr
 from texoflow.compile.plan import Plan, PlanNode
 from texoflow.errors import CompileError, Diagnostic, ExprError, Severity, SpecError
 from texoflow.project import ModelRef, Project
+from texoflow.security.permissions import always_blocked
 from texoflow.spec.agent import AgentBody, AgentSpec
 from texoflow.spec.common import Limits, Ref, parse_ref
 from texoflow.spec.fields import (
@@ -526,6 +527,15 @@ class _Compiler:
                 "path_outside",
                 f"{field_name} file '{text}' is outside the project folder.",
                 "Keep prompt files inside the project, e.g. prompts/name.md.",
+                loc,
+                node,
+            )
+        elif always_blocked(self.project, path):
+            self.report(
+                "path_blocked",
+                f"{field_name} file '{text}' may not be used as a prompt (secrets and run "
+                "history).",
+                "Keep prompts in prompts/.",
                 loc,
                 node,
             )
@@ -1059,6 +1069,7 @@ class _Compiler:
                 )
         self.check_secrets()
         plan.secrets = frozenset(flow.permissions.secrets)
+        self.check_trifecta(plan)
         for name, field_spec in flow.inputs.items():
             if field_spec.default is not None and not value_matches(field_spec.default, field_spec):
                 self.report(
@@ -1128,6 +1139,24 @@ class _Compiler:
                     ("outputs", key),
                 )
         return sources
+
+    def check_trifecta(self, plan: Plan) -> None:
+        """Untrusted content, private data and a way out on one path: refused unless accepted."""
+        from texoflow.security.trifecta import find_trifecta  # noqa: PLC0415 - avoids a cycle
+
+        accepted = (self.flow.accept_risk or {}).get("trifecta")
+        for finding in find_trifecta(plan, self.flow.inputs, self.project, self.library):
+            if accepted:
+                self.report(
+                    "trifecta",
+                    f"{finding.message} (Accepted: {accepted})",
+                    "Accepted with accept_risk.trifecta; review this whenever the flow changes.",
+                    finding.path,
+                    finding.node,
+                    severity="warning",
+                )
+            else:
+                self.report("trifecta", finding.message, finding.fix, finding.path, finding.node)
 
     def check_secrets(self) -> None:
         declared = set(self.flow.permissions.secrets)

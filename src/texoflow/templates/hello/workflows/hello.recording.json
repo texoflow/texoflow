@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "responses": {
+    "aeb6a968a189d7c5e50d7176c75238e7bdb20f367269e1f2d08435f124658efa": {
+      "text": "Texo Flow runs AI-agent workflows as reviewable YAML files inside your project and checks every call against the permissions each flow declares.",
+      "tool_calls": [],
+      "usage": {
+        "input_tokens": 71,
+        "output_tokens": 36
+      },
+      "cost_usd": 0.0,
+      "stop_reason": "stop"
+    }
+  }
+}

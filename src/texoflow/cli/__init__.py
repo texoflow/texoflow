@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from typing import NoReturn
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, NoReturn
 
 import typer
 
 from texoflow._version import __version__
-from texoflow.errors import TexoError
+from texoflow.errors import SpecError, TexoError
 
 app = typer.Typer(
     name="texo",
@@ -15,6 +17,8 @@ app = typer.Typer(
     no_args_is_help=True,
     add_completion=False,
     rich_markup_mode=None,
+    # Typer's pretty tracebacks print every frame's local variables, which can hold a key.
+    pretty_exceptions_enable=False,
 )
 agents_app = typer.Typer(help="Create, list and try agents.", no_args_is_help=True)
 secrets_app = typer.Typer(help="Store API keys in the OS keychain.", no_args_is_help=True)
@@ -47,10 +51,40 @@ def _root(
     """Texo Flow: weave AI agents into secure, auditable workflows."""
 
 
+def _call(command: Callable[..., int], *args: Any, **kwargs: Any) -> None:
+    """Run one command; errors print as 'what went wrong' then 'Fix:' and exit with 1."""
+    try:
+        code = command(*args, **kwargs)
+    except TexoError as error:
+        _fail(error)
+    except (KeyboardInterrupt, typer.Exit, typer.Abort):
+        raise
+    except Exception as exc:  # noqa: BLE001 - never show a traceback: its text could hold a key
+        from texoflow.security.redact import redact  # noqa: PLC0415
+
+        _fail(
+            TexoError(
+                f"Unexpected error: {redact(type(exc).__name__)}.",
+                "Please report it at https://github.com/texoflow/texoflow/issues "
+                "with the command you ran.",
+                code="internal",
+            )
+        )
+    raise typer.Exit(code=code)
+
+
 @app.command()
-def init() -> None:
-    """Set up Texo Flow in the current project folder."""
-    _not_built("init")
+def init(
+    folder: Path = typer.Argument(Path(), help="The project folder (default: here)."),
+    template: str = typer.Option(
+        "hello", "--template", "-t", help="Starter workflow to add (see 'texo templates')."
+    ),
+    bare: bool = typer.Option(False, "--bare", help="Only texo.toml and folders, no template."),
+) -> None:
+    """Set up Texo Flow in a project folder. Never overwrites existing files."""
+    from texoflow.cli import commands  # noqa: PLC0415 - fast start-up
+
+    _call(commands.init, folder, None if bare else template)
 
 
 @app.command()
@@ -60,51 +94,141 @@ def studio() -> None:
 
 
 @app.command()
-def run() -> None:
-    """Run a workflow."""
-    _not_built("run")
+def run(  # noqa: PLR0917 - Typer maps each parameter to one command-line option
+    flow: str = typer.Argument(
+        None, help="Workflow name (from workflows/) or path. With --demo: a template name."
+    ),
+    inputs: list[str] = typer.Option(
+        [], "--input", "-i", help="An input as name=value (repeat). Non-text inputs are JSON."
+    ),
+    input_file: Path = typer.Option(None, "--input-file", help="A JSON file with the inputs."),
+    demo: bool = typer.Option(
+        False, "--demo", help="Run a template on recorded answers: no API key, no cost."
+    ),
+    approve: bool = typer.Option(
+        None,
+        "--approve/--reject",
+        help="With --resume: answer the approval the run is waiting at. "
+        "(In a terminal you are asked instead.)",
+        show_default=False,
+    ),
+    resume: str = typer.Option(None, "--resume", help="Continue a paused or failed run by id."),
+    note: str = typer.Option(None, "--note", help="A note to keep with your approval."),
+    record: Path = typer.Option(
+        None,
+        "--record",
+        help="Save the model answers to a recording (for texo test). Recordings hold the "
+        "answers in full: check them before you commit them.",
+    ),
+    replay: Path = typer.Option(
+        None, "--replay", help="Answer from a recording instead of calling models."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Print the result as JSON."),
+) -> None:
+    """Run a workflow. Exit codes: 0 completed, 1 failed or rejected, 3 paused for approval."""
+    from texoflow.cli import commands  # noqa: PLC0415
+    from texoflow.cli.scaffold import DEMO_TEMPLATE  # noqa: PLC0415
+
+    if demo:
+        _call(commands.demo, flow or DEMO_TEMPLATE, inputs=inputs, approve=approve, as_json=as_json)
+    if not flow:
+        _fail(TexoError("Name the workflow to run.", "Use: texo run <name>, or texo run --demo."))
+    if approve is not None and resume is None:
+        _fail(
+            TexoError(
+                "--approve and --reject answer a run that is waiting, after you have seen what "
+                "it asks.",
+                f"Run it first: texo run {flow}. If it pauses, read the value, then: "
+                f"texo run {flow} --resume <run id> --approve (or --reject).",
+                code="approve_without_resume",
+            )
+        )
+    _call(
+        commands.run,
+        flow,
+        inputs=inputs,
+        input_file=input_file,
+        approve=approve,
+        resume=resume,
+        note=note,
+        record=record,
+        replay=replay,
+        as_json=as_json,
+    )
 
 
 @app.command()
-def lint() -> None:
+def lint(
+    flows: list[str] = typer.Argument(None, help="Workflows to check (default: all)."),
+) -> None:
     """Check workflows for errors and security risks before running them."""
-    _not_built("lint")
+    from texoflow.cli import commands  # noqa: PLC0415
+
+    _call(commands.lint, flows or [])
 
 
 @app.command(name="test")
-def test_cmd() -> None:
-    """Run workflows against saved fixtures."""
-    _not_built("test")
+def run_tests(
+    flows: list[str] = typer.Argument(None, help="Workflows to test (default: all)."),
+) -> None:
+    """Run workflows/<flow>.test.yaml cases on recorded model answers."""
+    from texoflow.cli import commands  # noqa: PLC0415
+
+    _call(commands.test, flows or [])
 
 
 @app.command()
-def doctor() -> None:
-    """Check your setup and scan the project for leaked keys."""
-    _not_built("doctor")
+def doctor(
+    path: Path = typer.Argument(None, help="Folder to check (default: here)."),
+) -> None:
+    """Check your setup and scan the project for leaked API keys."""
+    from texoflow.cli.doctor import doctor as run_doctor  # noqa: PLC0415
+
+    _call(run_doctor, path)
 
 
 @app.command()
 def templates() -> None:
     """List starter workflows."""
-    _not_built("templates")
+    from texoflow.cli import commands  # noqa: PLC0415
+
+    _call(commands.list_templates)
 
 
 @agents_app.command(name="new")
-def agents_new() -> None:
-    """Create an agent."""
-    _not_built("agents new")
+def agents_new(
+    agent_id: str = typer.Argument(help="The agent's id, like reviewer or billing_agent."),
+    description: str = typer.Option(
+        "Describe what this agent is good at; routers read it.", "--description", "-d"
+    ),
+    task: str = typer.Option("Describe the job this agent does.", "--task"),
+    model: str = typer.Option("fast", "--model", "-m", help="A model alias from texo.toml."),
+) -> None:
+    """Create agents/<id>.agent.yaml."""
+    from texoflow.cli import commands  # noqa: PLC0415
+
+    _call(commands.agents_new, agent_id, description=description, task=task, model=model)
 
 
 @agents_app.command(name="list")
 def agents_list() -> None:
     """List the agents in this project."""
-    _not_built("agents list")
+    from texoflow.cli import commands  # noqa: PLC0415
+
+    _call(commands.agents_list)
 
 
 @agents_app.command(name="try")
-def agents_try() -> None:
+def agents_try(
+    agent_id: str = typer.Argument(help="The agent's id."),
+    text: str = typer.Argument(help="What to send it."),
+    replay: Path = typer.Option(None, "--replay", help="Answer from a recording."),
+    record: Path = typer.Option(None, "--record", help="Save the model answers to a recording."),
+) -> None:
     """Send one test input to an agent."""
-    _not_built("agents try")
+    from texoflow.cli import commands  # noqa: PLC0415
+
+    _call(commands.agents_try, agent_id, text, replay=replay, record=record)
 
 
 @secrets_app.command(name="set")
@@ -172,7 +296,13 @@ def secrets_rm(name: str = typer.Argument(help="The secret's name.")) -> None:
 
 
 def _fail(error: TexoError) -> NoReturn:
-    typer.echo(str(error), err=True)
+    from texoflow.cli.output import diagnostic  # noqa: PLC0415
+
+    if isinstance(error, SpecError):
+        for d in error.diagnostics:
+            diagnostic(d, stderr=True)
+    else:
+        diagnostic(error.diagnostic, stderr=True)
     raise typer.Exit(code=1)
 
 

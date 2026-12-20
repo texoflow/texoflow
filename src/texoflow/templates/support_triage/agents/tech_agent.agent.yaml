@@ -1,0 +1,9 @@
+version: 1
+id: tech_agent
+name: Tech agent
+description: Helps with bugs, errors and things that do not work as expected.
+task: Draft a short reply that asks for any missing details and suggests a next step.
+model: fast
+output_schema:
+  reply: {type: string}
+color: plum

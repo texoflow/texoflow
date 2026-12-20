@@ -27,6 +27,8 @@ from texoflow.runtime.budget import Budget
 from texoflow.runtime.checkpoints import MemoryStore, RunStore
 from texoflow.runtime.schema import problems
 from texoflow.runtime.values import ensure_json
+from texoflow.security.net import Resolver
+from texoflow.security.permissions import Grant, always_blocked
 from texoflow.security.redact import log, redact, redact_value
 from texoflow.security.secrets import (
     Secrets,
@@ -35,6 +37,7 @@ from texoflow.security.secrets import (
     default_source,
     fetch,
 )
+from texoflow.security.untrusted import wrap, wrap_strings
 from texoflow.spec.fields import object_of
 from texoflow.spec.yamlio import read_text
 
@@ -49,6 +52,7 @@ EventKind = Literal[
     "node_skipped",
     "node_failed",
     "approval_needed",
+    "permission_denied",
     "run_finished",
 ]
 
@@ -99,8 +103,11 @@ class Providers:
         *,
         secret_source: SecretSource | None = None,
         http_client: Any = None,
+        record: Path | None = None,
     ) -> None:
         self.project = project
+        self.record = record
+        """When set, every provider's answers are also saved to this recording file."""
         self.default = provider
         self.named = dict(providers or {})
         self.secret_source = secret_source
@@ -144,7 +151,7 @@ class Providers:
         if ref.provider in self.named:
             return self.named[ref.provider]
         if self.default is not None:
-            return self.default
+            return self._recorded(self.default)
         if ref.provider in self._built:
             return self._built[ref.provider]
         config = self.project.config.providers.get(ref.provider)
@@ -154,8 +161,15 @@ class Providers:
                 f"Add [providers.{ref.provider}] to texo.toml, or pass provider= when loading.",
                 code="unknown_provider",
             )
-        self._built[ref.provider] = self._build(ref.provider, config)
+        self._built[ref.provider] = self._recorded(self._build(ref.provider, config))
         return self._built[ref.provider]
+
+    def _recorded(self, provider: Provider) -> Provider:
+        if self.record is None:
+            return provider
+        from texoflow.providers.fake import Recorder  # noqa: PLC0415 - lazy
+
+        return Recorder(provider, self.record)
 
     def _build(self, name: str, config: ProviderConfig) -> Provider:
         if config.kind == "fake":
@@ -269,6 +283,8 @@ class Runtime:
     store: RunStore = field(default_factory=MemoryStore)
     http_transport: Any = None
     """An ``httpx`` transport (tests pass ``httpx.MockTransport``); None for the network."""
+    resolver: Resolver | None = None
+    """Host name lookup for outbound requests; None for the system resolver (tests fake it)."""
     on_event: EventCallback | None = None
     _texts: dict[str, str] = field(default_factory=dict)
 
@@ -284,6 +300,11 @@ class Runtime:
                     f"File '{stripped}' is outside the project folder.",
                     "Keep prompt files inside the project, e.g. prompts/name.md.",
                 )
+            if always_blocked(self.project, path):
+                raise PermissionDenied(
+                    f"File '{stripped}' may not be used as a prompt (secrets and run history).",
+                    "Keep prompts in prompts/.",
+                )
             self._texts[stripped] = read_text(path)
         return self._texts[stripped]
 
@@ -296,8 +317,8 @@ class RunContext:
     run_id: str
     budget: Budget
     secrets: Secrets
-    network: tuple[str, ...] = ()
-    """Hosts the flow declared in ``permissions.network``."""
+    grant: Grant = field(default_factory=lambda: Grant(()))
+    """What the flow (or the agent run alone) may reach; agents narrow it further."""
     approve: ApproveCallback | None = None
     decisions: dict[str, Decision] = field(default_factory=dict)
     """Approvals given when resuming, by node id."""
@@ -344,29 +365,32 @@ class RunContext:
         if self.on_spend is not None:
             self.on_spend()
 
-    async def call_tool(self, name: str, arguments: Any, node: str | None) -> Any:
-        """Run one registered tool after checking its input; its result must be plain JSON."""
+    async def call_tool(
+        self, name: str, arguments: Any, node: str | None, grant: Grant | None = None
+    ) -> Any:
+        """Run one registered tool after checking its input; its result must be plain JSON.
+
+        ``grant`` is what the caller may reach (an agent's narrowed grant; the flow's for a
+        tool node). A tool with a ``texo`` parameter receives a ``ToolContext`` bound to it.
+        """
         config = self.runtime.tools.config(name)
-        if config.input_schema:
-            found = problems(arguments, object_of(config.input_schema))
-            if found:
-                raise RunError(
-                    f"Tool '{name}' was given input that does not match its input_schema: "
-                    + "; ".join(found[:3])
-                    + ".",
-                    "Pass only the fields the tool declares, with the declared types.",
-                    node=node,
-                    code="bad_tool_input",
-                )
+        _check_tool_input(name, config, arguments, node)
         function = self.runtime.tools.function(name)
+        extra: dict[str, Any] = {}
+        if _wants_context(function):
+            from texoflow.tools import ToolContext  # noqa: PLC0415 - lazy
+
+            extra[CONTEXT_PARAMETER] = ToolContext(
+                self, grant if grant is not None else self.grant, name, config, node
+            )
         try:
             if isinstance(arguments, Mapping):
-                kwargs = {str(k): v for k, v in arguments.items()}
+                kwargs = {str(k): v for k, v in arguments.items()} | extra
                 call: Callable[[], Any] = lambda: function(**kwargs)  # noqa: E731
             elif arguments is None:
-                call = function
+                call = lambda: function(**extra)  # noqa: E731
             else:
-                call = lambda: function(arguments)  # noqa: E731
+                call = lambda: function(arguments, **extra)  # noqa: E731
             if inspect.iscoroutinefunction(function):
                 result = await call()
             else:
@@ -376,7 +400,9 @@ class RunContext:
                 result = await asyncio.to_thread(call)
                 if inspect.isawaitable(result):
                     result = await result
-        except RunError:
+        except RunError as error:
+            if isinstance(error, PermissionDenied):
+                self.emit("permission_denied", node, tool=name, message=error.message)
             raise
         except Exception as exc:  # noqa: BLE001 - tool code is the user's; any failure is reported
             detail = redact(str(exc))[:MAX_TOOL_ERROR_CHARS]  # redact first: a cut hides a key
@@ -485,10 +511,48 @@ def as_text(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2)
 
 
-def prompt_with_input(prompt: str, value: Any, what: str) -> str:
-    """A prompt with its input: filled in when it uses {{ }}, otherwise appended."""
+def prompt_with_input(prompt: str, value: Any, what: str, *, untrusted: bool = False) -> str:
+    """A prompt with its input: filled in when it uses {{ }}, otherwise appended.
+
+    With ``untrusted``, every piece of the input is wrapped in ``<untrusted>`` tags.
+    """
     if "{{" in prompt or "{%" in prompt:
+        if untrusted:
+            value = wrap_strings(value, "input")
         return render(prompt, template_variables(value), what)
     if value is None:
         return prompt
-    return f"{prompt.rstrip()}\n\nInput:\n{as_text(value)}"
+    text = wrap(as_text(value), "input") if untrusted else as_text(value)
+    return f"{prompt.rstrip()}\n\nInput:\n{text}"
+
+
+CONTEXT_PARAMETER = "texo"
+
+
+def _wants_context(function: Callable[..., Any]) -> bool:
+    try:
+        return CONTEXT_PARAMETER in inspect.signature(function).parameters
+    except (TypeError, ValueError):  # builtins without a signature
+        return False
+
+
+def _check_tool_input(name: str, config: ToolConfig, arguments: Any, node: str | None) -> None:
+    if isinstance(arguments, Mapping) and CONTEXT_PARAMETER in arguments:
+        raise RunError(
+            f"Tool '{name}' was given an argument named '{CONTEXT_PARAMETER}', which is "
+            "reserved for Texo Flow.",
+            "Rename the argument.",
+            node=node,
+            code="bad_tool_input",
+        )
+    if config.input_schema:
+        found = problems(arguments, object_of(config.input_schema))
+        if found:
+            raise RunError(
+                f"Tool '{name}' was given input that does not match its input_schema: "
+                + "; ".join(found[:3])
+                + ".",
+                "Pass only the fields the tool declares, with the declared types.",
+                node=node,
+                code="bad_tool_input",
+            )

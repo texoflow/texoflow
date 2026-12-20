@@ -187,17 +187,39 @@ def check_host(value: str) -> str:
 NetworkHost = Annotated[str, AfterValidator(check_host)]
 
 
-class FilePermissions(SpecModel):
-    """Project-relative paths or glob patterns a node may read or write."""
+def check_file_pattern(value: str) -> str:
+    """A project-relative path or glob (``data/``, ``reports/*.md``, ``notes/**``)."""
+    clean = value.replace("\\", "/")
+    if (
+        not clean.strip()
+        or clean.startswith(("/", "~"))
+        or re.match(r"^[A-Za-z]:", clean)
+        or ".." in clean.split("/")
+    ):
+        raise ValueError(
+            f"'{value[:80]}' must be a path inside the project, like data/ or reports/*.md "
+            "(no leading /, drive letter, ~ or ..)"
+        )
+    return clean
 
-    read: list[str] = Field(default_factory=list)
-    write: list[str] = Field(default_factory=list)
+
+FilePattern = Annotated[str, AfterValidator(check_file_pattern)]
+
+
+class FilePermissions(SpecModel):
+    """Project-relative paths or glob patterns a node may read or write (write implies read)."""
+
+    read: list[FilePattern] = Field(default_factory=list)
+    write: list[FilePattern] = Field(default_factory=list)
 
 
 class Permissions(SpecModel):
     """What a flow, node or agent may reach. Anything not listed is blocked at run time."""
 
     network: list[NetworkHost] = Field(default_factory=list)
+    private_network: bool = False
+    """Let the hosts above resolve to private, loopback or link-local addresses (an office
+    server, a local model). Cloud metadata addresses stay blocked."""
     files: FilePermissions = Field(default_factory=FilePermissions)
     secrets: list[SecretName] = Field(default_factory=list)
 

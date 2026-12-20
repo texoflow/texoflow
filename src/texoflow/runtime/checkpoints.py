@@ -103,6 +103,10 @@ class RunStore(Protocol):
         """Record what the run has spent so far (and that it is still alive)."""
         ...
 
+    def spent_since(self, since: float, *, exclude: str | None = None) -> float:
+        """What runs active since ``since`` (a timestamp) have spent, ``exclude`` left out."""
+        ...
+
     def claim(self, run_id: str, expected: RunStatus, *, stale_after_s: float = ...) -> bool:
         """Mark a run as running again if it is still ``expected`` (one resume at a time).
 
@@ -233,6 +237,15 @@ class SqliteStore:
                 (cost_usd, time.time(), run_id),
             )
 
+    def spent_since(self, since: float, *, exclude: str | None = None) -> float:
+        # A run active today counts in full, even if it began yesterday: it errs on the safe side.
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(SUM(cost_usd), 0) FROM runs WHERE updated >= ? AND run_id != ?",
+                (since, exclude or ""),
+            ).fetchone()
+        return float(row[0])
+
     def get(self, run_id: str) -> RunRecord | None:
         with self._connect() as conn:
             row = conn.execute(
@@ -322,6 +335,11 @@ class MemoryStore:
     def save_spend(self, run_id: str, cost_usd: float) -> None:
         record = self._runs[run_id]
         self._runs[run_id] = replace(record, cost_usd=cost_usd, updated=time.time())
+
+    def spent_since(self, since: float, *, exclude: str | None = None) -> float:
+        return sum(
+            r.cost_usd for r in self._runs.values() if r.updated >= since and r.run_id != exclude
+        )
 
     def get(self, run_id: str) -> RunRecord | None:
         return self._runs.get(run_id)

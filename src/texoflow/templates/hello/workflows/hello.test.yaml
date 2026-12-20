@@ -1,0 +1,10 @@
+# Run with: texo test
+# Model answers come from hello.recording.json, so tests are fast, free and repeatable.
+version: 1
+cases:
+  - name: summarises the text in one sentence
+    inputs:
+      text: "Texo Flow weaves AI agents into workflows that run inside your own project. Flows are YAML files you can review, test and version, and every call is checked against the permissions the flow declares."
+    expect:
+      outputs:
+        summary: {contains: permissions}

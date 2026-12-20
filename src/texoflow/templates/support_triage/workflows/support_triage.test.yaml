@@ -1,0 +1,22 @@
+# Run with: texo test
+# Model answers come from support_triage.recording.json, so tests are fast, free and repeatable.
+version: 1
+cases:
+  - name: a billing ticket gets a refund reply once approved
+    inputs:
+      ticket: "Hi, I was charged twice for my March invoice (INV-2041). Can you refund the second charge? Thanks, Priya"
+    approve: true
+    expect:
+      outputs:
+        reply: {contains: refund}
+  - name: the reply waits for a person
+    inputs:
+      ticket: "Hi, I was charged twice for my March invoice (INV-2041). Can you refund the second charge? Thanks, Priya"
+    expect:
+      status: paused
+  - name: a rejected reply is not sent
+    inputs:
+      ticket: "Hi, I was charged twice for my March invoice (INV-2041). Can you refund the second charge? Thanks, Priya"
+    approve: false
+    expect:
+      status: rejected

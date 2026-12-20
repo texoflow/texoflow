@@ -11,6 +11,7 @@ from texoflow.runtime.context import prompt_with_input
 from texoflow.runtime.replies import structured
 from texoflow.runtime.schema import object_schema
 from texoflow.runtime.values import resolve
+from texoflow.security.untrusted import with_note
 from texoflow.spec.nodes import LlmNode
 
 
@@ -20,10 +21,16 @@ async def run_llm(call: NodeCall) -> Any:
         raise RunError(f"Node '{call.id}' has no model.", "Set model:.", node=call.id)
     runtime = call.ctx.runtime
     value = resolve(spec.input, call.scope)
+    untrusted = call.pn.untrusted_input
     messages = []
-    if spec.system:
-        messages.append(Message(role="system", content=runtime.text(spec.system)))
-    prompt = prompt_with_input(runtime.text(spec.prompt), value, f"Node '{call.id}' prompt")
+    system = runtime.text(spec.system) if spec.system else None
+    if untrusted:
+        system = with_note(system)
+    if system:
+        messages.append(Message(role="system", content=system))
+    prompt = prompt_with_input(
+        runtime.text(spec.prompt), value, f"Node '{call.id}' prompt", untrusted=untrusted
+    )
     messages.append(Message(role="user", content=prompt))
     request = ChatRequest(
         model=call.model.model,

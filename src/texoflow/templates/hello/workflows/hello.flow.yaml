@@ -1,0 +1,14 @@
+version: 1
+name: hello
+description: Summarise a piece of text in one sentence.
+inputs:
+  text: {type: string}
+outputs:
+  summary: {type: string, from: $summarise.text}
+nodes:
+  summarise:
+    type: llm
+    model: fast
+    prompt: prompts/summarise.md
+    input: $inputs.text
+limits: {max_cost_usd: 0.05, timeout_s: 60}

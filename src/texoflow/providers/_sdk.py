@@ -63,7 +63,7 @@ def missing_extra(kind: str, extra: str, package: str) -> ProviderError:
     )
 
 
-def provider_error(exc: Exception, provider: str) -> ProviderError:
+def provider_error(exc: Exception, provider: str, *, local: bool = False) -> ProviderError:
     """An SDK exception as a ProviderError: what happened, whether a retry can help, no secrets.
 
     Only the status code and the exception type are used; SDK messages can echo request details.
@@ -97,11 +97,13 @@ def provider_error(exc: Exception, provider: str) -> ProviderError:
             if connection
             else f"answered {status}"
         )
-        return ProviderError(
-            f"{provider} {what}.",
-            "Try again later; the node's retry setting does this automatically.",
-            retryable=True,
+        fix = (
+            "Check that the model server on this computer is running (for Ollama: start the "
+            "Ollama app or run 'ollama serve') and that base_url in texo.toml matches it."
+            if local and connection
+            else "Try again later; the node's retry setting does this automatically."
         )
+        return ProviderError(f"{provider} {what}.", fix, retryable=True)
     detail = f" ({status})" if status else ""
     return ProviderError(
         f"{provider} call failed: {name}{detail}.", "Try again, or check the provider."

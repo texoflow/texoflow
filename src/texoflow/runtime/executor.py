@@ -296,6 +296,8 @@ class _Scheduler:
             return True
         except RunError as error:
             self.record(NodeRecord(node_id=node_id, status="failed", error=str(error)))
+            if isinstance(error, PermissionDenied):
+                self.ctx.emit("permission_denied", node_id, message=error.message)
             self.ctx.emit("node_failed", node_id, error=error.message)
             raise
         self.status[node_id] = "completed"

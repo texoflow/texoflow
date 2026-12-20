@@ -19,6 +19,8 @@ from texoflow.runtime.budget import Budget
 from texoflow.runtime.context import RunContext, as_text
 from texoflow.runtime.replies import check_reply, repair_message, schema_failure
 from texoflow.runtime.schema import object_schema, problems
+from texoflow.security.permissions import Grant
+from texoflow.security.untrusted import with_note, wrap
 from texoflow.spec.agent import AgentBody
 from texoflow.spec.fields import object_of
 
@@ -67,9 +69,11 @@ class AgentResult:
     cost_usd: float = 0.0
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     """Each call: ``tool`` (or ``agent``), ``arguments`` and ``ok``."""
+    untrusted: bool = False
+    """The agent read untrusted content, so its output may have been steered by it."""
 
 
-def system_prompt(ctx: RunContext, agent: AgentBody) -> str:
+def system_prompt(ctx: RunContext, agent: AgentBody, *, untrusted: bool = False) -> str:
     parts = []
     if agent.instructions:
         parts.append(ctx.runtime.text(agent.instructions).strip())
@@ -79,7 +83,8 @@ def system_prompt(ctx: RunContext, agent: AgentBody) -> str:
     if agent.output_schema is not None:
         names = ", ".join(agent.output_schema)
         parts.append(f"When you are done, reply with only a JSON object with the fields: {names}.")
-    return "\n\n".join(parts)
+    text = "\n\n".join(parts)
+    return with_note(text) if untrusted else text
 
 
 class _Loop:
@@ -102,6 +107,9 @@ class _Loop:
         self.node = node
         self.depth = depth
         self.result = AgentResult(output=None)
+        self.grant: Grant = ctx.grant
+        """What this agent's tools may reach; ``run_agent`` narrows it."""
+        self.untrusted_input = False
         self.delegations = 0
         self.library = ctx.runtime.project.agents() if agent.delegates else {}
 
@@ -137,6 +145,16 @@ class _Loop:
                 )
         return tuple(specs)
 
+    def may_see_untrusted(self) -> bool:
+        """True when any tagged content can reach this agent (input, tools or delegates)."""
+        if self.untrusted_input or self.agent.delegates:
+            return True
+        configs = self.ctx.runtime.project.config.tools
+        return any(
+            (config := configs.get(name)) is not None and config.output_trust == "untrusted"
+            for name in self.agent.tools
+        )
+
     async def dispatch(self, call: ToolCall) -> str:
         """Run one tool call and return what the model sees (errors included, as data)."""
         if call.name.startswith(DELEGATE_PREFIX):
@@ -149,14 +167,18 @@ class _Loop:
                 {"error": f"Tool '{call.name}' is not allowed for this agent. Allowed: {allowed}."}
             )
         try:
-            value = await self.ctx.call_tool(call.name, call.arguments, self.node)
+            value = await self.ctx.call_tool(call.name, call.arguments, self.node, self.grant)
         except BudgetError:
             raise
         except RunError as exc:
             # Only our own wording reaches the model: a tool's exception text could hold a key.
             return json.dumps({"error": exc.model_message or exc.message})
         record["ok"] = True
-        return _clip(json.dumps(value, ensure_ascii=False))
+        text = _clip(json.dumps(value, ensure_ascii=False))
+        if self.ctx.runtime.tools.config(call.name).output_trust == "untrusted":
+            self.result.untrusted = True
+            return wrap(text, f"tool {call.name}")
+        return text
 
     async def delegate(self, call: ToolCall) -> str:
         agent_id = call.name.removeprefix(DELEGATE_PREFIX)
@@ -186,15 +208,26 @@ class _Loop:
             node=self.node,
             depth=self.depth + 1,
             steps=self.steps,
+            grant=self.grant,  # a delegate never reaches more than its caller
+            untrusted_input=self.result.untrusted,  # the request may have been steered
         )
         self.result.steps += result.steps
         record["ok"] = True
-        return _clip(json.dumps(result.output, ensure_ascii=False))
+        text = _clip(json.dumps(result.output, ensure_ascii=False))
+        if result.untrusted:
+            self.result.untrusted = True
+            return wrap(text, f"agent {agent_id}")
+        return text
 
     async def run(self, value: Any) -> AgentResult:
+        self.result.untrusted = self.untrusted_input
+        content = self.agent.task if value is None else as_text(value)
+        if self.untrusted_input and value is not None:
+            content = wrap(content, "input")
+        system = system_prompt(self.ctx, self.agent, untrusted=self.may_see_untrusted())
         messages: list[Message] = [
-            Message(role="system", content=system_prompt(self.ctx, self.agent)),
-            Message(role="user", content=as_text(value) if value is not None else self.agent.task),
+            Message(role="system", content=system),
+            Message(role="user", content=content),
         ]
         tools = self.tool_specs()
         output_schema = self.agent.output_schema
@@ -246,8 +279,13 @@ async def run_agent(
     model: ModelRef | None = None,
     depth: int = 0,
     steps: Steps | None = None,
+    grant: Grant | None = None,
+    untrusted_input: bool = False,
 ) -> AgentResult:
-    """Run one agent on ``value`` within its own limits (and the caller's budget and steps)."""
+    """Run one agent on ``value`` within its own limits (and the caller's budget and steps).
+
+    Its tools reach only what both the caller's grant and the agent's own permissions allow.
+    """
     ref = model or ctx.runtime.providers.resolve(agent.model)
     own_steps = Steps(
         limit=agent.limits.max_steps or DEFAULT_MAX_STEPS, agent=agent.name, parent=steps
@@ -258,6 +296,8 @@ async def run_agent(
         "Raise limits.max_cost_usd on the agent, or use a cheaper model.",
     )
     loop = _Loop(ctx, agent, ref, budget=own, node=node, depth=depth, steps=own_steps)
+    loop.grant = (grant or ctx.grant).narrow(agent.permissions, f"agent '{agent.name}'")
+    loop.untrusted_input = untrusted_input
     if agent.limits.timeout_s is None:
         result = await loop.run(value)
     else:

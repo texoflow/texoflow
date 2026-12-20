@@ -15,21 +15,26 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from texoflow.agents.loop import AgentResult, run_agent
 from texoflow.errors import RunError
 from texoflow.project import CONFIG_NAME, Project
 from texoflow.providers.base import Provider
-from texoflow.runtime.budget import Budget, tightest
+from texoflow.runtime.budget import Budget, daily, day_start, tightest
 from texoflow.runtime.context import Providers, RunContext, Runtime, ToolFunction, Tools
+from texoflow.security.permissions import Grant
 from texoflow.security.redact import redact_value
 from texoflow.security.secrets import Secrets, SecretSource, source_from
 from texoflow.spec.agent import AgentBody, AgentSpec
 from texoflow.spec.yamlio import AGENT_SUFFIX, Document, load_agent, new_document, validate
+
+if TYPE_CHECKING:
+    from texoflow.runtime.checkpoints import SqliteStore
 
 
 def _project_for(start: Path) -> Project:
@@ -148,6 +153,19 @@ class Agent:
         self._doc.save(target)
         return target
 
+    def _check_trifecta(self, project: Project) -> None:
+        from texoflow.security.trifecta import agent_trifecta  # noqa: PLC0415 - avoids a cycle
+
+        library = {k: d.model for k, d in project.agents().items()} if self.body.delegates else {}
+        finding = agent_trifecta(self.body, project, library)
+        if finding is not None:
+            raise RunError(
+                finding.message,
+                "Remove one of the three, or run the agent in a flow where a human_approval "
+                "node sits between reading and sending (a flow can also accept the risk).",
+                code="trifecta",
+            )
+
     def run(self, input: Any = None, /, **fields: Any) -> AgentResult:  # noqa: A002 - reads well
         """Run the agent once: ``run("text")`` or ``run(question="...")``."""
         try:
@@ -177,18 +195,55 @@ class Agent:
             tools=Tools(project, self.tool_functions),
             secret_source=source,
         )
-        limit = tightest(project.config.limits.max_cost_usd_per_run)
-        ctx = RunContext(
-            runtime=runtime,
-            run_id=uuid.uuid4().hex,
-            budget=Budget(max_cost_usd=limit, label=f"agent '{self.name}'"),
-            secrets=Secrets(runtime.secret_source, frozenset(self.body.permissions.secrets)),
-            network=tuple(self.body.permissions.network),
-        )
         for tool in self.body.tools:
             runtime.tools.config(tool)  # unknown tools fail before any model call
-        result = await run_agent(ctx, self.body, value, budget=ctx.budget)
+        self._check_trifecta(project)
+        run_id = uuid.uuid4().hex
+        per_day = project.config.limits.max_cost_usd_per_day
+        store = _ledger(project, run_id, self.name) if per_day is not None else None
+        budget = Budget(
+            max_cost_usd=tightest(project.config.limits.max_cost_usd_per_run),
+            label=f"agent '{self.name}'",
+            parent=daily(per_day, _spent_today(store, run_id)),
+        )
+        ctx = RunContext(
+            runtime=runtime,
+            run_id=run_id,
+            budget=budget,
+            secrets=Secrets(runtime.secret_source, frozenset(self.body.permissions.secrets)),
+            grant=Grant(()),  # no flow around it: run_agent adds the agent's own permissions
+            on_spend=(lambda: store.save_spend(run_id, budget.spent)) if store else None,
+        )
+        try:
+            result = await run_agent(ctx, self.body, value, budget=ctx.budget)
+        finally:
+            if store is not None:
+                store.save_spend(run_id, budget.spent)
         # Like RunResult: what leaves the runtime has secret values masked.
         result.output = redact_value(result.output)
         result.tool_calls = redact_value(result.tool_calls)
         return result
+
+
+def _ledger(project: Project, run_id: str, name: str) -> SqliteStore:
+    """The project's run store, with this agent run in it, so the daily limit sees its spend.
+
+    Only the spend is kept (no inputs or outputs): an agent alone keeps no run history.
+    """
+    from texoflow.runtime.checkpoints import DB_NAME, RunRecord, SqliteStore  # noqa: PLC0415
+
+    store = SqliteStore(project.root / ".texo" / DB_NAME)
+    now = time.time()
+    store.start(
+        RunRecord(run_id, f"agent:{name}", "agent", "completed", {}, started=now, updated=now)
+    )
+    return store
+
+
+def _spent_today(store: SqliteStore | None, run_id: str) -> Callable[[], float]:
+    """What other runs of the project (flows and agents) spent today."""
+
+    def spent() -> float:
+        return store.spent_since(day_start(), exclude=run_id) if store is not None else 0.0
+
+    return spent

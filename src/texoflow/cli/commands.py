@@ -1,0 +1,512 @@
+"""What each ``texo`` command does. ``texoflow.cli`` only parses options and calls these.
+
+Every function returns the process exit code: 0 ok, 1 problems found or the run failed,
+3 the run is paused waiting for a person.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import time
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from texoflow.cli import output as out
+from texoflow.cli.output import escape
+from texoflow.errors import SpecError, TexoError
+from texoflow.project import Project
+from texoflow.spec.yamlio import AGENT_SUFFIX, FLOW_SUFFIX
+
+if TYPE_CHECKING:
+    from texoflow.runtime.context import ApprovalRequest
+    from texoflow.spec.fields import FieldSpec
+    from texoflow.workflow import RunResult
+
+EXIT_OK, EXIT_PROBLEMS, EXIT_PAUSED = 0, 1, 3
+Approver = Callable[["ApprovalRequest"], bool]
+
+
+# ---------------------------------------------------------------------- shared helpers
+
+
+def find_project(start: Path | None = None) -> Project:
+    return Project.find(start or Path.cwd())
+
+
+def flow_files(project: Project) -> list[Path]:
+    folder = project.root / "workflows"
+    return sorted(folder.glob(f"*{FLOW_SUFFIX}")) if folder.is_dir() else []
+
+
+def resolve_flow(name: str, project: Project | None = None) -> Path:
+    """A flow by name (``support_triage``) or by path (``workflows/x.flow.yaml``)."""
+    if name.endswith(FLOW_SUFFIX) or "/" in name or "\\" in name:
+        path = Path(name)
+        if not path.is_file():
+            raise TexoError(f"There is no file '{name}'.", "Check the path.", code="no_flow")
+        return path
+    project = project or find_project()
+    path = project.root / "workflows" / f"{name}{FLOW_SUFFIX}"
+    if not path.is_file():
+        known = [p.name.removesuffix(FLOW_SUFFIX) for p in flow_files(project)]
+        hint = f"Workflows here: {', '.join(known)}." if known else "There are no workflows yet."
+        raise TexoError(
+            f"There is no workflow named '{name}' in {project.root.name}/workflows.",
+            f"{hint} Create one with 'texo init --template <name>' or in the Studio.",
+            code="no_flow",
+        )
+    return path
+
+
+def parse_inputs(
+    pairs: Sequence[str], fields: dict[str, FieldSpec], input_file: Path | None = None
+) -> dict[str, Any]:
+    """``-i name=value`` pairs: text for string inputs, JSON for every other type."""
+    values: dict[str, Any] = {}
+    if input_file is not None:
+        try:
+            loaded = json.loads(input_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise TexoError(
+                f"Could not read inputs from '{input_file}': {exc}.",
+                'The file must hold one JSON object, like {"ticket": "..."}.',
+                code="bad_input",
+            ) from None
+        if not isinstance(loaded, dict):
+            raise TexoError(
+                f"'{input_file}' does not hold a JSON object.",
+                'Write it like {"ticket": "..."}.',
+                code="bad_input",
+            )
+        values.update(loaded)
+    for pair in pairs:
+        name, sep, raw = pair.partition("=")
+        name = name.strip()
+        if not sep or not name:
+            raise TexoError(
+                f"'{pair}' is not name=value.",
+                "Pass inputs like -i ticket='My invoice is wrong'.",
+                code="bad_input",
+            )
+        spec = fields.get(name)
+        if spec is None or spec.type in (None, "string"):
+            values[name] = raw
+            continue
+        try:
+            values[name] = json.loads(raw)
+        except json.JSONDecodeError:
+            raise TexoError(
+                f"Input '{name}' has type {spec.type}, but '{raw[:40]}' is not valid JSON.",
+                f"Write it as JSON, like -i {name}=10 or -i {name}='[1, 2]'.",
+                code="bad_input",
+            ) from None
+    return values
+
+
+def ask_in_terminal(request: ApprovalRequest) -> bool:
+    import typer  # noqa: PLC0415
+
+    from texoflow.runtime.context import as_text  # noqa: PLC0415
+
+    out.say()
+    out.status("approve?", "running", escape(request.message))
+    out.say(f"[muted]node '{escape(request.node)}' would pass on:[/muted]")
+    out.say(escape(as_text(request.value)))
+    return bool(typer.confirm("Approve", default=False))
+
+
+def fixed_answer(approved: bool) -> Approver:
+    def answer(request: ApprovalRequest) -> bool:
+        word = "approved" if approved else "rejected"
+        out.status(
+            word,
+            "ok" if approved else "error",
+            f"'{escape(request.node)}' (from the command line)",
+            stderr=True,  # stdout may be --json
+        )
+        return approved
+
+    return answer
+
+
+def approver(approve: bool | None) -> Approver | None:
+    """--approve / --reject decide every approval; otherwise ask when a person is there."""
+    if approve is not None:
+        return fixed_answer(approve)
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        return ask_in_terminal
+    return None
+
+
+def plural(count: int, word: str) -> str:
+    return f"{count} {word}{'' if count == 1 else 's'}"
+
+
+def _value_text(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2)
+
+
+def report(result: RunResult, flow: str, *, as_json: bool, resume_hint: str) -> int:
+    if as_json:
+        data = {
+            "run_id": result.run_id,
+            "status": result.status,
+            "outputs": result.outputs,
+            "cost_usd": result.cost_usd,
+            "duration_s": result.duration_s,
+            "error": result.error,
+            "pending": [
+                {"node": p.node, "message": p.message, "value": p.value} for p in result.pending
+            ],
+        }
+        # ASCII-escaped: control codes in model output cannot reach the terminal.
+        sys.stdout.write(json.dumps(data, ensure_ascii=True, indent=2, default=str) + "\n")
+    else:
+        style = {"completed": "ok", "paused": "running"}.get(result.status, "error")
+        out.status(
+            result.status,
+            style,
+            f"{escape(flow)}  [muted]run {result.run_id[:12]}  "
+            f"${result.cost_usd:.4f}  {result.duration_s:.1f} s[/muted]",
+        )
+        for name, value in result.outputs.items():
+            out.say(f"[name]{escape(name)}[/name]: {escape(_value_text(value))}")
+        if result.status == "paused":
+            for pending in result.pending:
+                out.say(
+                    f"Waiting for a person at '{escape(pending.node)}': {escape(pending.message)}"
+                )
+                out.say(f"[muted]It would pass on:[/muted] {escape(_value_text(pending.value))}")
+            out.say(f"[muted]{escape(resume_hint)}[/muted]")
+        if result.error:
+            out.say(escape(result.error), stderr=True)
+    if result.status == "completed":
+        return EXIT_OK
+    return EXIT_PAUSED if result.status == "paused" else EXIT_PROBLEMS
+
+
+# ---------------------------------------------------------------------- init / templates
+
+
+def init(folder: Path, template_name: str | None) -> int:
+    from texoflow.cli.scaffold import init_project  # noqa: PLC0415
+
+    written = init_project(folder, template_name)
+    if written.created:
+        out.status("created", "ok", ", ".join(escape(f) for f in written.created))
+    if written.kept:
+        out.status("kept", "muted", ", ".join(escape(f) for f in written.kept) + " (already there)")
+    out.say()
+    steps = [("texo run --demo", "see a flow run on recorded answers (no key, no cost)")]
+    if template_name:
+        steps.append((f"texo run {template_name}", "run it on your own model (Ollama by default)"))
+    steps.append(("texo lint", "check every workflow before running it"))
+    width = max(len(command) for command, _ in steps) + 3
+    out.say("Next:")
+    for command, why in steps:
+        out.say(f"  {escape(command.ljust(width))}[muted]{why}[/muted]")
+    return EXIT_OK
+
+
+def list_templates() -> int:
+    from texoflow.cli.scaffold import templates  # noqa: PLC0415
+
+    out.table(["name", "description"], [[t.name, t.description] for t in templates().values()])
+    out.say()
+    out.say(
+        "[muted]Use one with: texo init --template <name>, "
+        "or try it: texo run --demo <name>[/muted]"
+    )
+    return EXIT_OK
+
+
+# ---------------------------------------------------------------------- run
+
+
+def run(
+    flow_name: str,
+    *,
+    inputs: Sequence[str],
+    input_file: Path | None,
+    approve: bool | None,
+    resume: str | None,
+    note: str | None,
+    record: Path | None,
+    replay: Path | None,
+    as_json: bool,
+) -> int:
+    from texoflow.providers.fake import Replayer  # noqa: PLC0415
+    from texoflow.workflow import load  # noqa: PLC0415
+
+    path = resolve_flow(flow_name)
+    flow = load(
+        path,
+        provider=Replayer(replay) if replay is not None else None,
+        record=record,
+    )
+    name = path.name.removesuffix(FLOW_SUFFIX)
+    # --approve/--reject answer only the approval the run waits at now; later ones are asked
+    # in a terminal, or pause again.
+    ask = approver(None)
+    if resume is not None:
+        result = flow.resume(resume, approved=approve, note=note, approve=ask)
+    else:
+        result = flow.run(parse_inputs(inputs, flow.spec.inputs, input_file), approve=ask)
+    hint = f"Continue with: texo run {name} --resume {result.run_id} --approve (or --reject)"
+    return report(result, name, as_json=as_json, resume_hint=hint)
+
+
+def demo(template_name: str, *, inputs: Sequence[str], approve: bool | None, as_json: bool) -> int:
+    from texoflow.cli.scaffold import init_project, template  # noqa: PLC0415
+    from texoflow.providers.fake import Replayer  # noqa: PLC0415
+    from texoflow.workflow import load  # noqa: PLC0415
+
+    info = template(template_name)
+    with tempfile.TemporaryDirectory(prefix="texo-demo-") as tmp:
+        root = Path(tmp) / info.name
+        init_project(root, info.name)
+        path = root / "workflows" / f"{info.flow}{FLOW_SUFFIX}"
+        recording = root / "workflows" / f"{info.flow}.recording.json"
+        flow = load(path, provider=Replayer(recording), checkpoints=False, secrets={})
+        values = {**info.demo_inputs, **parse_inputs(inputs, flow.spec.inputs)}
+        if not as_json:
+            out.say(f"[accent]Demo[/accent]  {escape(info.title)}: {escape(info.description)}")
+            out.say(
+                "[muted]Model answers are replayed from a recording: no API key, no cost.[/muted]"
+            )
+            for key, value in values.items():
+                out.say(f"[name]{escape(key)}[/name]: {escape(_value_text(value))}")
+            out.say()
+        result = flow.run(values, approve=approver(approve))
+        hint = (
+            "This demo stops here because a person must approve the reply. Run it in a "
+            "terminal to answer, or add --approve or --reject."
+        )
+        return report(result, info.flow, as_json=as_json, resume_hint=hint)
+
+
+# ---------------------------------------------------------------------- lint
+
+
+def lint(names: Sequence[str]) -> int:
+    from texoflow.compile import compile_document  # noqa: PLC0415
+    from texoflow.spec.yamlio import load_flow  # noqa: PLC0415
+
+    project = find_project()
+    paths = [resolve_flow(n, project) for n in names] if names else flow_files(project)
+    errors = warnings = 0
+    try:
+        project.agents()
+    except SpecError as exc:
+        for d in exc.diagnostics:
+            out.diagnostic(d)
+        errors += len(exc.diagnostics)
+    for path in paths:
+        try:
+            diagnostics = compile_document(load_flow(path), project).diagnostics
+        except SpecError as exc:
+            diagnostics = exc.diagnostics
+        for d in diagnostics:
+            out.diagnostic(d)
+        errors += sum(d.severity == "error" for d in diagnostics)
+        warnings += sum(d.severity == "warning" for d in diagnostics)
+    summary = ", ".join(
+        [plural(len(paths), "workflow"), plural(errors, "error"), plural(warnings, "warning")]
+    )
+    if errors:
+        out.status("failed", "error", summary)
+        return EXIT_PROBLEMS
+    out.status("ok", "ok", summary if paths else "no workflows yet (texo init --template hello)")
+    return EXIT_OK
+
+
+# ---------------------------------------------------------------------- test
+
+
+def test(names: Sequence[str]) -> int:
+    from texoflow.spec.tests import RECORDING_SUFFIX, TEST_SUFFIX  # noqa: PLC0415
+    from texoflow.spec.yamlio import load_tests  # noqa: PLC0415
+
+    project = find_project()
+    folder = project.root / "workflows"
+    files = sorted(folder.glob(f"*{TEST_SUFFIX}")) if folder.is_dir() else []
+    if names:
+        wanted = set(names)
+        files = [f for f in files if f.name.removesuffix(TEST_SUFFIX) in wanted]
+    if not files:
+        out.status("ok", "muted", f"no tests found (add workflows/<flow>{TEST_SUFFIX})")
+        return EXIT_OK
+    passed = failed = 0
+    for file in files:
+        doc = load_tests(file)
+        flow_name = doc.model.flow or file.name.removesuffix(TEST_SUFFIX)
+        recording = file.parent / (doc.model.recording or f"{flow_name}{RECORDING_SUFFIX}")
+        if not recording.is_file():
+            out.status(
+                "failed",
+                "error",
+                f"{escape(file.name)}: there is no recording {escape(recording.name)}",
+            )
+            out.say(
+                f"[muted]  Fix: record one with: texo run {escape(flow_name)} --record "
+                f"workflows/{escape(recording.name)}[/muted]"
+            )
+            failed += len(doc.model.cases)
+            continue
+        for case in doc.model.cases:
+            problems = _run_case(project, flow_name, recording, case)
+            label = f"{escape(flow_name)} > {escape(case.name)}"
+            if problems:
+                failed += 1
+                out.status("failed", "error", label)
+                for problem in problems:
+                    out.say(f"  {escape(problem)}")
+            else:
+                passed += 1
+                out.status("ok", "ok", label)
+    summary = f"{passed} passed, {failed} failed"
+    out.status("failed" if failed else "ok", "error" if failed else "ok", summary)
+    return EXIT_PROBLEMS if failed else EXIT_OK
+
+
+def _no_network() -> Any:
+    import httpx  # noqa: PLC0415
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("texo test sends no real requests", request=request)
+
+    return httpx.MockTransport(refuse)
+
+
+def _run_case(project: Project, flow_name: str, recording: Path, case: Any) -> list[str]:
+    from texoflow.providers.fake import Replayer  # noqa: PLC0415
+    from texoflow.spec.tests import matches  # noqa: PLC0415
+    from texoflow.workflow import load  # noqa: PLC0415
+
+    try:
+        # Tests replay model answers and touch nothing real: no stored secrets, no requests.
+        flow = load(
+            resolve_flow(flow_name, project),
+            project=project,
+            provider=Replayer(recording),
+            checkpoints=False,
+            secrets={},
+            http_transport=_no_network(),
+        )
+        answer = None if case.approve is None else (lambda request: bool(case.approve))
+        result = flow.run(case.inputs, approve=answer)
+    except TexoError as exc:
+        return [str(exc)]
+    problems: list[str] = []
+    expect = case.expect
+    if result.status != expect.status:
+        detail = f": {result.error}" if result.error else ""
+        problems.append(f"status is {result.status}, expected {expect.status}{detail}")
+    for name, wanted in expect.outputs.items():
+        if name not in result.outputs:
+            problems.append(f"output '{name}' is missing")
+        elif not matches(wanted, result.outputs[name]):
+            got = _value_text(result.outputs[name])
+            problems.append(f"output '{name}' is {got[:200]!r}, expected {wanted!r}")
+    if expect.error_contains and expect.error_contains not in (result.error or ""):
+        problems.append(f"the error does not mention {expect.error_contains!r}")
+    return problems
+
+
+# ---------------------------------------------------------------------- agents
+
+
+def agents_list() -> int:
+    project = find_project()
+    rows = [
+        [
+            agent_id,
+            d.model.name,
+            d.model.model,
+            ", ".join(d.model.tools) or "-",
+            d.model.description,
+        ]
+        for agent_id, d in sorted(project.agents().items())
+    ]
+    if not rows:
+        out.say("No agents yet. Create one with: texo agents new <id>")
+        return EXIT_OK
+    out.table(["id", "name", "model", "tools", "description"], rows)
+    return EXIT_OK
+
+
+def agents_new(agent_id: str, *, description: str, task: str, model: str) -> int:
+    from texoflow.agents.agent import Agent  # noqa: PLC0415
+    from texoflow.spec.common import check_identifier  # noqa: PLC0415
+
+    project = find_project()
+    try:
+        check_identifier(agent_id, "agent id")
+    except ValueError as exc:
+        raise TexoError(
+            f"{exc}.", "Use a name like reviewer or billing_agent.", code="bad_id"
+        ) from None
+    path = project.root / "agents" / f"{agent_id}{AGENT_SUFFIX}"
+    if path.exists():
+        raise TexoError(
+            f"agents/{path.name} already exists.",
+            "Pick another id, or edit the file.",
+            code="exists",
+        )
+    name = agent_id.replace("_", " ").strip().capitalize()
+    Agent(name, description, task, model).save(path)
+    out.status("created", "ok", f"agents/{escape(path.name)}")
+    out.say(f'[muted]Try it: texo agents try {agent_id} "your input"[/muted]')
+    return EXIT_OK
+
+
+def agents_try(agent_id: str, text: str, *, replay: Path | None, record: Path | None) -> int:
+    from texoflow.agents.agent import Agent  # noqa: PLC0415
+    from texoflow.providers.fake import Recorder, Replayer  # noqa: PLC0415
+
+    project = find_project()
+    path = project.root / "agents" / f"{agent_id}{AGENT_SUFFIX}"
+    if not path.is_file():
+        known = ", ".join(sorted(project.agents())) or "none yet"
+        raise TexoError(
+            f"There is no agent '{agent_id}'.", f"Agents here: {known}.", code="no_agent"
+        )
+    agent = Agent.load(path, project=project)
+    if replay is not None:
+        agent.provider = Replayer(replay)
+    elif record is not None:
+        from texoflow.runtime.context import Providers  # noqa: PLC0415
+
+        providers = Providers(project)
+        agent.provider = Recorder(providers.get(providers.resolve(agent.body.model)), record)
+    started = time.perf_counter()
+    result = agent.run(text)
+    out.status(
+        "ok",
+        "ok",
+        f"{escape(agent.name)}  [muted]{result.steps} step{'s' if result.steps != 1 else ''}  "
+        f"${result.cost_usd:.4f}  {time.perf_counter() - started:.1f} s[/muted]",
+    )
+    out.say(escape(_value_text(result.output)))
+    return EXIT_OK
+
+
+__all__ = [
+    "EXIT_OK",
+    "EXIT_PAUSED",
+    "EXIT_PROBLEMS",
+    "agents_list",
+    "agents_new",
+    "agents_try",
+    "demo",
+    "init",
+    "lint",
+    "list_templates",
+    "parse_inputs",
+    "resolve_flow",
+    "run",
+    "test",
+]

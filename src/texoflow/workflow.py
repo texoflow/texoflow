@@ -27,7 +27,7 @@ from texoflow.compile import Plan, compile_document
 from texoflow.errors import Diagnostic, RunError
 from texoflow.project import Project
 from texoflow.providers.base import Provider
-from texoflow.runtime.budget import Budget, tightest
+from texoflow.runtime.budget import Budget, daily, day_start, tightest
 from texoflow.runtime.checkpoints import (
     DB_NAME,
     STALE_AFTER_S,
@@ -53,6 +53,8 @@ from texoflow.runtime.context import (
 from texoflow.runtime.executor import Executor
 from texoflow.runtime.schema import problems
 from texoflow.runtime.values import Scope, ensure_json, resolve
+from texoflow.security.net import Resolver
+from texoflow.security.permissions import Grant
 from texoflow.security.redact import redact_value
 from texoflow.security.secrets import Secrets, SecretSource, source_from
 from texoflow.spec.flow import FlowSpec
@@ -367,13 +369,20 @@ class Workflow:
         limit = tightest(
             self.spec.limits.max_cost_usd, self.project.config.limits.max_cost_usd_per_run
         )
-        budget = Budget(max_cost_usd=limit, label=f"this run of '{self.name}'", spent=spent)
+        today = daily(
+            self.project.config.limits.max_cost_usd_per_day,
+            lambda: store.spent_since(day_start(), exclude=run_id),
+            spent=spent,
+        )
+        budget = Budget(
+            max_cost_usd=limit, label=f"this run of '{self.name}'", spent=spent, parent=today
+        )
         ctx = RunContext(
             runtime=runtime,
             run_id=run_id,
             budget=budget,
             secrets=Secrets(runtime.secret_source, self.plan.secrets),
-            network=tuple(self.spec.permissions.network),
+            grant=Grant.of(self.spec.permissions, "flow"),
             approve=approve,
             decisions=dict(decisions or {}),
             on_spend=lambda: store.save_spend(run_id, budget.spent),
@@ -486,9 +495,11 @@ def load(
     store: RunStore | None = None,
     checkpoints: bool = True,
     http_transport: Any = None,
+    resolver: Resolver | None = None,
     provider_http_client: Any = None,
     on_event: EventCallback | None = None,
     approve: ApproveCallback | None = None,
+    record: str | Path | None = None,
 ) -> Workflow:
     """Load and check a ``*.flow.yaml`` file. Raises ``CompileError`` listing every problem.
 
@@ -499,6 +510,8 @@ def load(
     - ``http_transport`` (httpx) is used by http nodes, ``provider_http_client`` (an
       ``httpx2.AsyncClient``) by the provider SDKs; both exist for tests and proxies.
     - Runs are kept in ``.texo/runs.sqlite``; ``checkpoints=False`` keeps them in memory only.
+    - ``record`` saves every model answer to a recording file (for ``texo test`` and replay:
+      ``provider=Replayer(path)``). Secret values in answers are masked.
     """
     file = Path(path)
     doc = load_flow(file)
@@ -516,12 +529,18 @@ def load(
     runtime = Runtime(
         project=found,
         providers=Providers(
-            found, provider, providers, secret_source=source, http_client=provider_http_client
+            found,
+            provider,
+            providers,
+            secret_source=source,
+            http_client=provider_http_client,
+            record=Path(record) if record is not None else None,
         ),
         tools=Tools(found, tools),
         secret_source=source,
         store=store,
         http_transport=http_transport,
+        resolver=resolver,
         on_event=on_event,
     )
     return Workflow(doc.model, plan, runtime, path=file, warnings=result.warnings, approve=approve)

@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.conftest import FIXTURE_PROJECT
 from tests.runtime.conftest import FlowFactory
 from texoflow import Agent
 from texoflow.errors import BudgetError, SpecError
@@ -33,8 +33,14 @@ def _research(extra: str = "") -> str:
     return RESEARCH.format(extra="\n".join("    " + line for line in extra.splitlines()))
 
 
+def _unwrap(content: str) -> str:
+    """The JSON inside an ``<untrusted>`` block (results of untrusted tools are tagged)."""
+    match = re.fullmatch(r'<untrusted source="[^"]*">\n(.*)\n</untrusted>', content, re.S)
+    return match.group(1) if match else content
+
+
 def _tool_messages(request: ChatRequest) -> list[Any]:
-    return [json.loads(m.content) for m in request.messages if m.role == "tool"]
+    return [json.loads(_unwrap(m.content)) for m in request.messages if m.role == "tool"]
 
 
 def test_agent_uses_a_tool_then_answers(make_flow: FlowFactory) -> None:
@@ -50,6 +56,8 @@ def test_agent_uses_a_tool_then_answers(make_flow: FlowFactory) -> None:
     assert result.outputs == {"answer": "Done."}
     assert searched == ["tea"]
     assert _tool_messages(fake.calls[1]) == [{"results": ["r1"]}]
+    (raw,) = [m.content for m in fake.calls[1].messages if m.role == "tool"]
+    assert raw.startswith('<untrusted source="tool web_search">')  # web_search is untrusted
     meta = result.nodes["research"].meta
     assert meta["steps"] == 2
     assert meta["tool_calls"] == [{"tool": "web_search", "arguments": {"query": "tea"}, "ok": True}]
@@ -269,9 +277,10 @@ def test_agent_used_alone_without_a_project(
     assert fake.calls[0].messages[1].content == "The moon is cheese."
 
 
-def test_agent_load_and_run_with_keyword_input() -> None:
+def test_agent_load_and_run_with_keyword_input(project_copy: Path) -> None:
+    # A copy: with a daily limit set, a run records its spend in the project's .texo/.
     fake = FakeProvider([FINAL])
-    researcher = Agent.load(FIXTURE_PROJECT / "agents" / "researcher.agent.yaml", provider=fake)
+    researcher = Agent.load(project_copy / "agents" / "researcher.agent.yaml", provider=fake)
     result = researcher.run(question="What changed?")
     assert result.output == FINAL
     assert json.loads(fake.calls[0].messages[1].content) == {"question": "What changed?"}

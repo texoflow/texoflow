@@ -18,7 +18,13 @@ async def run_agent_node(call: NodeCall) -> Any:
         raise RunError(f"Node '{call.id}' has no agent.", "Set agent:.", node=call.id)
     value = resolve(cast(AgentNode, call.pn.spec).input, call.scope)
     result = await run_agent(
-        call.ctx, agent, value, budget=call.budget, node=call.id, model=call.model
+        call.ctx,
+        agent,
+        value,
+        budget=call.budget,
+        node=call.id,
+        model=call.model,
+        untrusted_input=call.pn.untrusted_input,
     )
     call.meta.update(steps=result.steps, tool_calls=result.tool_calls)
     return result.output
@@ -38,9 +44,17 @@ async def run_router(call: NodeCall) -> Any:
         default=spec.default,
         budget=call.budget,
         node=call.id,
+        untrusted=call.pn.untrusted_input,
     )
     call.meta.update(agent=picked.agent, chosen_by=picked.by, reason=picked.reason)
     chosen = call.pn.agents[picked.agent]
-    result = await run_agent(call.ctx, chosen, value, budget=call.budget, node=call.id)
+    result = await run_agent(
+        call.ctx,
+        chosen,
+        value,
+        budget=call.budget,
+        node=call.id,
+        untrusted_input=call.pn.untrusted_input,
+    )
     call.meta.update(steps=result.steps, tool_calls=result.tool_calls)
     return result.output

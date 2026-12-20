@@ -1,0 +1,99 @@
+"""C-1: ``texo init`` and ``texo templates``."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from tests.cli.conftest import Texo
+from texoflow.cli.scaffold import init_project, project_toml, templates
+from texoflow.compile import compile_document
+from texoflow.project import Project
+from texoflow.spec import load_flow
+
+
+def test_init_creates_a_working_project(texo: Texo, workdir: Path) -> None:
+    result = texo("init")
+    assert result.exit_code == 0
+    for item in ["texo.toml", "agents", "workflows", "prompts", ".gitignore"]:
+        assert (workdir / item).exists(), item
+    assert (workdir / "workflows" / "hello.flow.yaml").is_file()
+    assert ".texo/" in (workdir / ".gitignore").read_text(encoding="utf-8")
+    assert "texo run --demo" in result.stdout
+    project = Project.load(workdir)
+    assert project.config.models["fast"] == "ollama:llama3.2"
+    assert project.config.limits.max_cost_usd_per_day == 5.0
+
+
+def test_init_never_overwrites(texo: Texo, workdir: Path) -> None:
+    (workdir / "texo.toml").write_text('[project]\nname = "mine"\n', encoding="utf-8")
+    (workdir / "workflows").mkdir()
+    (workdir / "workflows" / "hello.flow.yaml").write_text("# my own\n", encoding="utf-8")
+    result = texo("init")
+    assert result.exit_code == 0
+    assert (workdir / "texo.toml").read_text(encoding="utf-8") == '[project]\nname = "mine"\n'
+    assert (workdir / "workflows" / "hello.flow.yaml").read_text(encoding="utf-8") == "# my own\n"
+    assert "kept" in result.stdout
+    assert "texo.toml" in result.stdout
+
+
+def test_init_twice_adds_the_gitignore_line_once(texo: Texo, workdir: Path) -> None:
+    (workdir / ".gitignore").write_text("node_modules/", encoding="utf-8")
+    texo("init")
+    texo("init")
+    text = (workdir / ".gitignore").read_text(encoding="utf-8")
+    assert text.startswith("node_modules/\n")
+    assert text.count(".texo/") == 1
+
+
+def test_init_bare(texo: Texo, workdir: Path) -> None:
+    assert texo("init", "--bare").exit_code == 0
+    assert (workdir / "texo.toml").is_file()
+    assert list((workdir / "workflows").iterdir()) == []
+
+
+def test_init_into_a_new_folder_with_a_template(texo: Texo, workdir: Path) -> None:
+    result = texo("init", "support", "--template", "support_triage")
+    assert result.exit_code == 0
+    root = workdir / "support"
+    assert (root / "agents" / "billing_agent.agent.yaml").is_file()
+    assert 'name = "support"' in (root / "texo.toml").read_text(encoding="utf-8")
+
+
+def test_init_with_an_unknown_template_writes_nothing(texo: Texo, workdir: Path) -> None:
+    result = texo("init", "--template", "nope")
+    assert result.exit_code == 1
+    assert "There is no template named 'nope'." in result.stderr
+    assert list(workdir.iterdir()) == []
+
+
+def test_project_name_cannot_break_out_of_its_string() -> None:
+    text = project_toml('evil"\n[x]')
+    assert 'name = "evilx"' in text
+    assert "\n[x]" not in text
+
+
+def test_templates_lists_every_template(texo: Texo) -> None:
+    result = texo("templates")
+    assert result.exit_code == 0
+    for name in ["hello", "support_triage"]:
+        assert name in result.stdout
+
+
+@pytest.mark.parametrize("name", sorted(templates()))
+def test_every_template_compiles_clean(name: str, tmp_path: Path) -> None:
+    init_project(tmp_path, name)
+    project = Project.load(tmp_path)
+    flow = tmp_path / "workflows" / f"{templates()[name].flow}.flow.yaml"
+    result = compile_document(load_flow(flow), project)
+    assert result.diagnostics == [], [d.render() for d in result.diagnostics]
+
+
+@pytest.mark.parametrize("name", sorted(templates()))
+def test_every_template_has_demo_inputs_and_tests(name: str, tmp_path: Path) -> None:
+    info = templates()[name]
+    assert info.demo_inputs
+    init_project(tmp_path, name)
+    assert (tmp_path / "workflows" / f"{info.flow}.test.yaml").is_file()
+    assert (tmp_path / "workflows" / f"{info.flow}.recording.json").is_file()

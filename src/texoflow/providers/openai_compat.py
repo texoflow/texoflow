@@ -28,6 +28,7 @@ from texoflow.providers.base import (
     ToolCall,
     Usage,
 )
+from texoflow.providers.pricing import is_local
 from texoflow.security.redact import redact
 
 DEFAULT_URL = DEFAULT_URLS["openai_compat"]
@@ -129,7 +130,7 @@ class OpenAICompatProvider:
         try:
             response = await self._client.chat.completions.create(**self._arguments(request))
         except self._errors as exc:
-            raise provider_error(exc, self.name) from None
+            raise provider_error(exc, self.name, local=is_local(self.base_url)) from None
         raw = response.usage
         usage = Usage(raw.prompt_tokens, raw.completion_tokens) if raw else Usage()
         try:

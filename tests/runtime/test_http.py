@@ -49,7 +49,10 @@ def test_get_with_query_returns_status_headers_and_body(make_flow: FlowFactory) 
     assert output["body"] == {"items": [1, 2]}
     assert output["headers"]["x-total"] == "2"
     assert "set-cookie" not in output["headers"]  # session cookies are not kept in history
-    assert str(seen[0].url) == "https://api.example.com/items?page=2"
+    # Connected to the address that was checked; the name goes in Host and TLS (SNI).
+    assert str(seen[0].url) == "https://93.184.216.34/items?page=2"
+    assert seen[0].headers["host"] == "api.example.com"
+    assert seen[0].extensions["sni_hostname"] == "api.example.com"
 
 
 def test_post_sends_a_json_body(make_flow: FlowFactory) -> None:
@@ -77,7 +80,7 @@ def test_hosts_outside_permissions_are_blocked_before_any_request(
     )
     result = flow.run()
     assert result.status == "failed"
-    assert "may not call evil.example.net" in (result.error or "")
+    assert "may not reach evil.example.net" in (result.error or "")
     assert sent == []
 
 

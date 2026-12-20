@@ -39,6 +39,7 @@ from texoflow.spec.agent import AgentSpec
 from texoflow.spec.flow import FlowSpec
 from texoflow.spec.layout import Layout
 from texoflow.spec.nodes import NODE_CLASSES
+from texoflow.spec.tests import FlowTests
 
 MAX_FILE_BYTES = 262_144  # 256 KiB: far beyond any real flow
 MAX_NESTING = 64
@@ -102,12 +103,130 @@ def read_text(path: Path) -> str:
         ) from None
 
 
+_FLOW_OPEN, _FLOW_CLOSE = "[{", "]}"
+
+
+def _surely_too_deep(  # noqa: PLR0911, PLR0912, PLR0915 - one state machine reads best whole
+    text: str, limit: int = MAX_NESTING
+) -> int | None:
+    """The line where flow brackets certainly nest past ``limit``, or None when unsure.
+
+    A linear pre-check for inputs like ``[[[[...`` that the YAML scanner is slow to reject.
+    It follows only the plainest YAML: keys and values of letters and digits, ``- `` items and
+    flow brackets. At anything else (quotes, comments, block scalars, anchors, tags, other
+    indicators, tabs, a line that may continue a scalar) it gives up and leaves the decision
+    to the parser. Brackets count only where a node starts, so it never rejects a file the
+    parser would accept at that depth (block nesting only adds to the real depth).
+    """
+    depth = 0
+    line = 1
+    expect_node = True  # a '[' or '{' here opens a collection
+    dash = False  # a '-' at node start: an item if a space follows, else a scalar
+    in_scalar = False
+    scalar_indent: int | None = None  # deeper lines may continue the scalar
+    indent = 0
+    at_line_start = True
+    first_on_line = True
+    previous = "\n"
+    for ch in text:
+        if ch == "\n":
+            if dash or (in_scalar and depth > 0):
+                return None
+            line += 1
+            at_line_start = first_on_line = True
+            indent = 0
+            previous = ch
+            continue
+        if at_line_start:
+            if ch == " ":
+                indent += 1
+                previous = ch
+                continue
+            at_line_start = False
+            if depth == 0:
+                if in_scalar and (scalar_indent is None or indent > scalar_indent):
+                    return None  # may continue a multi-line plain scalar
+                in_scalar = False
+                expect_node = True
+        if dash:
+            dash = False
+            if ch == " ":
+                expect_node = True
+                previous = ch
+                first_on_line = False
+                continue
+            expect_node = False  # '-x' is a plain scalar
+            in_scalar = True
+            scalar_indent = None
+        if ch == "\t" or (ch == "#" and previous in " \n"):
+            return None
+        if expect_node:
+            if ch in _FLOW_OPEN:
+                depth += 1
+                if depth > limit:
+                    return line
+            elif ch == "-":
+                dash = True
+            elif ch == " ":
+                pass
+            elif ch.isalnum() or ch == "_":
+                expect_node = False
+                in_scalar = True
+                # After "key: " or "- " a value continues only on deeper lines; a scalar that
+                # starts a line (a key, or a bare top-level scalar) may continue on any line.
+                scalar_indent = None if first_on_line else indent
+            elif ch in _FLOW_CLOSE and depth > 0:
+                depth -= 1
+                expect_node = False
+            elif ch == "," and depth > 0:
+                pass  # an empty entry: still at node start
+            else:
+                return None  # any other indicator: not plain enough to judge
+        elif in_scalar:
+            if ch == ":":
+                pass  # decided by the next character
+            elif ch == " " and previous == ":":
+                in_scalar = False
+                expect_node = True
+            elif depth > 0 and ch in _FLOW_CLOSE + ",":
+                in_scalar = False
+                if ch == ",":
+                    expect_node = True
+                else:
+                    depth -= 1
+            elif depth > 0 and ch in _FLOW_OPEN:
+                return None
+        # Below: just after a closing bracket.
+        elif ch in _FLOW_CLOSE and depth > 0:
+            depth -= 1
+        elif (ch == "," and depth > 0) or (ch == " " and previous == ":"):
+            expect_node = True
+        elif ch not in ": ":
+            return None
+        previous = ch
+        first_on_line = False
+    return None
+
+
 def _reject_unsafe_constructs(loader: YAML, text: str, file: Path | None) -> None:
     """Fail on anchors, aliases, tags and deep nesting before anything is constructed.
 
     Events are read lazily, so a document that nests too deeply is stopped as soon as it
     passes the limit, before the parser has to work through the rest of it.
     """
+    too_deep = _surely_too_deep(text)
+    if too_deep is not None:
+        raise SpecError(
+            [
+                Diagnostic(
+                    f"The file is nested more than {MAX_NESTING} levels deep.",
+                    "Flatten the structure.",
+                    file=file,
+                    line=too_deep,
+                    code="too_deep",
+                )
+            ]
+        )
     depth = 0
     for event in loader.parse(io.StringIO(text)):
         problem = None
@@ -508,6 +627,11 @@ def _load(model: type[M], path: Path) -> Document[M]:
 def load_flow(path: Path) -> Document[FlowSpec]:
     """Load and validate a ``*.flow.yaml`` file (structure only; see ``texoflow.compile``)."""
     return _load(FlowSpec, path)
+
+
+def load_tests(path: Path) -> Document[FlowTests]:
+    """Load and validate a ``*.test.yaml`` file."""
+    return _load(FlowTests, path)
 
 
 def load_agent(path: Path) -> Document[AgentSpec]:

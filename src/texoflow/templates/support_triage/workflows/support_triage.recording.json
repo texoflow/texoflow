@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "responses": {
+    "b45bce9c93bb4af79a756cde11236e3a61d55825a19afd86fac8e0c3a2a8752c": {
+      "text": "{\"category\": \"billing\", \"urgent\": false}",
+      "tool_calls": [],
+      "usage": {
+        "input_tokens": 163,
+        "output_tokens": 10
+      },
+      "cost_usd": 0.0,
+      "stop_reason": "stop"
+    },
+    "c0e1c6b475b7fd8571c71c1ce0e96191d2b758959144a02a7a40dfbbe600f563": {
+      "text": "{\"reply\": \"Hi Priya, thank you for letting us know, and sorry about the double charge on INV-2041. I have asked our billing team to refund the second payment; you will see it back on your card within 5 to 7 working days.\"}",
+      "tool_calls": [],
+      "usage": {
+        "input_tokens": 181,
+        "output_tokens": 55
+      },
+      "cost_usd": 0.0,
+      "stop_reason": "stop"
+    }
+  }
+}

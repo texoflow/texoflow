@@ -25,9 +25,9 @@ def test_help_lists_every_command() -> None:
 
 
 def test_unbuilt_command_exits_with_plain_message() -> None:
-    result = runner.invoke(app, ["run"])
+    result = runner.invoke(app, ["studio"])  # the Studio arrives in phase 6
     assert result.exit_code == 2
-    assert "not available in this development build" in result.stderr
+    assert "texo studio is not available in this development build" in result.stderr
 
 
 def test_subcommand_groups_list_their_commands() -> None:
@@ -35,27 +35,6 @@ def test_subcommand_groups_list_their_commands() -> None:
     secrets = runner.invoke(app, ["secrets", "--help"])
     assert all(c in agents.stdout for c in ["new", "list", "try"])
     assert all(c in secrets.stdout for c in ["set", "list", "rm"])
-
-
-STUBS = [
-    ["init"],
-    ["studio"],
-    ["run"],
-    ["lint"],
-    ["test"],
-    ["doctor"],
-    ["templates"],
-    ["agents", "new"],
-    ["agents", "list"],
-    ["agents", "try"],
-]
-
-
-@pytest.mark.parametrize("argv", STUBS, ids=" ".join)
-def test_every_unbuilt_command_names_itself(argv: list[str]) -> None:
-    result = runner.invoke(app, argv)
-    assert result.exit_code == 2
-    assert f"texo {' '.join(argv)} is not available" in result.stderr
 
 
 def test_main_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -11,7 +11,7 @@ import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import Field, ValidationError, field_validator, model_validator
@@ -107,6 +107,34 @@ class ProviderConfig(SpecModel):
         return self.api_key.removeprefix(SECRET_PREFIX) if self.api_key else None
 
 
+_TEXT = {"type": "string"}
+BUILTIN_TOOLS: dict[str, dict[str, Any]] = {
+    "texoflow.tools:fetch_url": {
+        "description": "Read a web page or API response.",
+        "input_schema": {"url": _TEXT},
+        "output_trust": "untrusted",
+        "reads_private": False,
+        "outbound": True,
+    },
+    "texoflow.tools:read_file": {
+        "description": "Read a text file from the project.",
+        "input_schema": {"path": _TEXT},
+        "output_trust": "untrusted",
+        "reads_private": True,
+        "outbound": False,
+    },
+    "texoflow.tools:write_file": {
+        "description": "Write a text file in the project.",
+        "input_schema": {"path": _TEXT, "text": _TEXT},
+        "output_trust": "trusted",
+        "reads_private": False,
+        "outbound": False,
+    },
+}
+"""Ready-made tools (``texoflow.tools``). Their trifecta labels are fixed: texo.toml cannot
+weaken them; description and input_schema are filled in when not given."""
+
+
 class ToolConfig(SpecModel):
     """A Python function made available to flows and agents.
 
@@ -123,9 +151,21 @@ class ToolConfig(SpecModel):
     reads_private: bool = False
     outbound: bool = False
 
+    @model_validator(mode="before")
+    @classmethod
+    def _builtin_labels(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("function") in BUILTIN_TOOLS:
+            fixed = BUILTIN_TOOLS[data["function"]]
+            labels = {k: fixed[k] for k in ("output_trust", "reads_private", "outbound")}
+            defaults = {k: fixed[k] for k in ("description", "input_schema")}
+            return {**defaults, **data, **labels}
+        return data
+
     @field_validator("function")
     @classmethod
     def _import_path(cls, value: str) -> str:
+        if value in BUILTIN_TOOLS:
+            return value
         if not _FUNCTION_RE.match(value):
             raise ValueError(f"function '{value}' must look like 'package.module:function'")
         module, function = value.split(":", 1)

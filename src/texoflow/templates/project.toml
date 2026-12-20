@@ -1,0 +1,36 @@
+# Texo Flow project settings: model aliases, providers and limits.
+# Docs: https://github.com/texoflow/texoflow
+
+[project]
+name = "{name}"
+
+# Models run on this computer through Ollama (https://ollama.com) by default, so the first
+# run needs no API key: install Ollama, then `ollama pull llama3.2`.
+# To use a hosted model, uncomment its provider, store the key in the OS keychain with
+# `texo secrets set <name>`, point an alias below at it, and add the secret's name to the
+# flow's permissions.secrets.
+[providers.ollama]
+kind = "openai_compat"
+base_url = "http://127.0.0.1:11434/v1"
+
+# [providers.openai]
+# kind = "openai_compat"
+# api_key = "secret:openai"
+
+# [providers.anthropic]
+# kind = "anthropic"
+# api_key = "secret:anthropic"
+
+# [providers.gemini]
+# kind = "gemini"
+# api_key = "secret:gemini"
+
+[models]
+fast = "ollama:llama3.2"
+smart = "ollama:llama3.2"
+# fast = "openai:gpt-4.1-mini"
+# smart = "anthropic:claude-sonnet-5-5"
+
+[limits]
+max_cost_usd_per_run = 0.50
+max_cost_usd_per_day = 5.00

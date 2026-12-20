@@ -141,7 +141,8 @@ class Recorder:
 
     async def complete(self, request: ChatRequest) -> ChatResponse:
         response = await self.provider.complete(request)
-        self._saved[request_key(request)] = response
+        # Read again first: several recorders (one per provider) may share one file.
+        self._saved = {**load_recording(self.path), request_key(request): response}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         data = {
             "version": 1,

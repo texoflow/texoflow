@@ -1,0 +1,154 @@
+"""``texo init`` and the bundled templates (also used by ``texo run --demo``)."""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass, field
+from importlib import resources
+from importlib.resources.abc import Traversable
+from pathlib import Path
+from typing import Any
+
+from texoflow.errors import TexoError
+from texoflow.project import CONFIG_NAME
+
+FOLDERS = ("agents", "workflows", "prompts")
+GITIGNORE_LINE = ".texo/"
+DEFAULT_TEMPLATE = "hello"
+DEMO_TEMPLATE = "support_triage"
+_META = "template.toml"
+
+
+@dataclass(frozen=True)
+class Template:
+    name: str
+    title: str
+    description: str
+    flow: str
+    demo_inputs: dict[str, Any] = field(default_factory=dict)
+
+
+def _root() -> Traversable:
+    return resources.files("texoflow.templates")
+
+
+def templates() -> dict[str, Template]:
+    """Every bundled template, by name."""
+    found: dict[str, Template] = {}
+    for item in sorted(_root().iterdir(), key=lambda t: t.name):
+        meta = item.joinpath(_META)
+        if not item.is_dir() or not meta.is_file():
+            continue
+        data = tomllib.loads(meta.read_text(encoding="utf-8"))
+        found[item.name] = Template(
+            name=item.name,
+            title=str(data["title"]),
+            description=str(data["description"]),
+            flow=str(data["flow"]),
+            demo_inputs=dict(data.get("demo", {}).get("inputs", {})),
+        )
+    return found
+
+
+def template(name: str) -> Template:
+    known = templates()
+    if name not in known:
+        raise TexoError(
+            f"There is no template named '{name}'.",
+            f"Pick one of: {', '.join(known)} (see 'texo templates').",
+            code="unknown_template",
+        )
+    return known[name]
+
+
+def _files(folder: Traversable, prefix: str = "") -> list[tuple[str, Traversable]]:
+    out: list[tuple[str, Traversable]] = []
+    for item in sorted(folder.iterdir(), key=lambda t: t.name):
+        relative = f"{prefix}{item.name}"
+        if item.is_dir():
+            if item.name != "__pycache__":
+                out.extend(_files(item, relative + "/"))
+        elif item.name != _META:
+            out.append((relative, item))
+    return out
+
+
+def project_toml(name: str) -> str:
+    text = _root().joinpath("project.toml").read_text(encoding="utf-8")
+    safe = "".join(c for c in name if c.isalnum() or c in "-_ .")[:60] or "texo-project"
+    return text.replace("{name}", safe)
+
+
+@dataclass
+class Written:
+    created: list[str] = field(default_factory=list)
+    kept: list[str] = field(default_factory=list)
+    """Files that already existed and were left untouched."""
+
+
+def add_template(root: Path, name: str, written: Written | None = None) -> Written:
+    """Copy a template's flow, agents, prompts and test files; existing files are kept."""
+    written = written or Written()
+    source = _root().joinpath(template(name).name)
+    for relative, item in _files(source):
+        target = root / relative
+        if target.exists() or target.is_symlink():  # never write through a link
+            written.kept.append(relative)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(item.read_bytes())
+        written.created.append(relative)
+    return written
+
+
+def init_project(root: Path, template_name: str | None = DEFAULT_TEMPLATE) -> Written:
+    """Set up a project in ``root``: texo.toml, folders, .gitignore line and a template.
+
+    Never overwrites: files that already exist are listed in ``kept``.
+    """
+    if template_name is not None:
+        template(template_name)  # fail before writing anything
+    root.mkdir(parents=True, exist_ok=True)
+    written = Written()
+    config = root / CONFIG_NAME
+    if config.exists() or config.is_symlink():
+        written.kept.append(CONFIG_NAME)
+    else:
+        config.write_text(project_toml(root.resolve().name), encoding="utf-8")
+        written.created.append(CONFIG_NAME)
+    for folder in FOLDERS:
+        (root / folder).mkdir(exist_ok=True)
+    _ignore_history(root, written)
+    if template_name is not None:
+        add_template(root, template_name, written)
+    return written
+
+
+def _ignore_history(root: Path, written: Written) -> None:
+    """Keep run history (inputs and outputs) out of git."""
+    ignore = root / ".gitignore"
+    if ignore.is_symlink():
+        written.kept.append(".gitignore (a link; add .texo/ yourself)")
+        return
+    text = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
+    lines = {line.strip() for line in text.splitlines()}
+    if GITIGNORE_LINE in lines or ".texo" in lines:
+        return
+    joiner = "" if not text or text.endswith("\n") else "\n"
+    ignore.write_text(
+        f"{text}{joiner}# Texo Flow run history\n{GITIGNORE_LINE}\n", encoding="utf-8"
+    )
+    written.created.append(".gitignore" if not text else ".gitignore (one line added)")
+
+
+__all__ = [
+    "DEFAULT_TEMPLATE",
+    "DEMO_TEMPLATE",
+    "Template",
+    "Written",
+    "add_template",
+    "init_project",
+    "project_toml",
+    "template",
+    "templates",
+]

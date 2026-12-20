@@ -34,6 +34,29 @@ _KEY_PATTERN = re.compile(
 )
 
 
+_KINDS = (
+    ("sk-ant-", "an Anthropic key"),
+    ("sk-", "an OpenAI-style key"),
+    ("github_pat_", "a GitHub token"),
+    ("gh", "a GitHub token"),
+    ("AIza", "a Google API key"),
+    ("xox", "a Slack token"),
+    ("hf_", "a Hugging Face token"),
+    ("gsk_", "a Groq key"),
+    ("AKIA", "an AWS access key"),
+)
+
+
+def key_matches(text: str) -> list[str]:
+    """Every substring of ``text`` that looks like a well-known API key or token."""
+    return [m.group(1) for m in _KEY_PATTERN.finditer(text)]
+
+
+def key_kind(key: str) -> str:
+    """What a key looks like ("an OpenAI-style key"), safe to show: never the key itself."""
+    return next((kind for prefix, kind in _KINDS if key.startswith(prefix)), "an API key")
+
+
 def remember(name: str, value: str) -> None:
     """Record a secret value so it is masked from now on."""
     if len(value) >= MIN_SECRET_LENGTH:

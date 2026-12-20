@@ -17,6 +17,12 @@ from texoflow.providers import FakeProvider
 from texoflow.security import redact
 
 FIXTURE_PROJECT = Path(__file__).parent / "fixtures" / "project"
+PUBLIC_ADDRESS = "93.184.216.34"
+
+
+async def public_resolver(host: str, port: int) -> list[str]:
+    """Every name is a public address: tests never touch real DNS."""
+    return [PUBLIC_ADDRESS]
 
 
 @pytest.fixture
@@ -93,6 +99,7 @@ def make_flow(project_copy: Path) -> FlowFactory:
             body += "permissions:\n  secrets: [openai]\n"
         path.write_text(body, encoding="utf-8")
         options.setdefault("provider", FakeProvider())
+        options.setdefault("resolver", public_resolver)
         return load(path, **options)
 
     return build

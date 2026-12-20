@@ -32,6 +32,8 @@ class PlanNode:
     """Parsed conditions: branch cases, router rules, or a loop's ``until``."""
     body: Plan | None = None
     """For loop nodes: the repeated sub-flow. For map nodes: the per-item step."""
+    untrusted_input: bool = False
+    """For model nodes: the input holds untrusted content, so the model sees it tagged."""
 
 
 @dataclass

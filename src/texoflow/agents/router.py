@@ -15,6 +15,7 @@ from texoflow.runtime.context import RunContext, as_text
 from texoflow.runtime.replies import check_reply, repair_message
 from texoflow.runtime.schema import object_schema
 from texoflow.runtime.values import ExprScope, Scope
+from texoflow.security.untrusted import with_note, wrap
 from texoflow.spec.agent import AgentBody
 from texoflow.spec.fields import FieldSpec
 from texoflow.spec.nodes import RouterRule
@@ -55,13 +56,20 @@ async def choose(
     default: str | None,
     budget: Budget,
     node: str,
+    untrusted: bool = False,
 ) -> Choice:
     for rule, expr in zip(rules, exprs, strict=True):
         if evaluate_condition(expr, ExprScope(scope)):
             return Choice(rule.agent, "rule", f"rule: {rule.when}")
     if model is not None:
         picked = await _ask_model(
-            ctx, agents=agents, value=value, model=model, budget=budget, node=node
+            ctx,
+            agents=agents,
+            value=value,
+            model=model,
+            budget=budget,
+            node=node,
+            untrusted=untrusted,
         )
         if picked is not None:
             return picked
@@ -83,11 +91,16 @@ async def _ask_model(
     model: ModelRef,
     budget: Budget,
     node: str,
+    untrusted: bool,
 ) -> Choice | None:
     fields = _choice_fields(list(agents))
+    system = _prompt(agents)
+    text = as_text(value)
+    if untrusted:
+        system, text = with_note(system), wrap(text, "input")
     messages: list[Message] = [
-        Message(role="system", content=_prompt(agents)),
-        Message(role="user", content=as_text(value)),
+        Message(role="system", content=system),
+        Message(role="user", content=text),
     ]
     for attempt in range(2):
         request = ChatRequest(

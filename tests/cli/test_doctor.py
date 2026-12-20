@@ -1,0 +1,103 @@
+"""S-7: ``texo doctor`` finds a planted key without ever printing it, and checks the setup."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from tests.cli.conftest import Texo
+from texoflow.cli.doctor import scan
+from texoflow.security.secrets import set_secret
+
+FAKE_KEY = "sk-proj-Zx9TESTONLYnotarealkey0000000000"
+ENV_KEY = "sk-ant-TESTONLYinenvfile000000000000000"
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        (f'client = OpenAI(api_key="{FAKE_KEY}")', "an OpenAI-style key"),
+        (f"ANTHROPIC={ENV_KEY}", "an Anthropic key"),
+        ("token: ghp_" + "a1" * 15, "a GitHub token"),
+        ("key = AIza" + "B" * 35, "a Google API key"),
+        ("AKIA" + "ABCDEFGHIJKLMNOP", "an AWS access key"),
+    ],
+)
+def test_planted_keys_are_found(texo: Texo, workdir: Path, text: str, kind: str) -> None:
+    texo("init")
+    (workdir / "src").mkdir()
+    (workdir / "src" / "app.py").write_text(f"# settings\n{text}\n", encoding="utf-8")
+    result = texo("doctor")
+    assert result.exit_code == 1
+    assert f"leak  src/app.py:2: looks like {kind}" in result.stdout
+    secret_part = text.rsplit("=", 1)[-1].rsplit(":", 1)[-1].strip(' "()')
+    assert secret_part not in result.stdout + result.stderr  # never printed
+
+
+def test_env_files_are_noted_but_never_read(texo: Texo, workdir: Path) -> None:
+    texo("init")
+    (workdir / ".env").write_text(f"ANTHROPIC_API_KEY={ENV_KEY}\n", encoding="utf-8")
+    result = texo("doctor")
+    assert result.exit_code == 0
+    assert ".env exists. Texo Flow never reads it" in result.stdout
+    assert ENV_KEY not in result.stdout
+    assert "leak" not in result.stdout
+
+
+def test_ignored_folders_are_skipped(workdir: Path) -> None:
+    for folder in [".git", "node_modules", ".venv", ".texo"]:
+        (workdir / folder).mkdir()
+        (workdir / folder / "x.txt").write_text(FAKE_KEY, encoding="utf-8")
+    (workdir / "image.png").write_bytes(b"\x89PNG\x00\x00" + FAKE_KEY.encode())
+    leaks, _ = scan(workdir)
+    assert leaks == []
+
+
+def test_clean_project(texo: Texo, workdir: Path) -> None:
+    texo("init")
+    result = texo("doctor")
+    assert result.exit_code == 0
+    assert "ok  no API keys found" in result.stdout
+    assert "ok  everything looks right" in result.stdout
+
+
+def test_missing_and_stored_provider_keys(texo: Texo, workdir: Path) -> None:
+    texo("init", "--bare")
+    toml = workdir / "texo.toml"
+    toml.write_text(
+        toml.read_text(encoding="utf-8").replace(
+            '# [providers.openai]\n# kind = "openai_compat"\n# api_key = "secret:openai"',
+            '[providers.openai]\nkind = "openai_compat"\napi_key = "secret:openai"',
+        ),
+        encoding="utf-8",
+    )
+    missing = texo("doctor")
+    assert missing.exit_code == 1
+    assert "key 'openai' for provider 'openai' is not stored" in missing.stdout
+    assert "texo secrets set openai" in missing.stdout
+    set_secret("openai", "sk-test-0123456789abcdef0123")
+    stored = texo("doctor")
+    assert stored.exit_code == 0
+    assert "key 'openai' for provider 'openai' is stored" in stored.stdout
+    assert "sk-test-0123456789abcdef0123" not in stored.stdout
+
+
+def test_broken_workflow_is_a_problem(texo: Texo, workdir: Path) -> None:
+    texo("init")
+    (workdir / "workflows" / "bad.flow.yaml").write_text("version: 1\n", encoding="utf-8")
+    result = texo("doctor")
+    assert result.exit_code == 1
+    assert "1 of 2 workflows have errors; see texo lint" in result.stdout
+
+
+def test_outside_a_project(texo: Texo) -> None:
+    result = texo("doctor")
+    assert result.exit_code == 0
+    assert "no texo.toml here" in result.stdout
+
+
+def test_missing_gitignore_entry_is_noted(texo: Texo, workdir: Path) -> None:
+    texo("init")
+    (workdir / ".gitignore").unlink()
+    assert ".texo/ (run history) is not in .gitignore" in texo("doctor").stdout

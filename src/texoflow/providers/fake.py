@@ -151,7 +151,7 @@ class Recorder:
                 k: redact_value(_response_to_json(v)) for k, v in sorted(self._saved.items())
             },
         }
-        self.path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        self.path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
         return response
 
 

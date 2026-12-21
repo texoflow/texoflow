@@ -16,7 +16,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from texoflow.cli.scaffold import add_template, templates
+from texoflow.cli.scaffold import templates
 from texoflow.errors import SpecError, TexoError
 from texoflow.security.redact import log
 from texoflow.spec.common import SpecModel
@@ -53,6 +53,8 @@ class ResumeBody(SpecModel):
     approved: bool | None = Field(default=None, strict=True)
     node: str | None = None
     note: str | None = Field(default=None, max_length=2_000)
+    seal: str | None = Field(default=None, max_length=64)
+    """From the pending value that was on screen."""
 
 
 class Api:
@@ -144,7 +146,7 @@ class Api:
             raise NotFoundError(
                 "There is no such template.", f"Pick one of: {', '.join(known)}.", code="not_found"
             )
-        written = await asyncio.to_thread(add_template, self.workspace.root, name)
+        written = await asyncio.to_thread(self.workspace.add_template, name)
         return JSONResponse(
             {"flow": known[name].flow, "created": written.created, "kept": written.kept}
         )
@@ -206,9 +208,7 @@ class Api:
                 "Send node and approved together.",
                 code="bad_request",
             )
-        run_id = await self.runs.resume(
-            request.path_params["run_id"], approved=body.approved, node=body.node, note=body.note
-        )
+        run_id = await self.runs.resume(request.path_params["run_id"], **body.model_dump())
         return JSONResponse({"run_id": run_id})
 
     async def stop_run(self, request: Request) -> Response:

@@ -1,0 +1,446 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 48px;
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4);
+}
+
+.panel-head h2 {
+  font-size: var(--text-16);
+}
+
+.panel-body {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: var(--space-4);
+  min-height: 0;
+  padding: var(--space-1) var(--space-4) var(--space-4);
+  overflow-y: auto;
+}
+
+/* These scroll, so the keyboard must reach them; the ring sits inside the panel. */
+.panel-body:focus-visible,
+.library .tab-panel:focus-visible {
+  border-radius: var(--radius-panel);
+  outline-offset: -3px;
+}
+
+/* ----------------------------------------------------------------- library */
+.library .tabs {
+  margin: 0 var(--space-4);
+}
+
+.library .tab-panel {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: var(--space-3);
+  min-height: 0;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  overflow-y: auto;
+}
+
+.entry {
+  position: relative;
+  display: grid;
+  gap: var(--space-1);
+  width: 100%;
+  padding: var(--space-3) var(--space-1) var(--space-3) var(--space-4);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  text-align: left;
+}
+
+.entries > li:last-child > .entry {
+  border-bottom: 0;
+}
+
+button.entry {
+  cursor: pointer;
+}
+
+button.entry:hover {
+  background: var(--surface-hover);
+}
+
+.entry[aria-pressed="true"] {
+  border-radius: var(--radius-chip);
+  background: var(--indigo-soft);
+  box-shadow: inset 0 0 0 1px var(--indigo);
+}
+
+.entry-stripe {
+  position: absolute;
+  inset: var(--space-3) auto var(--space-3) 0;
+  width: var(--stripe);
+  border-radius: var(--radius-round);
+  background: var(--dye);
+}
+
+.entry[aria-pressed="true"] .entry-stripe {
+  left: var(--space-1);
+}
+
+.entry-title {
+  font-weight: var(--weight-medium);
+}
+
+.entry-about {
+  color: var(--ink-muted);
+  font-size: var(--text-12);
+}
+
+.entry-plain {
+  padding-left: 0;
+}
+
+.family {
+  display: grid;
+  gap: var(--space-1);
+  padding-bottom: var(--space-3);
+}
+
+.family h3 {
+  font-size: var(--text-14);
+}
+
+.kind {
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  gap: 0 var(--space-3);
+  padding: var(--space-2) 0;
+}
+
+.kind > svg {
+  margin-top: 2px;
+  color: var(--ink-muted);
+}
+
+/* --------------------------------------------------------------- inspector */
+.inspector-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.inspector-head > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--ink-muted);
+}
+
+.inspector-head h3 {
+  margin-bottom: var(--space-1);
+  font-size: var(--text-20);
+  overflow-wrap: anywhere;
+}
+
+.problems {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.link {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: var(--weight-medium);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* ----------------------------------------------------------------- outline */
+.outline {
+  height: 100%;
+  overflow-y: auto;
+}
+
+.outline-page {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 720px;
+  margin: 0 auto;
+  padding: var(--space-5) var(--space-6) var(--space-7);
+}
+
+.outline h2 {
+  margin-bottom: var(--space-1);
+  font-size: var(--text-20);
+}
+
+.outline-steps {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.outline-steps .outline-steps {
+  gap: 0;
+  margin: var(--space-2) 0 var(--space-2) var(--space-5);
+  padding-left: var(--space-4);
+  border-left: 1px solid var(--line-strong);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 16px 16px 1fr auto;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 56px;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-node);
+  background: var(--surface);
+  text-align: left;
+  cursor: pointer;
+}
+
+.row {
+  position: relative;
+  overflow: hidden;
+}
+
+.row-approval {
+  border-color: var(--line-strong);
+  border-style: dashed;
+}
+
+.row:hover {
+  background: var(--surface-hover);
+}
+
+.row[aria-pressed="true"] {
+  border-color: var(--indigo);
+  box-shadow: 0 0 0 1px var(--indigo);
+}
+
+.row > svg {
+  color: var(--ink-muted);
+}
+
+.row-number {
+  color: var(--ink-muted);
+  font-size: var(--text-12);
+  font-variant-numeric: tabular-nums;
+}
+
+.row-title {
+  display: block;
+  font-weight: var(--weight-medium);
+}
+
+/* -------------------------------------------------------------- run drawer */
+.drawer-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: 44px;
+  padding: 0 var(--space-2) 0 var(--space-4);
+}
+
+.drawer-head h2 {
+  font-size: var(--text-16);
+}
+
+.drawer-facts {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  color: var(--ink-muted);
+  font-size: var(--text-12);
+}
+
+.drawer-body {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(220px, 1fr) minmax(280px, 1.4fr);
+  height: min(304px, 40vh);
+  border-top: 1px solid var(--line);
+}
+
+.drawer-body > section {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  overflow-y: auto;
+}
+
+.drawer-body > section + section {
+  border-left: 1px solid var(--line);
+}
+
+/* Run stays in reach however many inputs there are. */
+.drawer-body > section:has(> form) {
+  padding-bottom: 0;
+}
+
+.form-actions {
+  position: sticky;
+  bottom: 0;
+  padding: var(--space-2) 0 var(--space-3);
+  background: var(--surface);
+}
+
+.drawer-body h3 {
+  font-size: var(--text-14);
+}
+
+.steps button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 80px;
+  gap: 0 var(--space-4);
+  align-items: center;
+  width: calc(100% + 2 * var(--space-2));
+  min-height: var(--control);
+  margin: 0 calc(-1 * var(--space-2));
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-chip);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.steps button:hover {
+  background: var(--surface-hover);
+}
+
+.steps button[aria-pressed="true"] {
+  background: var(--indigo-soft);
+  box-shadow: inset 0 0 0 1px var(--indigo);
+}
+
+.steps-cost {
+  color: var(--ink-muted);
+}
+
+.stack {
+  display: grid;
+  gap: var(--space-3);
+}
+
+/* ----------------------------------------------------------------- top bar */
+/* Wide enough for "Running", so nothing moves when a run starts. */
+.topbar-run {
+  min-width: 104px;
+}
+
+.topbar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.topbar-side {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.topbar-side:last-child {
+  justify-content: flex-end;
+}
+
+.mark {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
+.mark-warp {
+  fill: var(--indigo);
+}
+
+.mark-weft {
+  fill: var(--saffron);
+}
+
+.picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.picker select {
+  max-width: 100%;
+  min-height: var(--control);
+  padding: 0 var(--space-6) 0 var(--space-2);
+  overflow: hidden;
+  appearance: none;
+  field-sizing: content;
+  border: 0;
+  border-radius: var(--radius-chip);
+  background: transparent;
+  font-size: var(--text-16);
+  font-weight: var(--weight-strong);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.picker select:hover {
+  background: var(--surface-hover);
+}
+
+.picker option {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.picker svg {
+  position: absolute;
+  right: var(--space-2);
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+.lint-ok svg {
+  color: var(--weld);
+}
+
+.lint-error {
+  border-color: var(--madder);
+  background: var(--madder-soft);
+}
+
+.lint-error svg {
+  color: var(--madder);
+}
+
+.lint-warning svg {
+  color: var(--saffron-text);
+}
+
+/* Names matter more than times when there is little room; the totals stay in the header. */
+@media (max-width: 1199px) {
+  .steps button {
+    grid-template-columns: minmax(0, 1fr) 80px;
+  }
+
+  .steps-cost {
+    display: none;
+  }
+}

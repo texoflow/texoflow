@@ -1,0 +1,40 @@
+version: 1
+name: weekly_brief
+description: Research a topic from two angles, write a short brief and check it with a person.
+inputs:
+  topic: {type: string, description: What the brief is about.}
+  length: {enum: [short, long], default: short}
+outputs:
+  brief: {type: string, from: $approve.value}
+nodes:
+  plan:
+    type: llm
+    model: smart
+    prompt: Write three questions that a brief on this topic must answer.
+    input: {topic: $inputs.topic}
+  market:
+    type: agent
+    agent: market_researcher
+    input: {questions: $plan.text}
+  customers:
+    type: agent
+    agent: customer_researcher
+    input: {questions: $plan.text}
+  combine:
+    type: merge
+  write:
+    type: agent
+    agent: brief_writer
+    input: {notes: $combine, length: $inputs.length}
+  approve:
+    type: human_approval
+    input: $write.text
+    message: Send this brief to the team?
+edges:
+  - [plan, market]
+  - [plan, customers]
+  - [market, combine]
+  - [customers, combine]
+  - [combine, write]
+  - [write, approve]
+limits: {max_cost_usd: 0.25, timeout_s: 300}

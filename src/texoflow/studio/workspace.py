@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from texoflow._version import __version__
+from texoflow.cli.scaffold import Written, add_template
 from texoflow.compile import compile_document
 from texoflow.errors import Diagnostic, SpecError, TexoError
 from texoflow.project import Project
@@ -228,6 +229,13 @@ class Workspace:
             for agent_id in sorted(set(_agents_in(spec.nodes))):
                 uses.setdefault(agent_id, []).append(name)
         return uses
+
+    # ----------------------------------------------------------- templates
+
+    def add_template(self, name: str) -> Written:
+        """Copy a bundled template into the project. Existing files are never overwritten."""
+        with self._writing:
+            return add_template(self.root, name)
 
     # --------------------------------------------------------------- files
 

@@ -1,0 +1,14 @@
+/* Both fonts are SIL Open Font License files shipped with the Studio (licences: public/licenses/). */
+@font-face {
+  font-family: "Schibsted Grotesk";
+  src: url("./fonts/SchibstedGrotesk-wght.woff2") format("woff2");
+  font-weight: 400 900;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Commit Mono";
+  src: url("./fonts/CommitMono-VF.woff2") format("woff2");
+  font-weight: 200 700;
+  font-display: block;
+}

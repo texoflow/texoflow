@@ -1,0 +1,71 @@
+.canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.canvas .react-flow {
+  --xy-background-color: transparent;
+}
+
+.canvas .react-flow__node {
+  cursor: pointer;
+}
+
+.canvas .react-flow__node:focus-visible {
+  border-radius: var(--radius-node);
+  outline: 2px solid var(--indigo);
+  outline-offset: 3px;
+}
+
+.canvas .react-flow__node:has(.pill):focus-visible {
+  border-radius: var(--radius-round);
+}
+
+/* Threads join the steps directly; there is nothing to grab until editing arrives. */
+.canvas .react-flow__handle {
+  width: 1px;
+  min-width: 0;
+  height: 1px;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  opacity: 0;
+}
+
+.warp {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.warp path {
+  stroke: var(--warp);
+  stroke-width: 1;
+}
+
+.thread {
+  fill: none;
+  stroke: var(--dye);
+  stroke-width: var(--thread);
+}
+
+.thread-waiting {
+  stroke: var(--thread-undyed);
+  stroke-dasharray: 4 5;
+}
+
+.thread-live {
+  stroke: var(--saffron);
+  stroke-width: 2;
+}
+
+.canvas-controls {
+  position: absolute;
+  bottom: var(--space-3);
+  left: var(--space-3);
+  z-index: 5;
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-chip);
+  background: var(--surface);
+}

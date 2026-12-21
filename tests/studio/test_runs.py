@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -35,14 +36,12 @@ def test_a_run_pauses_shows_the_value_and_continues_when_approved(triage: Studio
     assert waiting["node"] == "approve"
     assert waiting["value"] == TO_APPROVAL[1]["reply"]
 
-    answer = triage.send(
-        "POST", f"/api/runs/{run_id}/resume", {"node": "approve", "approved": True}
-    )
+    answer = decide(triage, run_id, approved=True)
     assert answer.json() == {"run_id": run_id}
     done = wait_for_run(triage, run_id, "completed")
     assert done["outputs"] == {"reply": TO_APPROVAL[1]["reply"]}
 
-    twice = triage.send("POST", f"/api/runs/{run_id}/resume", {"node": "approve", "approved": True})
+    twice = decide(triage, run_id, approved=True)
     assert twice.status_code == 400
     assert "already finished" in twice.json()["error"]["message"]
 
@@ -59,7 +58,7 @@ def test_a_run_paused_in_the_terminal_can_be_answered_in_the_studio(
     assert [(r["run_id"], r["status"]) for r in recent] == [(run_id, "paused")]
     shown = studio.get(f"/api/runs/{run_id}").json()
     assert shown["pending"][0]["value"] == TO_APPROVAL[1]["reply"]
-    studio.send("POST", f"/api/runs/{run_id}/resume", {"node": "approve", "approved": False})
+    decide(studio, run_id, approved=False)
     assert wait_for_run(studio, run_id, "rejected")["outputs"] == {}
 
 
@@ -109,12 +108,13 @@ def test_a_failed_step_is_reported_and_the_run_can_continue(
 def test_a_run_can_be_stopped(triage: Studio) -> None:
     triage.provider.delay_s = 30
     run_id = _start(triage)
-    assert triage.get(f"/api/runs/{run_id}").json()["active"] is True
+    live = triage.get(f"/api/runs/{run_id}").json()
+    assert (live["active"], live["working"]) == (True, ["classify"])
     started = time.monotonic()
     stopped = triage.send("POST", f"/api/runs/{run_id}/stop").json()
     assert time.monotonic() - started < 10
     assert (stopped["status"], stopped["error"]) == ("failed", studio_runs.STOPPED)
-    assert stopped["active"] is False
+    assert (stopped["active"], stopped["working"]) == (False, [])
     again = triage.send("POST", f"/api/runs/{run_id}/stop")
     assert again.status_code == 404
 
@@ -165,5 +165,33 @@ def test_runs_are_found_when_the_file_and_flow_names_differ(triage: Studio) -> N
     run_id = answer.json()["run_id"]
     wait_for_run(triage, run_id, "paused")
     assert triage.get("/api/flows/inbox/runs").json()[0]["run_id"] == run_id
-    triage.send("POST", f"/api/runs/{run_id}/resume", {"node": "approve", "approved": True})
+    decide(triage, run_id, approved=True)
     wait_for_run(triage, run_id, "completed")
+
+
+def decide(studio: Studio, run_id: str, *, approved: bool, seal: str | None = None) -> Any:
+    """Answer as the page does: with the seal of the value it shows."""
+    pending = studio.get(f"/api/runs/{run_id}").json()["pending"]
+    seal = seal or (pending[0]["seal"] if pending else None)
+    body = {"node": "approve", "approved": approved, "seal": seal}
+    return studio.send("POST", f"/api/runs/{run_id}/resume", body)
+
+
+def test_an_answer_only_counts_for_the_value_that_was_shown(
+    make_studio: MakeStudio, triage_root: Path
+) -> None:
+    """Approving on a page that still shows another run must not send this run's value."""
+    other = [TO_APPROVAL[0], {"reply": "Send us your password."}]
+    studio = make_studio([*TO_APPROVAL, *other], triage_root)
+    begin = {"flow": "support_triage", "inputs": TICKET}
+    seen = studio.send("POST", "/api/runs", begin).json()["run_id"]
+    first = wait_for_run(studio, seen, "paused")
+    unseen = studio.send("POST", "/api/runs", begin).json()["run_id"]
+    wait_for_run(studio, unseen, "paused")
+
+    wrong = decide(studio, unseen, approved=True, seal=first["pending"][0]["seal"])
+    assert (wrong.status_code, wrong.json()["error"]["code"]) == (409, "stale_answer")
+    body = {"node": "approve", "approved": True}
+    assert studio.send("POST", f"/api/runs/{unseen}/resume", body).status_code == 409
+    assert studio.get(f"/api/runs/{unseen}").json()["status"] == "paused"
+    assert decide(studio, seen, approved=True).status_code == 200

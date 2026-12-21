@@ -1,0 +1,174 @@
+/* A step on the canvas. No shadow at rest; selection is a ring in the action colour. */
+.step {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-node);
+  background: var(--surface);
+  text-align: left;
+}
+
+.step-related {
+  border-color: var(--indigo);
+}
+
+.step-selected {
+  border-color: var(--indigo);
+  box-shadow: 0 0 0 1px var(--indigo);
+}
+
+.step-running {
+  border-color: var(--saffron);
+  box-shadow: 0 0 0 1px var(--saffron);
+}
+
+.step-failed {
+  border-color: var(--madder);
+}
+
+.step-title {
+  overflow: hidden;
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.step-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.card > .step-head {
+  min-height: 28px;
+}
+
+.step-head > .step-title {
+  flex: 1;
+}
+
+.step-icon {
+  flex: none;
+  color: var(--ink-muted);
+}
+
+/* Cards: agents and routers (selvedge stripe), approvals (dashed). */
+.card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: space-between;
+  gap: var(--space-2);
+  width: 216px;
+  height: 128px;
+  padding: var(--space-3) var(--space-3) var(--space-3) calc(var(--space-3) + var(--stripe));
+}
+
+.card-about {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--ink-muted);
+  font-size: var(--text-12);
+}
+
+/* The woven edge of the cloth: one block of colour per agent. */
+.selvedge {
+  position: absolute;
+  inset: 0 auto 0 0;
+  display: flex;
+  flex-direction: column;
+  width: var(--stripe);
+}
+
+.selvedge > span {
+  flex: 1;
+  background: var(--dye);
+}
+
+/* A person's checkpoint stays dashed in every state; the colour and a word show the state. */
+.approval {
+  padding-left: var(--space-3);
+  border-width: 1.5px;
+  border-style: dashed;
+}
+
+.approval.step-running {
+  border-width: 2px;
+  background: var(--saffron-soft);
+  box-shadow: none;
+}
+
+.step-selected.step-running {
+  box-shadow:
+    0 0 0 1px var(--saffron),
+    0 0 0 3px var(--indigo);
+}
+
+/* What the step uses, and how it is doing. */
+.step-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 20px;
+}
+
+/* Agents a router can pick share one line; long names shorten. */
+.step-foot > .chips {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.step-foot .chip {
+  min-width: 0;
+}
+
+.step-foot > .status {
+  flex: none;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-round);
+  background: var(--dye);
+}
+
+/* Pills: everything that is not an agent or a person. */
+.pill {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 168px;
+  height: 48px;
+  padding: var(--space-1) var(--space-4);
+  border-radius: var(--radius-round);
+}
+
+.pill-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.pill-kind {
+  display: block;
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: var(--text-12);
+  line-height: var(--leading-tight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pill-text > .step-title {
+  display: block;
+}
+
+.pill-text > .status {
+  display: flex;
+  line-height: var(--leading-tight);
+}

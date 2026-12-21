@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import socket
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -11,6 +13,7 @@ from typing import Any
 
 import httpx
 import pytest
+from uvicorn.protocols.http.h11_impl import H11Protocol
 from watchfiles import Change
 
 from tests.conftest import public_resolver
@@ -159,3 +162,29 @@ def test_what_a_change_means(
     else:
         assert event is not None
         assert {k: v for k, v in event.items() if v and k != "type"} == expected
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="works around asyncio on Windows")
+def test_a_browser_that_cuts_the_connection_does_not_delay_the_stop(
+    triage_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reset arrives at the worst moment: when asyncio shuts the socket down."""
+
+    class Gone(socket.socket):
+        def shutdown(self, how: int) -> None:
+            raise ConnectionResetError(10054, "cut off by the browser")
+
+    real = H11Protocol.connection_made
+
+    def made(self: H11Protocol, transport: Any) -> None:
+        transport._sock = Gone(fileno=transport._sock.detach())
+        real(self, transport)
+
+    monkeypatch.setattr(H11Protocol, "connection_made", made)
+    with serving(triage_root) as base:
+        port = int(base.removeprefix("http://127.0.0.1:").partition("/")[0])
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as client:
+            client.sendall(f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode())
+            assert client.recv(1024).startswith(b"HTTP/1.1 403")
+        stopping = time.monotonic()
+    assert time.monotonic() - stopping < 2.5  # the server gives open connections 3 seconds

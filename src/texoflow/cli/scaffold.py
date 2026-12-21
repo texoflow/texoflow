@@ -95,10 +95,25 @@ def add_template(root: Path, name: str, written: Written | None = None) -> Writt
         if target.exists() or target.is_symlink():  # never write through a link
             written.kept.append(relative)
             continue
+        _stay_inside(root, target)  # before mkdir, which would follow a linked folder
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(item.read_bytes())
+        try:
+            with target.open("xb") as file:  # fails if the file appeared meanwhile
+                file.write(item.read_bytes())
+        except FileExistsError:
+            written.kept.append(relative)
+            continue
         written.created.append(relative)
     return written
+
+
+def _stay_inside(root: Path, target: Path) -> None:
+    if not target.parent.resolve().is_relative_to(root.resolve()):
+        raise TexoError(
+            f"{target.parent.name}/ links to a folder outside the project.",
+            "Replace the link with a normal folder.",
+            code="path_outside",
+        )
 
 
 def init_project(root: Path, template_name: str | None = DEFAULT_TEMPLATE) -> Written:

@@ -10,7 +10,7 @@ export default defineConfig(
   {
     languageOptions: {
       parserOptions: {
-        projectService: { allowDefaultProject: ["eslint.config.js"] },
+        projectService: { allowDefaultProject: ["*.js", "public/*.js", "scripts/*.mjs"] },
         tsconfigRootDir: import.meta.dirname,
       },
     },
@@ -22,6 +22,14 @@ export default defineConfig(
       "no-new-func": "error",
     },
   },
-  // This config file is plain JavaScript: skip type-aware rules for it.
-  { files: ["**/*.js"], extends: [tseslint.configs.disableTypeChecked] },
+  // Plain JavaScript files: skip type-aware rules for them.
+  { files: ["**/*.{js,mjs}"], extends: [tseslint.configs.disableTypeChecked] },
+  {
+    files: ["public/*.js"],
+    languageOptions: { globals: { document: "readonly", localStorage: "readonly" } },
+  },
+  {
+    files: ["scripts/*.mjs"],
+    languageOptions: { globals: { console: "readonly", process: "readonly" } },
+  },
 );

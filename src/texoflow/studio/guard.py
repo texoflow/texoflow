@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import json
 import secrets
+import time
 from collections.abc import Callable, Iterable
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 PREFIX = "/s/"
+LAUNCH_SECONDS = 60
 MAX_BODY_BYTES = 1_048_576
 SAFE_METHODS = frozenset({"GET", "HEAD"})
 CSP = "; ".join(
@@ -55,17 +57,23 @@ class Guard:
         self.app = app
         self.hosts = frozenset({f"127.0.0.1:{port}", f"localhost:{port}"})
         self._token = token
-        self._launch: str | None = None
+        self._launch = ""
+        self._launch_ends = 0.0  # 0: no link, or already used
         self.on_stop: Callable[[], None] = lambda: None
         """Called when the server is asked to stop (ends the open event streams)."""
+        self.on_reused_launch: Callable[[], None] = lambda: None
+        """Called when the launch link is opened again: two programs had it."""
 
     def new_launch_path(self) -> str:
         """A path that works once and leads to the session address.
 
         Opening a browser puts the address in a command line that other users of this computer
-        can list; by then this one is spent.
+        may be able to list. This one is normally spent by then, and ends after a minute. If
+        somebody is quicker than the browser, the browser's own visit is the second one and
+        ``on_reused_launch`` says so.
         """
         self._launch = secrets.token_urlsafe(32)
+        self._launch_ends = time.monotonic() + LAUNCH_SECONDS
         return f"/open/{self._launch}"
 
     @property
@@ -133,13 +141,15 @@ class Guard:
         return slash + rest
 
     def _spend_launch(self, path: str) -> bool:
-        if self._launch is None or not path.startswith("/open/"):
+        if not self._launch or not path.startswith("/open/"):
             return False
         given = path.removeprefix("/open/")
         if not secrets.compare_digest(given.encode("utf-8"), self._launch.encode("utf-8")):
             return False
-        self._launch = None
-        return True
+        ends, self._launch_ends = self._launch_ends, 0.0
+        if ends == 0.0:
+            self.on_reused_launch()
+        return time.monotonic() < ends
 
 
 def _all(headers: Iterable[tuple[bytes, bytes]], name: bytes) -> list[str]:

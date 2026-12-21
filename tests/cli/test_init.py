@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
 
 from tests.cli.conftest import Texo
-from texoflow.cli.scaffold import init_project, project_toml, templates
+from texoflow.cli.scaffold import add_template, init_project, project_toml, templates
 from texoflow.compile import compile_document
+from texoflow.errors import TexoError
 from texoflow.project import Project
 from texoflow.spec import load_flow
 
@@ -97,3 +99,19 @@ def test_every_template_has_demo_inputs_and_tests(name: str, tmp_path: Path) -> 
     init_project(tmp_path, name)
     assert (tmp_path / "workflows" / f"{info.flow}.test.yaml").is_file()
     assert (tmp_path / "workflows" / f"{info.flow}.recording.json").is_file()
+
+
+@pytest.mark.parametrize("folder", ["agents", "workflows"])
+def test_a_template_never_follows_a_linked_folder(tmp_path: Path, folder: str) -> None:
+    root, outside = tmp_path / "shop", tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(outside), str(root / folder))
+    else:
+        (root / folder).symlink_to(outside, target_is_directory=True)
+    with pytest.raises(TexoError, match="outside the project"):
+        add_template(root, "support_triage")
+    assert list(outside.iterdir()) == []

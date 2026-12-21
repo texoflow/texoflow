@@ -1,0 +1,100 @@
+/* Every colour, size and timing in the Studio. Components use these names only;
+   scripts/check-tokens.mjs rejects raw values anywhere else.
+   Colours are light-dark(light, dark): `color-scheme` picks one, for the page or for a section. */
+
+:root {
+  color-scheme: light dark;
+
+  /* Ground and surfaces */
+  --ground: light-dark(#eef1f4, #121826);
+  --surface: light-dark(#ffffff, #1a2233);
+  --surface-quiet: light-dark(#f5f7f9, #151c2b);
+  --surface-hover: light-dark(#e9edf2, #242e43);
+  --line: light-dark(#d3d9e1, #2f3a52);
+  --line-strong: light-dark(#7a8496, #707b93);
+  --warp: light-dark(#dde3ea, #1c2538);
+
+  /* Text */
+  --ink: light-dark(#1b2232, #e6e9ef);
+  --ink-muted: light-dark(#5a6375, #9aa3b5);
+
+  /* Meaning */
+  --indigo: light-dark(#3048a8, #8da2f0);
+  --indigo-strong: light-dark(#253a8c, #a6b7f5);
+  --indigo-soft: light-dark(#e5e9f7, #263154);
+  --on-indigo: light-dark(#ffffff, #121826);
+  --saffron: light-dark(#b07700, #e8b23a);
+  --saffron-text: light-dark(#8a5d00, #e8b23a);
+  --saffron-soft: light-dark(#faf0d9, #3a311d);
+  --madder: light-dark(#b3343f, #f08a92);
+  --madder-soft: light-dark(#f9e6e7, #42262f);
+  --weld: light-dark(#3f7a35, #8cc47e);
+  --weld-soft: light-dark(#e5f0e2, #22372a);
+
+  /* Thread dyes: one per agent colour (spec/agent.py THREAD_COLOURS). Madder, weld and
+     saffron differ from the state colours, so an agent never looks failed, done or running. */
+  --thread-indigo: light-dark(#3048a8, #8da2f0);
+  --thread-teal: light-dark(#1e7b78, #5fbdb8);
+  --thread-plum: light-dark(#7b4e8e, #c39ad4);
+  --thread-slate: light-dark(#5b6474, #a3adbf);
+  --thread-madder: light-dark(#9c3a63, #e39abb);
+  --thread-weld: light-dark(#336b45, #b2dcc4);
+  --thread-saffron: light-dark(#8a5a2b, #d0a070);
+  --thread-moss: light-dark(#66661c, #bdbb6a);
+  --thread-undyed: light-dark(#7a8496, #707b93);
+
+  /* Type */
+  --font-ui: "Schibsted Grotesk", system-ui, sans-serif;
+  --font-mono: "Commit Mono", ui-monospace, monospace;
+  --text-12: 0.75rem;
+  --text-14: 0.875rem;
+  --text-16: 1rem;
+  --text-20: 1.25rem;
+  --text-28: 1.75rem;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-strong: 650;
+  --leading-tight: 1.25;
+  --leading: 1.45;
+
+  /* Space */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --warp-gap: 24px;
+
+  /* Radius follows hierarchy */
+  --radius-chip: 6px;
+  --radius-node: 10px;
+  --radius-panel: 14px;
+  --radius-round: 999px;
+
+  /* Shapes */
+  --stripe: 4px;
+  --thread: 1.5px;
+  --control: 32px;
+  --control-small: 28px;
+  --lift: 0 6px 16px light-dark(rgb(27 34 50 / 0.14), rgb(0 0 0 / 0.45));
+
+  /* Motion */
+  --quick: 120ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --quick: 0ms;
+  }
+}

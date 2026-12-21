@@ -20,6 +20,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, PlainTextResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
+from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from texoflow.errors import TexoError
 from texoflow.project import Project
@@ -129,6 +130,24 @@ def _listen(port: int) -> socket.socket:
     return sock
 
 
+class _Connection(H11Protocol):
+    """Works around asyncio on Windows leaving a connection open that the browser cut off.
+
+    After ``connection_lost`` asyncio shuts the socket down, which raises when the other side is
+    already gone, and then never closes it. Stopping the Studio would wait for that connection.
+    Closing the socket here first makes asyncio skip the step that fails.
+    """
+
+    def connection_lost(self, exc: Exception | None) -> None:
+        super().connection_lost(exc)
+        sock = getattr(self.transport, "_sock", None)
+        if sys.platform == "win32" and sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                sock.close()
+
+
 class Server(uvicorn.Server):
     """Uvicorn that ends open event streams first; it would otherwise wait for them to close."""
 
@@ -137,6 +156,7 @@ class Server(uvicorn.Server):
             uvicorn.Config(
                 app,
                 host=HOST,
+                http=_Connection,
                 log_level="warning",
                 access_log=False,  # addresses hold the token
                 server_header=False,
@@ -170,12 +190,17 @@ def serve(
     port: int | None = None,
     announce: Callable[[str], None],
     open_browser: Callable[[str], Any] | None = None,
+    warn: Callable[[], None] = lambda: None,
 ) -> None:
-    """Serve the Studio for ``project`` until Ctrl+C."""
+    """Serve the Studio for ``project`` until Ctrl+C.
+
+    ``warn`` is called if the browser's one-time link is used twice.
+    """
     sock = bind(port)
     try:
         origin = f"http://{HOST}:{sock.getsockname()[1]}"
         app = create_app(project.root, port=sock.getsockname()[1])
+        app.on_reused_launch = warn
         announce(f"{origin}{app.base}/")
         if open_browser is not None:
             open_browser(f"{origin}{app.new_launch_path()}")

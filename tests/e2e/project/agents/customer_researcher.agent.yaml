@@ -1,0 +1,7 @@
+version: 1
+id: customer_researcher
+name: Customer researcher
+description: Sums up what customers say in reviews and support tickets.
+task: List the three complaints that come up most.
+model: fast
+color: weld

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import hashlib
+import json
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -23,7 +25,7 @@ from texoflow.runtime.checkpoints import (
 )
 from texoflow.runtime.context import Event
 from texoflow.security.redact import log
-from texoflow.studio.workspace import NotFoundError, Workspace
+from texoflow.studio.workspace import ConflictError, NotFoundError, Workspace
 from texoflow.workflow import RunResult, Workflow, load
 
 MAX_ACTIVE = 8
@@ -44,6 +46,8 @@ class Runs:
         """Extra arguments for ``load()``; tests pass a fake provider."""
         self._active: dict[str, asyncio.Task[RunResult]] = {}
         self._starting = 0
+        self._working: dict[str, set[str]] = {}
+        """The steps of each live run that are working now (results are saved as steps end)."""
 
     # -------------------------------------------------------------- history
 
@@ -71,14 +75,17 @@ class Runs:
             "outputs": record.outputs or {},
             "error": record.error,
             "active": run_id in self._active,
+            "working": sorted(self._working.get(run_id, ())),
             "nodes": {k: _node(v) for k, v in nodes.items()},
             "pending": [
                 {
                     "node": p["node"],
                     "message": p["message"],
-                    "value": nodes[p["node"]].output if p["node"] in nodes else None,
+                    "value": value,
+                    "seal": _seal(run_id, p["node"], value),
                 }
                 for p in record.pending or []
+                for value in [nodes[p["node"]].output if p["node"] in nodes else None]
             ],
         }
 
@@ -98,10 +105,27 @@ class Runs:
         return await self._begin(path, lambda w: w.arun(inputs=dict(inputs)))
 
     async def resume(
-        self, run_id: str, *, approved: bool | None, node: str | None, note: str | None
+        self,
+        run_id: str,
+        *,
+        approved: bool | None = None,
+        node: str | None = None,
+        note: str | None = None,
+        seal: str | None = None,
     ) -> str:
-        """Answer a waiting approval, or continue a failed or interrupted run."""
+        """Answer a waiting approval, or continue a failed or interrupted run.
+
+        An answer carries the ``seal`` of the value the person saw. If that is not the value
+        that is waiting, the answer was meant for something else and is refused.
+        """
         shown = await asyncio.to_thread(self.get, run_id)
+        waiting = {p["node"]: p["seal"] for p in shown["pending"]}
+        if approved is not None and node in waiting and waiting[node] != seal:
+            raise ConflictError(
+                "This answer is not for the value that is waiting now.",
+                "Reload the page, read the value, then answer again.",
+                code="stale_answer",
+            )
         path = self.workspace.flow_path(self._file_of(shown["flow"]))
         return await self._begin(path, lambda w: w.aresume(run_id, approved, node=node, note=note))
 
@@ -143,6 +167,7 @@ class Runs:
             def on_event(event: Event) -> None:
                 if not began.done():
                     began.set_result(event.run_id)
+                self._track(event)
                 self._announce(event)
 
             options = {"project": await asyncio.to_thread(self.workspace.project), **self._options}
@@ -157,7 +182,9 @@ class Runs:
             run_id = began.result()
             if not task.done():
                 self._active[run_id] = task
-                task.add_done_callback(lambda _: self._active.pop(run_id, None))
+                task.add_done_callback(lambda _: self._forget(run_id))
+            else:
+                self._forget(run_id)
             return run_id
         finally:
             self._starting -= 1
@@ -190,6 +217,19 @@ class Runs:
         store.update(dataclasses.replace(record, status="failed", error=why))
         self._announce(Event("run_finished", run_id, data={"status": "failed"}))
 
+    def _track(self, event: Event) -> None:
+        working = self._working.setdefault(event.run_id, set())
+        if event.node is None:
+            return
+        if event.kind == "node_started":
+            working.add(event.node)
+        elif event.kind not in {"node_retry", "permission_denied"}:
+            working.discard(event.node)
+
+    def _forget(self, run_id: str) -> None:
+        self._active.pop(run_id, None)
+        self._working.pop(run_id, None)
+
     def _announce(self, event: Event) -> None:
         self.publish(
             {
@@ -213,6 +253,11 @@ def _collect(task: asyncio.Task[RunResult]) -> None:
     """Take a task's exception, so asyncio never logs its traceback (it could hold a key)."""
     if not task.cancelled():
         task.exception()
+
+
+def _seal(run_id: str, node: str, value: Any) -> str:
+    written = json.dumps([run_id, node, value], sort_keys=True, default=str)
+    return hashlib.sha256(written.encode()).hexdigest()
 
 
 def _summary(record: RunRecord) -> dict[str, Any]:

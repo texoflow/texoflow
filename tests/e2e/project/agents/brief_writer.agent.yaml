@@ -1,0 +1,7 @@
+version: 1
+id: brief_writer
+name: Brief writer
+description: Turns notes into a brief that a busy person can read in one minute.
+task: Write the brief. Lead with the decision it should help with.
+model: smart
+color: plum

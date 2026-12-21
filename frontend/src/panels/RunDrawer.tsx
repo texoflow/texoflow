@@ -1,0 +1,256 @@
+import { ChevronDown, ChevronUp, Square } from "lucide-react";
+import type { Ref } from "react";
+
+import { dollars, plural, seconds, shown, textOf, visible } from "../lib/format";
+import { type Agents, inOrder, readable, stepStatus, titleOf } from "../lib/graph";
+import type { FlowSpec, Json, Pending, Run, RunStatus } from "../lib/types";
+import type { RunState } from "../lib/useRun";
+import { Button, ICON, IconButton, Notice, Problem, Status } from "../ui";
+import { InputForm } from "./InputForm";
+
+const RUN_WORDS: Record<RunStatus, string> = {
+  running: "Running",
+  paused: "Waiting for approval",
+  completed: "Run finished",
+  failed: "Run failed",
+  rejected: "Run rejected",
+};
+
+interface RunDrawerProps {
+  spec: FlowSpec;
+  agents: Agents;
+  state: RunState;
+  /** Errors in the workflow: with any, it cannot run. */
+  errors: number;
+  open: boolean;
+  onOpen: (open: boolean) => void;
+  step: string | null;
+  onStep: (id: string) => void;
+  formRef: Ref<HTMLFormElement>;
+}
+
+export function RunDrawer(props: RunDrawerProps) {
+  const { spec, agents, state, errors, open, onOpen, step, onStep, formRef } = props;
+  const { run, busy } = state;
+  const live = run?.status === "running";
+  return (
+    <section className="panel" aria-label="Run">
+      <div className="drawer-head">
+        <h2>Run</h2>
+        <div className="drawer-facts">
+          {run ? (
+            <>
+              <Status value={run.status} word={RUN_WORDS[run.status]} />
+              <span className="mono">{dollars(run.cost_usd)}</span>
+              <span className="mono">{seconds(Math.max(0, run.updated - run.started))}</span>
+            </>
+          ) : (
+            <span>
+              {errors > 0
+                ? `Fix ${plural(errors, "error")} to run this workflow`
+                : "Nothing has run yet"}
+            </span>
+          )}
+        </div>
+        {live && run.active && (
+          <Button onClick={() => void state.stop(run.run_id)} disabled={busy}>
+            <Square size={12} aria-hidden />
+            Stop
+          </Button>
+        )}
+        <IconButton
+          label={open ? "Hide run details" : "Show run details"}
+          aria-expanded={open}
+          onClick={() => {
+            onOpen(!open);
+          }}
+        >
+          {open ? <ChevronDown size={ICON} aria-hidden /> : <ChevronUp size={ICON} aria-hidden />}
+        </IconButton>
+      </div>
+      {open && (
+        <div className="drawer-body">
+          <section aria-label="Inputs">
+            <InputForm
+              spec={spec}
+              disabled={busy || live || errors > 0}
+              quiet={run?.status === "paused"}
+              running={live}
+              onRun={state.start}
+              formRef={formRef}
+            />
+          </section>
+          <section aria-label="Steps">
+            <h3>Steps</h3>
+            {run ? (
+              <Steps spec={spec} agents={agents} run={run} step={step} onStep={onStep} />
+            ) : (
+              <p className="muted">Each step shows here as the workflow runs.</p>
+            )}
+          </section>
+          <section aria-label="Result">
+            {state.problem && <Problem error={state.problem} />}
+            <Result spec={spec} agents={agents} state={state} step={step} />
+          </section>
+        </div>
+      )}
+      <p className="hidden-text" role="status">
+        {run ? announcement(run, spec, agents) : ""}
+      </p>
+    </section>
+  );
+}
+
+interface StepsProps {
+  spec: FlowSpec;
+  agents: Agents;
+  run: Run;
+  step: string | null;
+  onStep: (id: string) => void;
+}
+
+function Steps({ spec, agents, run, step, onStep }: StepsProps) {
+  return (
+    <ol className="steps">
+      {inOrder(spec.nodes, spec.edges).map((id) => {
+        const result = run.nodes[id];
+        return (
+          <li key={id}>
+            <button
+              type="button"
+              aria-pressed={id === step}
+              onClick={() => {
+                onStep(id);
+              }}
+            >
+              <span>{nameOf(id, spec, agents)}</span>
+              <span className="steps-cost mono">
+                {result?.status === "completed" && (
+                  <>
+                    {seconds(result.duration_s)}, {dollars(result.cost_usd)}
+                  </>
+                )}
+              </span>
+              <Status value={stepStatus(id, run)} />
+            </button>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function nameOf(id: string, spec: FlowSpec, agents: Agents): string {
+  const node = spec.nodes[id];
+  return node ? titleOf(id, node, agents) : readable(id);
+}
+
+type ResultProps = Pick<RunDrawerProps, "spec" | "agents" | "state" | "step">;
+
+function Result({ spec, agents, state, step }: ResultProps) {
+  const { run } = state;
+  if (!run) {
+    return state.problem ? null : (
+      <>
+        <h3>Result</h3>
+        <p className="muted">What the workflow returns shows here.</p>
+      </>
+    );
+  }
+  // Something waiting for an answer comes before anything else.
+  if (run.status === "paused") {
+    return run.pending.map((waiting) => (
+      <Approval key={waiting.node} runId={run.run_id} waiting={waiting} state={state} />
+    ));
+  }
+  const failed = Object.values(run.nodes).find((node) => node.status === "failed");
+  const result = step === null ? undefined : run.nodes[step];
+  if (result && result.status !== "skipped") {
+    return (
+      <>
+        <h3>{nameOf(result.node_id, spec, agents)}</h3>
+        {result.error ? <Failure text={result.error} /> : <Output value={result.output} />}
+      </>
+    );
+  }
+  return (
+    <>
+      <h3>{failed ? `${nameOf(failed.node_id, spec, agents)} failed` : "Result"}</h3>
+      {run.error && <Failure text={run.error} />}
+      {Object.entries(run.outputs).map(([name, value]) => (
+        <div key={name} className="field">
+          <span className="field-label">{readable(name)}</span>
+          <Output value={value} />
+        </div>
+      ))}
+      {run.status === "running" && <p className="muted">The workflow is still running.</p>}
+      {run.status === "rejected" && <p>An approval was rejected, so the run ended there.</p>}
+    </>
+  );
+}
+
+/** `exact` also shows characters that would otherwise be invisible or reorder the text. */
+function Output({ value, exact = false }: { value: Json; exact?: boolean }) {
+  const plain = textOf(value);
+  const written = plain ?? shown(value);
+  return (
+    <pre className={plain === null ? "value" : "value value-text"} tabIndex={0}>
+      {exact ? visible(written) : written}
+    </pre>
+  );
+}
+
+/** A run error is plain text: "error: node 'x': what happened", then "Fix: how to solve it". */
+function Failure({ text }: { text: string }) {
+  const [message = "", fix] = text.split(/\n\s*Fix: /);
+  return <Notice title={message.replace(/^error: (?:node '\w+': )?/, "")} fix={fix} />;
+}
+
+interface ApprovalProps {
+  runId: string;
+  waiting: Pending;
+  state: RunState;
+}
+
+/** The person's checkpoint: the question, exactly what would be passed on, and two answers. */
+function Approval({ runId, waiting, state }: ApprovalProps) {
+  return (
+    <div className="stack" role="group" aria-label={`Approval: ${readable(waiting.node)}`}>
+      <h3>{waiting.message}</h3>
+      <Output value={waiting.value} exact />
+      <div className="actions">
+        <Button
+          kind="primary"
+          disabled={state.busy}
+          onClick={() => void state.answer(runId, waiting, true)}
+        >
+          Approve
+        </Button>
+        <Button disabled={state.busy} onClick={() => void state.answer(runId, waiting, false)}>
+          Reject
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Run progress for screen readers (a polite live region: it never moves the focus). */
+function announcement(run: Run, spec: FlowSpec, agents: Agents): string {
+  switch (run.status) {
+    case "paused": {
+      const waiting = run.pending.map((p) => nameOf(p.node, spec, agents));
+      return `Waiting for approval: ${waiting.join(", ")}.`;
+    }
+    case "failed": {
+      const failed = Object.values(run.nodes).find((node) => node.status === "failed");
+      return failed ? `${nameOf(failed.node_id, spec, agents)} failed.` : "Run failed.";
+    }
+    case "running": {
+      const done = Object.values(run.nodes).filter((node) => node.status !== "pending").length;
+      const total = Object.keys(spec.nodes).length;
+      return done === 0 ? "Running." : `Step ${String(done)} of ${String(total)} finished.`;
+    }
+    default:
+      return `${RUN_WORDS[run.status]}.`;
+  }
+}

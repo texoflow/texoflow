@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import socket
+import time
 from pathlib import Path
 
 import pytest
 
 from tests.studio.conftest import ORIGIN, PORT, TOKEN, Studio
 from texoflow.errors import TexoError
-from texoflow.studio.guard import Guard, new_token
+from texoflow.studio.guard import LAUNCH_SECONDS, Guard, new_token
 from texoflow.studio.server import HOST, bind, create_app
 
 EVERY_KIND_OF_ROUTE = ["/", "/styleguide", "/assets/app.js", "/api/project", "/api/events", "/nope"]
@@ -122,6 +123,35 @@ def test_the_launch_link_works_once(tmp_path: Path) -> None:
     first = client.get(path)
     assert (first.status_code, first.headers["location"]) == (303, f"{app.base}/")
     assert client.get(path).status_code == 403
+
+
+def test_the_launch_link_ends_after_a_minute(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from starlette.testclient import TestClient
+
+    app = create_app(tmp_path, port=PORT)
+    client = TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    path = app.new_launch_path()
+    now = time.monotonic()
+    monkeypatch.setattr("texoflow.studio.guard.time.monotonic", lambda: now + LAUNCH_SECONDS + 1)
+    assert client.get(path).status_code == 403
+
+
+def test_a_second_use_of_the_launch_link_is_reported(tmp_path: Path) -> None:
+    """If another program was quicker than the browser, the owner hears about it."""
+    from starlette.testclient import TestClient
+
+    app = create_app(tmp_path, port=PORT)
+    client = TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    reports: list[str] = []
+    app.on_reused_launch = lambda: reports.append("reused")
+    path = app.new_launch_path()
+    client.get("/open/guess")
+    client.get(path)
+    assert reports == []
+    assert client.get(path).status_code == 403
+    assert reports == ["reused"]
 
 
 def test_the_launch_link_checks_the_host(tmp_path: Path) -> None:

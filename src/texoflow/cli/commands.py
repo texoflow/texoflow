@@ -440,7 +440,12 @@ def studio(*, port: int | None, browser: bool) -> int:
         out.say(escape(link))
         out.say("[muted]The link works on this computer only, until you stop with Ctrl+C.[/muted]")
 
-    serve(project, port=port, announce=announce, open_browser=webbrowser.open if browser else None)
+    def warn() -> None:
+        out.status("warning", "warning", "The one-time link for your browser was opened twice.")
+        out.say("If you did not do that, press Ctrl+C: another program may have opened the Studio.")
+
+    opener = webbrowser.open if browser else None
+    serve(project, port=port, announce=announce, open_browser=opener, warn=warn)
     out.status("stopped", "muted", "The Studio is closed.")
     return EXIT_OK
 

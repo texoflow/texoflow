@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 
 import pytest
@@ -9,6 +10,7 @@ import pytest
 from tests.runtime.conftest import FlowFactory
 from texoflow.errors import CompileError
 from texoflow.providers import ChatRequest, FakeProvider, ProviderError
+from texoflow.providers.base import ChatResponse
 
 ONE_LLM = """
 inputs:
@@ -30,6 +32,15 @@ def _one_llm(extra: str = "") -> str:
 
 
 def test_independent_branches_run_at_the_same_time(make_flow: FlowFactory) -> None:
+    # Each call waits until all three have started: run one after another, they would time out.
+    everyone = asyncio.Barrier(3)
+
+    class Together:
+        async def complete(self, request: ChatRequest) -> ChatResponse:
+            async with asyncio.timeout(20):
+                await everyone.wait()
+            return ChatResponse(text="ok")
+
     flow = make_flow(
         """
         nodes:
@@ -42,11 +53,9 @@ def test_independent_branches_run_at_the_same_time(make_flow: FlowFactory) -> No
           - [fan, b]
           - [fan, c]
         """,
-        provider=FakeProvider(lambda r: "ok", delay_s=0.3),
+        provider=Together(),
     )
-    start = time.perf_counter()
     assert flow.run().status == "completed"
-    assert time.perf_counter() - start < 0.8  # three 0.3 s calls, not 0.9 s in a row
 
 
 def test_retry_then_success(make_flow: FlowFactory) -> None:

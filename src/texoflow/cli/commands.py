@@ -465,7 +465,7 @@ def agents_new(agent_id: str, *, description: str, task: str, model: str) -> int
 
 def agents_try(agent_id: str, text: str, *, replay: Path | None, record: Path | None) -> int:
     from texoflow.agents.agent import Agent  # noqa: PLC0415
-    from texoflow.providers.fake import Recorder, Replayer  # noqa: PLC0415
+    from texoflow.providers.fake import Replayer  # noqa: PLC0415
 
     project = find_project()
     path = project.root / "agents" / f"{agent_id}{AGENT_SUFFIX}"
@@ -478,10 +478,7 @@ def agents_try(agent_id: str, text: str, *, replay: Path | None, record: Path | 
     if replay is not None:
         agent.provider = Replayer(replay)
     elif record is not None:
-        from texoflow.runtime.context import Providers  # noqa: PLC0415
-
-        providers = Providers(project)
-        agent.provider = Recorder(providers.get(providers.resolve(agent.body.model)), record)
+        agent._record = record
     started = time.perf_counter()
     result = agent.run(text)
     out.status(

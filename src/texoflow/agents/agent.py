@@ -49,6 +49,9 @@ def _project_for(start: Path) -> Project:
 class Agent:
     """A named, reusable worker: description, task, model, tools and limits."""
 
+    _record: Path | None = None
+    """Where ``texo agents try --record`` saves the model's answers."""
+
     def __init__(
         self,
         name: str,
@@ -191,7 +194,9 @@ class Agent:
         source = source_from(self.secrets, project.root)
         runtime = Runtime(
             project=project,
-            providers=Providers(project, self.provider, self.providers, secret_source=source),
+            providers=Providers(
+                project, self.provider, self.providers, secret_source=source, record=self._record
+            ),
             tools=Tools(project, self.tool_functions),
             secret_source=source,
         )
@@ -215,7 +220,8 @@ class Agent:
             on_spend=(lambda: store.save_spend(run_id, budget.spent)) if store else None,
         )
         try:
-            result = await run_agent(ctx, self.body, value, budget=ctx.budget)
+            async with runtime.providers.session():
+                result = await run_agent(ctx, self.body, value, budget=ctx.budget)
         finally:
             if store is not None:
                 store.save_spend(run_id, budget.spent)

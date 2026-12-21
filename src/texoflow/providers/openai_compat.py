@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from texoflow.providers._sdk import (
     DEFAULT_URLS,
     NO_KEY,
+    OwnsClient,
     missing_extra,
     parse_arguments,
     provider_error,
@@ -57,7 +58,7 @@ def _message(message: Message) -> dict[str, Any]:
     return {"role": message.role, "content": message.content}
 
 
-class OpenAICompatProvider:
+class OpenAICompatProvider(OwnsClient):
     """Chat completions with tool calling and JSON-schema structured output."""
 
     def __init__(
@@ -80,16 +81,20 @@ class OpenAICompatProvider:
         address = base_url or DEFAULT_URL  # explicit, so OPENAI_BASE_URL is never used
         # OPENAI_ORG_ID / OPENAI_PROJECT_ID are read by the SDK; only OpenAI itself gets them.
         foreign = urlsplit(address).hostname != urlsplit(DEFAULT_URL).hostname
+        self._owned = (
+            None
+            if http_client
+            else safe_client(
+                timeout_s,
+                strip_headers=("openai-organization", "openai-project") if foreign else (),
+            )
+        )
         self._client = openai.AsyncOpenAI(
             api_key=api_key or NO_KEY,
             base_url=address,
             timeout=timeout_s,
             max_retries=0,
-            http_client=http_client
-            or safe_client(
-                timeout_s,
-                strip_headers=("openai-organization", "openai-project") if foreign else (),
-            ),
+            http_client=http_client or self._owned,
         )
 
     def __repr__(self) -> str:  # never shows the key

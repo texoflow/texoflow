@@ -12,7 +12,8 @@ import inspect
 import json
 import math
 import sys
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -92,6 +93,14 @@ EventCallback = Callable[[Event], None]
 ToolFunction = Callable[..., Any]
 
 
+@dataclass
+class _Session:
+    """Providers built for the runs now active on one event loop."""
+
+    users: int = 0
+    built: dict[str, Provider] = field(default_factory=dict)
+
+
 class Providers:
     """Picks the provider for each model: injected ones first, then ``texo.toml``."""
 
@@ -113,11 +122,42 @@ class Providers:
         self.secret_source = secret_source
         self.http_client = http_client
         """An ``httpx2.AsyncClient`` for the SDKs (tests pass one with a mock transport)."""
-        self._built: dict[str, Provider] = {}
+        self._sessions: dict[asyncio.AbstractEventLoop, _Session] = {}
+        self._outside = _Session()
+        """Providers asked for outside a run; whoever asked closes them."""
         self._overrides = {k: Price(v.input, v.output) for k, v in project.config.prices.items()}
 
     def __repr__(self) -> str:
         return f"Providers(configured={sorted(self.project.config.providers)})"
+
+    @asynccontextmanager
+    async def session(self) -> AsyncIterator[None]:
+        """Keep provider connections open for one run, and close them after it.
+
+        Connections belong to an event loop and every ``run()`` starts a new one, so they are
+        never kept for a later run. Runs active on the same loop share them; the last one closes.
+        """
+        loop = asyncio.get_running_loop()
+        session = self._sessions.setdefault(loop, _Session())
+        session.users += 1
+        try:
+            yield
+        finally:
+            session.users -= 1
+            if session.users == 0:
+                del self._sessions[loop]
+                for name, provider in session.built.items():
+                    try:
+                        await _close(provider)
+                    except Exception as exc:  # noqa: BLE001 - the run's result matters more
+                        log.warning("Could not close provider '%s' (%s).", name, type(exc).__name__)
+
+    def _session(self) -> _Session:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return self._outside
+        return self._sessions.get(loop, self._outside)
 
     def cost(self, ref: ModelRef, response: ChatResponse) -> float:
         """What a call cost: as reported, or priced from models.toml / texo.toml."""
@@ -152,8 +192,9 @@ class Providers:
             return self.named[ref.provider]
         if self.default is not None:
             return self._recorded(self.default)
-        if ref.provider in self._built:
-            return self._built[ref.provider]
+        session = self._session()
+        if ref.provider in session.built:
+            return session.built[ref.provider]
         config = self.project.config.providers.get(ref.provider)
         if config is None:
             raise RunError(
@@ -161,8 +202,9 @@ class Providers:
                 f"Add [providers.{ref.provider}] to texo.toml, or pass provider= when loading.",
                 code="unknown_provider",
             )
-        self._built[ref.provider] = self._recorded(self._build(ref.provider, config))
-        return self._built[ref.provider]
+        built = self._recorded(self._build(ref.provider, config))
+        session.built[ref.provider] = built
+        return built
 
     def _recorded(self, provider: Provider) -> Provider:
         if self.record is None:
@@ -214,6 +256,12 @@ class Providers:
             del value  # not left in this frame for error reporters that capture locals
             raise
         return value
+
+
+async def _close(provider: Provider) -> None:
+    close = getattr(provider, "aclose", None)
+    if close is not None:
+        await close()
 
 
 class Tools:

@@ -400,7 +400,7 @@ class Workflow:
         outputs: dict[str, Any] = {}
         timeout = self.spec.limits.timeout_s
         try:
-            async with asyncio.timeout(timeout):
+            async with runtime.providers.session(), asyncio.timeout(timeout):
                 outcome = await self._executor.graph(
                     ctx, self.plan, scope, budget, record=record, done=prior
                 )

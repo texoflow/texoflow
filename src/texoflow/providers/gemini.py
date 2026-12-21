@@ -12,14 +12,21 @@ import importlib
 import json
 from typing import Any
 
-from texoflow.providers._sdk import DEFAULT_URLS, NO_KEY, missing_extra, provider_error, safe_client
+from texoflow.providers._sdk import (
+    DEFAULT_URLS,
+    NO_KEY,
+    OwnsClient,
+    missing_extra,
+    provider_error,
+    safe_client,
+)
 from texoflow.providers.base import ChatRequest, ChatResponse, Message, ToolCall, Usage
 
 SIGNATURE = "thought_signature"
 DEFAULT_URL = DEFAULT_URLS["gemini"]
 
 
-class GeminiProvider:
+class GeminiProvider(OwnsClient):
     """generate_content with function declarations and JSON-schema output."""
 
     def __init__(
@@ -40,12 +47,13 @@ class GeminiProvider:
         self.base_url = base_url
         self._types = types
         self._errors: tuple[type[Exception], ...] = (errors.APIError, *_transport_errors())
+        self._owned = None if http_client else safe_client(timeout_s)
         options = types.HttpOptions(
             base_url=base_url or DEFAULT_URL,
             timeout=int(timeout_s * 1000),
             retry_options=types.HttpRetryOptions(attempts=1),
             # Always ours: without it the SDK may use aiohttp, which reads proxy settings.
-            httpx_async_client=http_client or safe_client(timeout_s),
+            httpx_async_client=http_client or self._owned,
         )
         # All explicit: the SDK would otherwise read GEMINI_API_KEY, GOOGLE_API_KEY and
         # GOOGLE_GENAI_USE_VERTEXAI (switching to Google Cloud credentials).

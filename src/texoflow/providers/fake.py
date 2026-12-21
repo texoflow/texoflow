@@ -139,6 +139,11 @@ class Recorder:
         self.path = Path(path)
         self._saved = load_recording(self.path)
 
+    async def aclose(self) -> None:
+        close = getattr(self.provider, "aclose", None)
+        if close is not None:
+            await close()
+
     async def complete(self, request: ChatRequest) -> ChatResponse:
         response = await self.provider.complete(request)
         # Read again first: several recorders (one per provider) may share one file.

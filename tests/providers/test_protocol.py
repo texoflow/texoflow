@@ -13,6 +13,7 @@ from tests.providers.conftest import Server
 from texoflow.errors import RunError
 from texoflow.project import ModelRef, Project
 from texoflow.providers import FakeProvider, Provider, ProviderError
+from texoflow.providers._sdk import safe_client
 from texoflow.providers.anthropic import AnthropicProvider
 from texoflow.providers.base import ChatRequest, Message
 from texoflow.providers.gemini import GeminiProvider
@@ -93,3 +94,18 @@ def test_given_providers_win_over_texo_toml(tmp_path: Path) -> None:
     fake = FakeProvider()
     providers = Providers(_project(tmp_path, "gemini"), providers={"main": fake})
     assert providers.get(ModelRef("main", "m")) is fake
+
+
+@pytest.mark.parametrize("cls", [OpenAICompatProvider, AnthropicProvider, GeminiProvider])
+async def test_aclose_closes_only_the_adapters_own_client(cls: type) -> None:
+    own: Any = cls(api_key=None)
+    client = own._owned
+    assert not client.is_closed
+    await own.aclose()
+    assert client.is_closed
+
+    supplied = safe_client(5)
+    borrowed: Any = cls(api_key=None, http_client=supplied)
+    await borrowed.aclose()
+    assert not supplied.is_closed
+    await supplied.aclose()

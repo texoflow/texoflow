@@ -69,7 +69,8 @@ def _setup(tmp_path: Path, kind: str) -> tuple[Providers, ModelRef]:
 
 
 async def _ask(providers: Providers, ref: ModelRef, request: ChatRequest) -> ChatResponse:
-    return await providers.get(ref).complete(request)
+    async with providers.session():
+        return await providers.get(ref).complete(request)
 
 
 @pytest.mark.parametrize("kind", list(KINDS))

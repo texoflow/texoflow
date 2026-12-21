@@ -13,6 +13,7 @@ from typing import Any
 from texoflow.providers._sdk import (
     DEFAULT_URLS,
     NO_KEY,
+    OwnsClient,
     missing_extra,
     provider_error,
     refuse_env_headers,
@@ -69,7 +70,7 @@ def _messages(messages: tuple[Message, ...]) -> tuple[str, list[dict[str, Any]]]
     return system, out
 
 
-class AnthropicProvider:
+class AnthropicProvider(OwnsClient):
     """Messages API with tool use and JSON-schema structured output."""
 
     def __init__(
@@ -89,13 +90,14 @@ class AnthropicProvider:
         self.name = name
         self.base_url = base_url
         self._errors: tuple[type[Exception], ...] = (anthropic.AnthropicError,)
+        self._owned = None if http_client else safe_client(timeout_s)
         self._client = anthropic.AsyncAnthropic(
             # Both explicit: the SDK would otherwise read ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL.
             api_key=api_key or NO_KEY,
             base_url=base_url or DEFAULT_URL,
             timeout=timeout_s,
             max_retries=0,
-            http_client=http_client or safe_client(timeout_s),
+            http_client=http_client or self._owned,
         )
 
     def __repr__(self) -> str:  # never shows the key

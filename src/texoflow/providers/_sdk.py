@@ -21,6 +21,17 @@ NO_KEY = "not-needed"
 """Sent when no key is configured (local servers): never let an SDK read its own env vars."""
 
 
+class OwnsClient:
+    """Closes the HTTP client an adapter made for itself; one the app supplied stays open."""
+
+    _owned: Any = None
+
+    async def aclose(self) -> None:
+        """Close the adapter's connections. It cannot be used afterwards."""
+        if self._owned is not None:
+            await self._owned.aclose()
+
+
 def safe_client(
     timeout_s: float, *, transport: Any = None, strip_headers: Iterable[str] = ()
 ) -> Any:

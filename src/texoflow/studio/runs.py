@@ -1,0 +1,230 @@
+"""Runs started, answered and stopped from the Studio.
+
+The Studio only ever runs workflows that are saved in the project, exactly as ``texo run``
+does: same checks, budgets, permissions and history.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+from collections.abc import Awaitable, Callable, Mapping
+from pathlib import Path
+from typing import Any
+
+from texoflow.errors import RunError
+from texoflow.runtime.checkpoints import (
+    DB_NAME,
+    NodeRecord,
+    RunRecord,
+    RunStore,
+    SqliteStore,
+    check_run_id,
+)
+from texoflow.runtime.context import Event
+from texoflow.security.redact import log
+from texoflow.studio.workspace import NotFoundError, Workspace
+from texoflow.workflow import RunResult, Workflow, load
+
+MAX_ACTIVE = 8
+STOPPED = "Stopped in the Studio."
+Publish = Callable[[dict[str, Any]], None]
+Start = Callable[[Workflow], Awaitable[RunResult]]
+
+
+class Runs:
+    """The runs of one project, live and past."""
+
+    def __init__(
+        self, workspace: Workspace, publish: Publish, load_options: Mapping[str, Any] | None = None
+    ) -> None:
+        self.workspace = workspace
+        self.publish = publish
+        self._options = dict(load_options or {})
+        """Extra arguments for ``load()``; tests pass a fake provider."""
+        self._active: dict[str, asyncio.Task[RunResult]] = {}
+        self._starting = 0
+
+    # -------------------------------------------------------------- history
+
+    def recent(self, file: str, limit: int = 20) -> list[dict[str, Any]]:
+        """The latest runs of the workflow in ``workflows/<file>.flow.yaml``, newest first."""
+        self.workspace.flow_path(file)
+        names = {f["flow"] for f in self.workspace.flows() if f["name"] == file}
+        return [_summary(r) for r in self._past() if r.flow in names][:limit]
+
+    def get(self, run_id: str) -> dict[str, Any]:
+        """One run with every step's result, as saved (secret values are already masked)."""
+        check_run_id(run_id)
+        store = self._store()
+        record = store.get(run_id) if store is not None else None
+        if store is None or record is None or record.fingerprint == "agent":
+            raise NotFoundError(
+                f"There is no run {run_id} in this project's history.",
+                "Pick a run from the list, or start a new one.",
+                code="unknown_run",
+            )
+        nodes = store.nodes(run_id)
+        return {
+            **_summary(record),
+            "inputs": record.inputs,
+            "outputs": record.outputs or {},
+            "error": record.error,
+            "active": run_id in self._active,
+            "nodes": {k: _node(v) for k, v in nodes.items()},
+            "pending": [
+                {
+                    "node": p["node"],
+                    "message": p["message"],
+                    "value": nodes[p["node"]].output if p["node"] in nodes else None,
+                }
+                for p in record.pending or []
+            ],
+        }
+
+    def _past(self) -> list[RunRecord]:
+        store = self._store()
+        return store.recent(500) if store is not None else []
+
+    def _store(self) -> RunStore | None:
+        """The run history; None before the first run (looking must not create files)."""
+        path = self.workspace.root / ".texo" / DB_NAME
+        return SqliteStore(path) if path.is_file() else None
+
+    # -------------------------------------------------------------- control
+
+    async def start(self, flow: str, inputs: Mapping[str, Any]) -> str:
+        path = self.workspace.flow_path(flow)
+        return await self._begin(path, lambda w: w.arun(inputs=dict(inputs)))
+
+    async def resume(
+        self, run_id: str, *, approved: bool | None, node: str | None, note: str | None
+    ) -> str:
+        """Answer a waiting approval, or continue a failed or interrupted run."""
+        shown = await asyncio.to_thread(self.get, run_id)
+        path = self.workspace.flow_path(self._file_of(shown["flow"]))
+        return await self._begin(path, lambda w: w.aresume(run_id, approved, node=node, note=note))
+
+    async def stop(self, run_id: str) -> None:
+        """End a run now. Steps already finished are kept; it can be continued later."""
+        check_run_id(run_id)
+        task = self._active.get(run_id)
+        if task is None:
+            raise NotFoundError(
+                f"Run {run_id} is not running here.",
+                "It may have finished already, or it was started outside the Studio.",
+                code="not_running",
+            )
+        task.cancel()
+        await asyncio.wait({task})
+
+    async def close(self) -> None:
+        tasks = list(self._active.values())
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.wait(tasks, timeout=5)
+
+    async def _begin(self, path: Path, start: Start) -> str:
+        """Start work on a workflow and return its run id once the run has really begun.
+
+        Problems found before that (inputs, the flow itself, a stale approval) raise here.
+        """
+        if len(self._active) + self._starting >= MAX_ACTIVE:
+            raise RunError(
+                f"{MAX_ACTIVE} runs are already in progress.",
+                "Wait for one to finish, or stop one.",
+                code="busy",
+            )
+        self._starting += 1
+        try:
+            began: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+
+            def on_event(event: Event) -> None:
+                if not began.done():
+                    began.set_result(event.run_id)
+                self._announce(event)
+
+            options = {"project": await asyncio.to_thread(self.workspace.project), **self._options}
+            workflow = await asyncio.to_thread(load, path, on_event=on_event, **options)
+            task = asyncio.create_task(self._watch_over(workflow, start, began))
+            task.add_done_callback(_collect)
+            either: set[asyncio.Future[Any]] = {task, began}
+            await asyncio.wait(either, return_when=asyncio.FIRST_COMPLETED)
+            if not began.done():
+                await task  # raises what went wrong before the run began
+                raise RunError("The run ended before it began.", code="internal")
+            run_id = began.result()
+            if not task.done():
+                self._active[run_id] = task
+                task.add_done_callback(lambda _: self._active.pop(run_id, None))
+            return run_id
+        finally:
+            self._starting -= 1
+
+    async def _watch_over(
+        self, workflow: Workflow, start: Start, began: asyncio.Future[str]
+    ) -> RunResult:
+        """Run to the end; a stopped or crashed run is saved as failed, never left running."""
+        try:
+            return await start(workflow)
+        except asyncio.CancelledError:
+            self._mark_failed(workflow, began, STOPPED)
+            raise
+        except Exception as exc:
+            if began.done():  # before that, _begin reports it to whoever pressed Run
+                log.error("texoflow: a Studio run failed unexpectedly: %s", type(exc).__name__)
+                self._mark_failed(
+                    workflow, began, f"The run failed unexpectedly ({type(exc).__name__})."
+                )
+            raise
+
+    def _mark_failed(self, workflow: Workflow, began: asyncio.Future[str], why: str) -> None:
+        if not began.done() or began.cancelled():
+            return
+        run_id = began.result()
+        store = workflow.runtime.store
+        record = store.get(run_id)
+        if record is None or record.status != "running":
+            return
+        store.update(dataclasses.replace(record, status="failed", error=why))
+        self._announce(Event("run_finished", run_id, data={"status": "failed"}))
+
+    def _announce(self, event: Event) -> None:
+        self.publish(
+            {
+                "type": "run",
+                "kind": event.kind,
+                "run_id": event.run_id,
+                "node": event.node,
+                "data": dict(event.data),
+            }
+        )
+
+    def _file_of(self, flow_name: str) -> str:
+        """The file holding the flow with this name (runs are saved under the flow's name)."""
+        for entry in self.workspace.flows():
+            if entry["flow"] == flow_name:
+                return str(entry["name"])
+        return flow_name
+
+
+def _collect(task: asyncio.Task[RunResult]) -> None:
+    """Take a task's exception, so asyncio never logs its traceback (it could hold a key)."""
+    if not task.cancelled():
+        task.exception()
+
+
+def _summary(record: RunRecord) -> dict[str, Any]:
+    return {
+        "run_id": record.run_id,
+        "flow": record.flow,
+        "status": record.status,
+        "cost_usd": record.cost_usd,
+        "started": record.started,
+        "updated": record.updated,
+    }
+
+
+def _node(record: NodeRecord) -> dict[str, Any]:
+    return dataclasses.asdict(record)

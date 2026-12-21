@@ -276,7 +276,10 @@ class _Scheduler:
             self.status[node_id] = "pending"
             self.outcome.pending.append(pause.request)
             meta = {"message": pause.request.message}
-            self.record(NodeRecord(node_id=node_id, status="pending", meta=meta))
+            # The value is saved (secrets masked) so a person can still see it before answering
+            # later, from another process.
+            value = pause.request.value
+            self.record(NodeRecord(node_id=node_id, status="pending", output=value, meta=meta))
             self.ctx.emit("approval_needed", node_id, message=pause.request.message)
             return False
         except Rejected as rejected:

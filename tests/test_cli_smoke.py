@@ -24,12 +24,6 @@ def test_help_lists_every_command() -> None:
         assert command in result.stdout
 
 
-def test_unbuilt_command_exits_with_plain_message() -> None:
-    result = runner.invoke(app, ["studio"])  # the Studio arrives in phase 6
-    assert result.exit_code == 2
-    assert "texo studio is not available in this development build" in result.stderr
-
-
 def test_subcommand_groups_list_their_commands() -> None:
     agents = runner.invoke(app, ["agents", "--help"])
     secrets = runner.invoke(app, ["secrets", "--help"])

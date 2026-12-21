@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from texoflow.workflow import RunResult
 
 EXIT_OK, EXIT_PROBLEMS, EXIT_PAUSED = 0, 1, 3
+STUDIO_PACKAGES = frozenset({"starlette", "uvicorn", "watchfiles", "anyio"})
 Approver = Callable[["ApprovalRequest"], bool]
 
 
@@ -416,6 +417,34 @@ def _run_case(project: Project, flow_name: str, recording: Path, case: Any) -> l
     return problems
 
 
+# ---------------------------------------------------------------------- studio
+
+
+def studio(*, port: int | None, browser: bool) -> int:
+    import webbrowser  # noqa: PLC0415
+
+    project = find_project()
+    try:
+        from texoflow.studio.server import serve  # noqa: PLC0415 - optional extra
+    except ModuleNotFoundError as exc:
+        if exc.name is None or exc.name.partition(".")[0] not in STUDIO_PACKAGES:
+            raise
+        raise TexoError(
+            "The Studio needs packages that are not installed.",
+            "Run: pip install 'texoflow[studio]'",
+            code="missing_extra",
+        ) from None
+
+    def announce(link: str) -> None:
+        out.status("studio", "accent", f"{escape(project.config.project.name)} is open at")
+        out.say(escape(link))
+        out.say("[muted]The link works on this computer only, until you stop with Ctrl+C.[/muted]")
+
+    serve(project, port=port, announce=announce, open_browser=webbrowser.open if browser else None)
+    out.status("stopped", "muted", "The Studio is closed.")
+    return EXIT_OK
+
+
 # ---------------------------------------------------------------------- agents
 
 
@@ -505,5 +534,6 @@ __all__ = [
     "parse_inputs",
     "resolve_flow",
     "run",
+    "studio",
     "test",
 ]

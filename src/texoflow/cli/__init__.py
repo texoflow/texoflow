@@ -26,12 +26,6 @@ app.add_typer(agents_app, name="agents")
 app.add_typer(secrets_app, name="secrets")
 
 
-def _not_built(command: str) -> None:
-    """Exit with a plain message for commands that later phases implement."""
-    typer.echo(f"texo {command} is not available in this development build yet.", err=True)
-    raise typer.Exit(code=2)
-
-
 def _version_callback(value: bool) -> None:
     if value:
         typer.echo(f"texo {__version__}")
@@ -88,9 +82,18 @@ def init(
 
 
 @app.command()
-def studio() -> None:
-    """Open the visual editor in your browser (local only)."""
-    _not_built("studio")
+def studio(
+    port: int = typer.Option(
+        None, "--port", min=1, max=65535, help="The port to use (default: 4747, or a free one)."
+    ),
+    browser: bool = typer.Option(
+        True, "--open/--no-open", help="Open the browser, or only print the link."
+    ),
+) -> None:
+    """Open the visual editor in your browser. Only this computer can reach it."""
+    from texoflow.cli import commands  # noqa: PLC0415
+
+    _call(commands.studio, port=port, browser=browser)
 
 
 @app.command()

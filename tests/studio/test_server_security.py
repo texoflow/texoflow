@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import socket
+import stat
 import time
 from pathlib import Path
 
@@ -10,7 +12,7 @@ import pytest
 
 from tests.studio.conftest import ORIGIN, PORT, TOKEN, Studio
 from texoflow.errors import TexoError
-from texoflow.studio.guard import LAUNCH_SECONDS, Guard, new_token
+from texoflow.studio.guard import CSP, LAUNCH_SECONDS, Guard, new_token
 from texoflow.studio.server import HOST, bind, create_app
 
 EVERY_KIND_OF_ROUTE = ["/", "/styleguide", "/assets/app.js", "/api/project", "/api/events", "/nope"]
@@ -121,7 +123,13 @@ def test_the_launch_link_works_once(tmp_path: Path) -> None:
     path = app.new_launch_path()
     assert client.get("/open/guess").status_code == 403
     first = client.get(path)
-    assert (first.status_code, first.headers["location"]) == (303, f"{app.base}/")
+    assert first.status_code == 200
+    assert f'content="0;url={app.base}/"' in first.text
+    # The hop page holds the token, so it gets every protection a Studio page gets.
+    assert first.headers["cache-control"] == "no-store"
+    assert first.headers["referrer-policy"] == "same-origin"
+    assert first.headers["content-security-policy"] == CSP
+    assert first.headers["cross-origin-opener-policy"] == "same-origin"
     assert client.get(path).status_code == 403
 
 
@@ -161,7 +169,135 @@ def test_the_launch_link_checks_the_host(tmp_path: Path) -> None:
     client = TestClient(app, base_url=ORIGIN, follow_redirects=False)
     path = app.new_launch_path()
     assert client.get(path, headers={"host": "evil.example"}).status_code == 403
-    assert client.get(path).status_code == 303
+    assert client.get(path).status_code == 200
+
+
+NAVIGATE = {"sec-fetch-mode": "navigate", "sec-fetch-dest": "document"}
+
+
+def test_the_launch_link_opens_from_a_local_file(tmp_path: Path) -> None:
+    """Chromium calls a page load from a file: page "cross-site"; only that visit may be."""
+    from starlette.testclient import TestClient
+
+    app = create_app(tmp_path, port=PORT)
+    client = TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    opened: list[str] = []
+    app.on_launch = lambda: opened.append("once")
+    path = app.new_launch_path()
+    cross = {**NAVIGATE, "sec-fetch-site": "cross-site"}
+    assert client.get(path, headers=cross).status_code == 200
+    assert opened == ["once"]
+    # The rest of the Studio still refuses other sites, even for a plain page load.
+    assert client.get(f"{app.base}/", headers=cross).status_code == 403
+    assert client.get(f"{app.base}/api/project", headers=cross).status_code == 403
+    cors = {"sec-fetch-site": "cross-site", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty"}
+    assert client.get(f"{app.base}/api/project", headers=cors).status_code == 403
+
+
+def test_a_program_quicker_than_the_browser_is_reported(tmp_path: Path) -> None:
+    """Something spends the link first; the browser's visit from the page still warns."""
+    from starlette.testclient import TestClient
+
+    app = create_app(tmp_path, port=PORT)
+    client = TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    reports: list[str] = []
+    app.on_reused_launch = lambda: reports.append("reused")
+    path = app.new_launch_path()
+    assert client.get(path).status_code == 200  # the other program
+    cross = {**NAVIGATE, "sec-fetch-site": "cross-site"}
+    assert client.get(path, headers=cross).status_code == 403  # the owner's browser
+    assert reports == ["reused"]
+
+
+def test_no_cross_site_exception_without_a_launch_link(tmp_path: Path) -> None:
+    from starlette.testclient import TestClient
+
+    app = create_app(tmp_path, port=PORT)  # opened with --no-open: no link was made
+    client = TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    answer = client.get("/open/anything", headers={**NAVIGATE, "sec-fetch-site": "cross-site"})
+    assert answer.status_code == 403
+    assert "Another website" in answer.text
+
+
+def test_repeated_fetch_headers_are_not_a_page_load(tmp_path: Path) -> None:
+    from starlette.testclient import TestClient
+
+    app = create_app(tmp_path, port=PORT)
+    client = TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    path = app.new_launch_path()
+    headers = [
+        ("sec-fetch-site", "cross-site"),
+        ("sec-fetch-mode", "navigate"),
+        ("sec-fetch-mode", "cors"),
+        ("sec-fetch-dest", "document"),
+    ]
+    assert client.get(path, headers=headers).status_code == 403
+    assert client.get(path).status_code == 200  # the refusal did not spend it
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"sec-fetch-site": "cross-site", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty"},
+        {"sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe"},
+        {"sec-fetch-site": "cross-site", "sec-fetch-mode": "no-cors", "sec-fetch-dest": "image"},
+    ],
+)
+def test_other_sites_cannot_use_the_launch_link_from_a_script_or_frame(
+    tmp_path: Path, headers: dict[str, str]
+) -> None:
+    from starlette.testclient import TestClient
+
+    app = create_app(tmp_path, port=PORT)
+    client = TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    path = app.new_launch_path()
+    assert client.get(path, headers=headers).status_code == 403
+    assert (
+        client.post(path, headers={**NAVIGATE, "sec-fetch-site": "cross-site"}).status_code == 403
+    )
+    assert client.get(path).status_code == 200  # refusals did not spend it
+
+
+def test_the_launch_page_is_private_and_removed(tmp_path: Path) -> None:
+    from texoflow.studio.launch import LaunchPage
+
+    page = LaunchPage('http://127.0.0.1:4747/open/a"b<c', tmp_path)
+    try:
+        assert page.folder.parent == tmp_path
+        assert page.uri.startswith("file:")
+        assert "/open/" not in page.uri
+        text = page.path.read_text("utf-8")
+        assert "/open/a&quot;b&lt;c" in text
+        assert '"b<c' not in text
+        if os.name == "posix":
+            assert stat.S_IMODE(page.path.stat().st_mode) == 0o600
+            assert stat.S_IMODE(page.folder.stat().st_mode) == 0o700
+    finally:
+        page.remove()
+    assert not page.folder.exists()
+    page.remove()  # a second call is harmless
+
+
+def test_a_launch_page_that_cannot_be_deleted_still_opens_the_studio(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On Windows a browser or virus scanner may hold the file; the visit must still work."""
+    from starlette.testclient import TestClient
+
+    from texoflow.studio.launch import LaunchPage
+
+    def held(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError("the file is in use")
+
+    app = create_app(tmp_path, port=PORT)
+    client = TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    path = app.new_launch_path()
+    page = LaunchPage(f"{ORIGIN}{path}", tmp_path)
+    app.on_launch = page.remove
+    monkeypatch.setattr(Path, "unlink", held)
+    answer = client.get(path)
+    assert answer.status_code == 200
+    assert f"{app.base}/" in answer.text
 
 
 def test_tokens_are_long_and_never_repeat() -> None:

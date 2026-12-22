@@ -27,6 +27,7 @@ from texoflow.project import Project
 from texoflow.studio.api import Api
 from texoflow.studio.events import Hub
 from texoflow.studio.guard import Guard, new_token
+from texoflow.studio.launch import LaunchPage, private_parent
 from texoflow.studio.runs import Runs
 from texoflow.studio.watch import watch
 from texoflow.studio.workspace import Workspace
@@ -197,14 +198,23 @@ def serve(
     ``warn`` is called if the browser's one-time link is used twice.
     """
     sock = bind(port)
+    page: LaunchPage | None = None
     try:
         origin = f"http://{HOST}:{sock.getsockname()[1]}"
         app = create_app(project.root, port=sock.getsockname()[1])
         app.on_reused_launch = warn
         announce(f"{origin}{app.base}/")
         if open_browser is not None:
-            open_browser(f"{origin}{app.new_launch_path()}")
+            link = f"{origin}{app.new_launch_path()}"
+            parent = private_parent(sys.platform, os.environ)
+            if parent is not None:
+                page = LaunchPage(link, parent)
+                app.on_launch = page.remove
+                link = page.uri
+            open_browser(link)
         with contextlib.suppress(KeyboardInterrupt):  # uvicorn re-raises Ctrl+C when done
             Server(app).run(sockets=[sock])
     finally:
+        if page is not None:
+            page.remove()
         sock.close()

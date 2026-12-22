@@ -3,7 +3,8 @@
 1. **Host** must be ``127.0.0.1:<port>`` or ``localhost:<port>``. A web page that points its own
    domain at 127.0.0.1 (DNS rebinding) sends its own name and is refused.
 2. **Origin** and ``Sec-Fetch-Site``, when the browser sends them, must be this server. Requests
-   that change something must carry an Origin.
+   that change something must carry an Origin. The one exception is the browser's first page
+   load of the one-time launch link, which comes from a local file (see ``launch.py``).
 3. **Token**: every address starts with ``/s/<token>/``, a random value made for this session.
    It is in the path, not in a cookie, because browsers send cookies for 127.0.0.1 to every
    local server whatever its port.
@@ -13,6 +14,7 @@ Every answer, refusals included, carries the security headers. There are no CORS
 
 from __future__ import annotations
 
+import html
 import json
 import secrets
 import time
@@ -63,14 +65,15 @@ class Guard:
         """Called when the server is asked to stop (ends the open event streams)."""
         self.on_reused_launch: Callable[[], None] = lambda: None
         """Called when the launch link is opened again: two programs had it."""
+        self.on_launch: Callable[[], None] = lambda: None
+        """Called when the launch link is first opened, whether in time or not."""
 
     def new_launch_path(self) -> str:
         """A path that works once and leads to the session address.
 
-        Opening a browser puts the address in a command line that other users of this computer
-        may be able to list. This one is normally spent by then, and ends after a minute. If
-        somebody is quicker than the browser, the browser's own visit is the second one and
-        ``on_reused_launch`` says so.
+        The browser reaches it through a private local file, so it is in no command line. It
+        also ends after a minute, and if somebody is quicker than the browser, the browser's
+        own visit is the second one and ``on_reused_launch`` says so.
         """
         self._launch = secrets.token_urlsafe(32)
         self._launch_ends = time.monotonic() + LAUNCH_SECONDS
@@ -101,7 +104,7 @@ class Guard:
             return
         path: str = scope["path"]
         if self._spend_launch(path):
-            await _redirect(guarded_send, f"{self.base}/")
+            await _hop(guarded_send, f"{self.base}/")
             return
         rest = self._after_token(path)
         if rest is None:
@@ -127,7 +130,10 @@ class Guard:
             return ("Changes must come from the Studio page itself.", OPEN_LINK)
         # "none" is a person typing or clicking the link outside the browser.
         sites = _all(scope["headers"], b"sec-fetch-site")
-        if any(site not in {"same-origin", "none"} for site in sites):
+        allowed = {"same-origin", "none"}
+        if self._is_launch_visit(scope):
+            allowed.add("cross-site")  # a local file's page counts as another site
+        if any(site not in allowed for site in sites):
             return ("Another website tried to reach the Studio, so it refused.", OPEN_LINK)
         return None
 
@@ -147,9 +153,23 @@ class Guard:
         if not secrets.compare_digest(given.encode("utf-8"), self._launch.encode("utf-8")):
             return False
         ends, self._launch_ends = self._launch_ends, 0.0
+        in_time = time.monotonic() < ends
         if ends == 0.0:
             self.on_reused_launch()
-        return time.monotonic() < ends
+        else:
+            self.on_launch()
+        return in_time
+
+    def _is_launch_visit(self, scope: Scope) -> bool:
+        """A browser loading the launch link as a page: not a script, form or frame."""
+        headers = scope["headers"]
+        return (
+            bool(self._launch)  # a link was made; once spent, a visit is still reported
+            and scope["method"] == "GET"
+            and scope["path"].startswith("/open/")
+            and _single(headers, b"sec-fetch-mode") == "navigate"
+            and _single(headers, b"sec-fetch-dest") == "document"
+        )
 
 
 def _all(headers: Iterable[tuple[bytes, bytes]], name: bytes) -> list[str]:
@@ -168,6 +188,26 @@ async def _refuse(send: Send, status: int, message: str, fix: str) -> None:
         (b"content-length", str(len(body)).encode()),
     ]
     await send({"type": "http.response.start", "status": status, "headers": headers})
+    await send({"type": "http.response.body", "body": body})
+
+
+async def _hop(send: Send, location: str) -> None:
+    """A page that moves on to ``location`` itself.
+
+    A redirect would keep the launch visit's "cross-site" for the next request too; a page of
+    our own makes it "same-origin", so the session address needs no exception.
+    """
+    target = html.escape(location, quote=True)
+    body = (
+        '<!doctype html><html lang="en"><meta charset="utf-8">'
+        f'<meta http-equiv="refresh" content="0;url={target}">'
+        f'<title>Opening Texo Studio</title><a href="{target}">Open the Studio</a></html>'
+    ).encode()
+    headers = [
+        (b"content-type", b"text/html; charset=utf-8"),
+        (b"content-length", str(len(body)).encode()),
+    ]
+    await send({"type": "http.response.start", "status": 200, "headers": headers})
     await send({"type": "http.response.body", "body": body})
 
 

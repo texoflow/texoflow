@@ -1,0 +1,48 @@
+"""The inspector (PLAN E-4): forms built from the JSON Schema, saved without losing comments."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from playwright.sync_api import expect
+
+from tests.e2e.conftest import Open, step
+from texoflow.spec.yamlio import load_flow
+
+
+def test_a_form_edit_is_saved_and_keeps_comments(open_studio: Open, studio_root: Path) -> None:
+    path = studio_root / "workflows" / "weekly_brief.flow.yaml"
+    text = path.read_text("utf-8").replace(
+        "  approve:\n", "  # A person reads every brief before it goes out.\n  approve:\n"
+    )
+    path.write_text(text, "utf-8")
+    page = open_studio(studio_root, path="/?flow=weekly_brief")
+    step(page, "Approve").click()
+    settings = page.get_by_role("complementary", name="Inspector")
+
+    # Each field comes from the schema: text, a choice, and a number with its limits.
+    settings.get_by_label("Message", exact=True).fill("Send this brief to the whole team?")
+    settings.get_by_label("If rejected").select_option("continue")
+    settings.get_by_text("More settings").click()
+    limit = settings.get_by_label("Time limit (seconds)")
+    limit.fill("-5")
+    expect(settings.get_by_text("Enter a number above 0.")).to_be_visible()
+    limit.fill("600")
+    expect(settings.get_by_text("Enter a number above 0.")).to_have_count(0)
+
+    page.keyboard.press("Control+s")
+    expect(page.get_by_role("button", name="Saved")).to_be_visible()
+    approve = load_flow(path).model.nodes["approve"]
+    assert approve.message == "Send this brief to the whole team?"
+    assert approve.on_reject == "continue"
+    assert approve.timeout_s == 600
+    assert "# A person reads every brief before it goes out.\n  approve:" in path.read_text("utf-8")
+
+
+def test_the_flow_settings_show_how_predictable_it_is(open_studio: Open, studio_root: Path) -> None:
+    page = open_studio(studio_root, path="/?flow=weekly_brief")
+    page.get_by_role("button", name="Show inspector").click()
+    settings = page.get_by_role("complementary", name="Inspector")
+    # Two fixed steps, one model call and three agents: (2 + 0.5) / 6.
+    expect(settings.get_by_text("42%")).to_be_visible()
+    expect(settings).to_contain_text("2 fixed steps, 1 model call and 3 agents.")

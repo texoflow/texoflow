@@ -1,5 +1,5 @@
 import { PanelRightClose } from "lucide-react";
-import type { ReactNode, Ref } from "react";
+import { type ReactNode, type Ref, useState } from "react";
 
 import { plural, price } from "../lib/format";
 import { agentOf, type Agents, isRecord, names, readable, text, titleOf } from "../lib/graph";
@@ -13,35 +13,119 @@ import type {
   NodeSpec,
   Permissions,
 } from "../lib/types";
+import type { Schema } from "../lib/schema";
 import { KINDS } from "../nodes/kinds";
 import { Chip, Empty, Fact, Facts, FilePath, ICON, IconButton, Monogram, Notice } from "../ui";
+import { type Choices, SchemaForm } from "../ui/SchemaForm";
+import { AgentEditor, EditAgentButton, TryPanel } from "./AgentPanel";
+import { type StepEditing, StepEditor } from "./StepEditor";
 
-export type Selection = { kind: "step" | "agent"; id: string } | null;
+export type Selection =
+  | { kind: "step" | "agent"; id: string }
+  | { kind: "new-agent"; start?: Record<string, Json>; from?: string }
+  | null;
+
+export interface Schemas {
+  flow: Schema;
+  agent: Schema;
+}
 
 interface InspectorProps {
   flow: Flow | null;
   agents: Agents;
   selection: Selection;
+  onSelect: (selection: Selection) => void;
   onStep: (id: string) => void;
   onClose: () => void;
   headingRef: Ref<HTMLHeadingElement>;
+  schemas: Schemas | null;
+  choices: Choices;
+  /** Null while the workflow cannot be changed here. */
+  editing: StepEditing | null;
+  /** A new or changed agent file was saved; ``from`` names a one-off step it came from. */
+  onAgentSaved: (id: string, from?: string) => Promise<void>;
 }
 
 /** Details of whatever is selected; of the whole workflow when nothing is. */
 export function Inspector(props: InspectorProps) {
-  const { flow, agents, selection, onStep, onClose, headingRef } = props;
+  const { flow, agents, selection, onSelect, onStep, onClose, headingRef } = props;
+  const { schemas, choices, editing, onAgentSaved } = props;
   const agent = selection?.kind === "agent" ? agents.get(selection.id) : undefined;
   const node = selection?.kind === "step" ? flow?.spec?.nodes[selection.id] : undefined;
   let title = "Workflow";
   let body = <Empty>Open a workflow to see its details here.</Empty>;
-  if (agent) {
+  if (selection?.kind === "new-agent" && schemas) {
+    title = "New agent";
+    body = (
+      <AgentEditor
+        key={selection.from ?? "new"}
+        agent={null}
+        schema={schemas.agent}
+        choices={choices}
+        start={selection.start}
+        onSaved={(id) => {
+          void onAgentSaved(id, selection.from);
+        }}
+        onCancel={() => {
+          onSelect(selection.from ? { kind: "step", id: selection.from } : null);
+        }}
+      />
+    );
+  } else if (agent) {
     title = "Agent";
-    body = <AgentDetails agent={agent} />;
-  } else if (flow && selection && node) {
+    body = (
+      <AgentView
+        key={agent.id}
+        agent={agent}
+        schemas={schemas}
+        choices={choices}
+        onSaved={(id) => {
+          void onAgentSaved(id);
+        }}
+      />
+    );
+  } else if (flow?.spec && selection?.kind === "step" && node && editing && schemas) {
+    title = "Step";
+    body = (
+      <StepEditor
+        id={selection.id}
+        node={node}
+        flow={{ ...flow, spec: flow.spec }}
+        agents={agents}
+        schema={schemas.flow}
+        choices={choices}
+        editing={editing}
+        onShowAgent={(id) => {
+          onSelect({ kind: "agent", id });
+        }}
+      />
+    );
+  } else if (flow && selection?.kind === "step" && node) {
     title = "Step";
     body = <StepDetails id={selection.id} node={node} agents={agents} flow={flow} />;
   } else if (flow) {
-    body = <FlowDetails flow={flow} agents={agents} onStep={onStep} />;
+    body = (
+      <FlowDetails
+        flow={flow}
+        agents={agents}
+        onStep={onStep}
+        settings={
+          editing && schemas && flow.spec ? (
+            <SchemaForm
+              schema={schemas.flow}
+              root={schemas.flow}
+              value={flow.spec as unknown as Record<string, Json>}
+              onChange={(next) => {
+                editing.edit(() => next as unknown as NonNullable<Flow["spec"]>);
+              }}
+              choices={choices}
+              omit={new Set(["version", "name", "nodes", "edges"])}
+              more={new Set(["limits", "permissions", "accept_risk"])}
+            />
+          ) : null
+        }
+      />
+    );
   }
   return (
     <aside className="panel inspector" aria-label="Inspector">
@@ -66,12 +150,15 @@ function FlowDetails({
   flow,
   agents,
   onStep,
+  settings,
 }: {
   flow: Flow;
   agents: Agents;
   onStep: (id: string) => void;
+  /** The workflow's own settings as a form, when it can be changed here. */
+  settings: ReactNode;
 }) {
-  const { spec, diagnostics } = flow;
+  const { spec, diagnostics, determinism } = flow;
   if (!spec) {
     // The page itself shows what is wrong with the file.
     return <Empty>The details show here once the file can be read.</Empty>;
@@ -103,6 +190,8 @@ function FlowDetails({
           })}
         </ul>
       )}
+      {determinism && <Predictable determinism={determinism} />}
+      {settings ?? (
       <Facts>
         <Fact label="Description">{spec.description ?? "None"}</Fact>
         <Fact label="Inputs">
@@ -119,7 +208,38 @@ function FlowDetails({
           <FilePath path={flow.file} />
         </Fact>
       </Facts>
+      )}
+      {settings && (
+        <Facts>
+          <Fact label="File">
+            <FilePath path={flow.file} />
+          </Fact>
+        </Facts>
+      )}
     </>
+  );
+}
+
+/** The determinism score, with what it is made of (SPEC "Reliability"). */
+function Predictable({ determinism }: { determinism: NonNullable<Flow["determinism"]> }) {
+  const { score, fixed, bounded, agentic } = determinism;
+  return (
+    <div className="predictable">
+      <div className="predictable-head">
+        <span className="predictable-score">{score}%</span>
+        <span>predictable</span>
+      </div>
+      <div className="meter" aria-hidden>
+        <span className="meter-fixed" style={{ flexGrow: fixed }} />
+        <span className="meter-bounded" style={{ flexGrow: bounded }} />
+        <span className="meter-agentic" style={{ flexGrow: agentic }} />
+      </div>
+      <p className="muted">
+        {plural(fixed, "fixed step")}, {plural(bounded, "model call")} and{" "}
+        {plural(agentic, "agent")}. Fixed steps give the same result for the same input; model
+        calls give a typed answer; agents choose their own way.
+      </p>
+    </div>
   );
 }
 
@@ -241,6 +361,49 @@ function Value({ value }: { value: Json }) {
 }
 
 // --------------------------------------------------------------------- agent
+
+interface AgentViewProps {
+  agent: Agent;
+  schemas: Schemas | null;
+  choices: Choices;
+  onSaved: (id: string) => void;
+}
+
+/** A library agent: its details and "Try it", or the form to change it. */
+function AgentView({ agent, schemas, choices, onSaved }: AgentViewProps) {
+  const [editing, setEditing] = useState(false);
+  if (editing && schemas && agent.spec) {
+    return (
+      <AgentEditor
+        agent={agent}
+        schema={schemas.agent}
+        choices={choices}
+        onSaved={(id) => {
+          setEditing(false);
+          onSaved(id);
+        }}
+        onCancel={() => {
+          setEditing(false);
+        }}
+      />
+    );
+  }
+  return (
+    <>
+      <AgentDetails agent={agent} />
+      {agent.spec && schemas && (
+        <div className="form-actions">
+          <EditAgentButton
+            onClick={() => {
+              setEditing(true);
+            }}
+          />
+        </div>
+      )}
+      {agent.spec && <TryPanel agent={agent} />}
+    </>
+  );
+}
 
 function AgentDetails({ agent }: { agent: Agent }) {
   const { spec, used_in: usedIn } = agent;

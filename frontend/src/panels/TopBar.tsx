@@ -7,6 +7,8 @@ import {
   Monitor,
   Moon,
   Play,
+  Plus,
+  Save,
   Sun,
   TriangleAlert,
   Workflow,
@@ -16,7 +18,7 @@ import { plural } from "../lib/format";
 import { readable } from "../lib/graph";
 import { type Theme, useTheme } from "../lib/theme";
 import type { Diagnostic, FlowEntry } from "../lib/types";
-import { Button, ICON, Segments } from "../ui";
+import { Button, ICON, IconButton, Segments } from "../ui";
 
 export type View = "canvas" | "outline";
 
@@ -65,11 +67,16 @@ interface TopBarProps {
   /** Another button on screen is the next thing to press. */
   quiet: boolean;
   onRun: () => void;
+  /** There are changes on screen that are not in the file yet. */
+  dirty: boolean;
+  saving: boolean;
+  onSave: () => void;
+  onNewFlow: () => void;
 }
 
 export function TopBar(props: TopBarProps) {
   const { flows, flow, onFlow, view, onView, diagnostics, onProblems } = props;
-  const { viewable, running, quiet, onRun } = props;
+  const { viewable, running, quiet, onRun, dirty, saving, onSave, onNewFlow } = props;
   const errors = diagnostics?.filter((d) => d.severity === "error").length ?? 0;
   return (
     <header className="topbar">
@@ -94,6 +101,11 @@ export function TopBar(props: TopBarProps) {
             <ChevronDown size={ICON} aria-hidden />
           </div>
         )}
+        {flows.length > 0 && (
+          <IconButton label="New workflow" onClick={onNewFlow}>
+            <Plus size={ICON} aria-hidden />
+          </IconButton>
+        )}
       </div>
       {flow === null || !viewable ? (
         <span />
@@ -103,13 +115,31 @@ export function TopBar(props: TopBarProps) {
       <div className="topbar-side">
         {diagnostics && <LintStatus diagnostics={diagnostics} onClick={onProblems} />}
         <ThemeSwitch />
+        {flow !== null && viewable && (
+          <Button
+            kind={dirty && !quiet ? "primary" : "plain"}
+            onClick={onSave}
+            disabled={!dirty || saving}
+            aria-keyshortcuts="Control+S"
+            title="Save (Ctrl+S)"
+          >
+            {saving ? <LoaderCircle size={ICON} aria-hidden /> : <Save size={ICON} aria-hidden />}
+            {saving ? "Saving" : dirty ? "Save" : "Saved"}
+          </Button>
+        )}
         {flow !== null && (
           <Button
-            kind={quiet ? "plain" : "primary"}
+            kind={quiet || dirty ? "plain" : "primary"}
             className="topbar-run"
             onClick={onRun}
-            disabled={running || errors > 0 || diagnostics === null}
-            title={errors > 0 ? "Fix the errors before running" : undefined}
+            disabled={running || dirty || errors > 0 || diagnostics === null}
+            title={
+              dirty
+                ? "Save your changes first: a run uses the saved file"
+                : errors > 0
+                  ? "Fix the errors before running"
+                  : undefined
+            }
           >
             {running ? <LoaderCircle size={ICON} aria-hidden /> : <Play size={ICON} aria-hidden />}
             {running ? "Running" : "Run"}

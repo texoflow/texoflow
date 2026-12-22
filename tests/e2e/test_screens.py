@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.conftest import SCREENS, Open, PacedProvider
+from tests.e2e.conftest import SCREENS, Open, PacedProvider, step
 from texoflow.cli.scaffold import init_project
 
 ANSWERS = [
@@ -54,10 +55,10 @@ def test_workflow(open_studio: Open, studio_root: Path, scheme: str) -> None:
     page = open_studio(studio_root, path="/?flow=weekly_brief", scheme=scheme)
     expect(page.get_by_role("button", name="Checks passed")).to_be_visible()
     shoot(page, "02-canvas", scheme)
-    page.get_by_label("Library").get_by_role("button", name="Brief writer").click()
+    page.get_by_label("Library").get_by_role("button", name=re.compile("^Brief writer")).click()
     shoot(page, "03-agent", scheme, both=False)
     page.get_by_role("tab", name="Steps").click()
-    page.get_by_role("group", name="Plan").click()
+    step(page, "Plan").click()
     shoot(page, "04-step", scheme, both=False)
     page.get_by_label("Outline").check(force=True)
     shoot(page, "05-outline", scheme)
@@ -68,7 +69,7 @@ def test_run(open_studio: Open, studio_root: Path, scheme: str) -> None:
     provider.hold_at = 3
     page = open_studio(studio_root, provider, path="/?flow=weekly_brief", scheme=scheme)
     start_run(page)
-    expect(page.get_by_role("group", name="Brief writer, Agent, running")).to_be_visible()
+    expect(step(page, "Brief writer, Agent, running")).to_be_visible()
     shoot(page, "06-running", scheme)
 
 

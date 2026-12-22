@@ -15,8 +15,9 @@ import {
   useViewport,
 } from "@xyflow/react";
 import { Maximize, ZoomIn, ZoomOut } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { type DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { plainRefusal } from "../lib/edit";
 import {
   type Agents,
   brokenSteps,
@@ -47,6 +48,7 @@ type StepNode = Node<
     broken: boolean;
     chosen: boolean;
     related: boolean;
+    editable: boolean;
   },
   "step"
 >;
@@ -54,6 +56,10 @@ type ThreadEdge = FlowEdge<{ color: string | undefined; state: EdgeState }, "thr
 
 const NODE_TYPES = { step: Step };
 const EDGE_TYPES = { thread: ThreadLine };
+
+/** What the library puts on a drag: a library agent, or a kind of step. */
+export const DRAG_TYPE = "application/x-texo-step";
+export type Dropped = { agent: string } | { kind: string };
 
 /**
  * Where threads join a step. React Flow would measure this, but forgets it whenever a step is
@@ -68,6 +74,15 @@ function handlesOf(node: NodeSpec) {
   ];
 }
 
+/** Changes the person makes on the canvas. Without them the canvas only shows the workflow. */
+export interface CanvasEditing {
+  onMove: (id: string, at: Point) => void;
+  onConnect: (source: string, target: string) => void;
+  onDisconnect: (source: string, target: string) => void;
+  onRemove: (id: string) => void;
+  onDrop: (dropped: Dropped, at: Point) => void;
+}
+
 interface CanvasProps {
   flow: Flow;
   spec: FlowSpec;
@@ -77,6 +92,7 @@ interface CanvasProps {
   /** The agent chosen in the library: steps that use it are marked. */
   agent: string | null;
   onSelect: (id: string | null) => void;
+  editing: CanvasEditing | null;
 }
 
 /** The workflow as cloth: steps joined by threads over the warp lines. */
@@ -88,11 +104,15 @@ export function Canvas(props: CanvasProps) {
   );
 }
 
-function Cloth({ flow, spec, agents, run, selected, agent, onSelect }: CanvasProps) {
+function Cloth({ flow, spec, agents, run, selected, agent, onSelect, editing }: CanvasProps) {
   const saved = flow.layout.positions;
   const placed = useMemo(() => place(spec, saved), [spec, saved]);
+  /** The thread chosen with a click or Enter, so Delete can remove it. */
+  const [thread, setThread] = useState<string | null>(null);
   const broken = useMemo(() => brokenSteps(flow), [flow]);
   const { screen, showStart, keep, showAll } = useView(spec, placed, selected);
+  const { screenToFlowPosition } = useReactFlow();
+  const editable = editing !== null;
 
   const nodes: StepNode[] = Object.entries(spec.nodes).map(([id, node]) => {
     const status = run ? stepStatus(id, run) : undefined;
@@ -113,7 +133,9 @@ function Cloth({ flow, spec, agents, run, selected, agent, onSelect }: CanvasPro
         broken: broken.has(id),
         chosen: id === selected,
         related: agent !== null && (node.agent === agent || names(node.agents).includes(agent)),
+        editable,
       },
+      selected: id === selected,
       ...sizeOf(node),
       handles: handlesOf(node),
       ariaLabel: name.filter(Boolean).join(", "),
@@ -121,12 +143,19 @@ function Cloth({ flow, spec, agents, run, selected, agent, onSelect }: CanvasPro
   });
   const edges: ThreadEdge[] = (spec.edges ?? []).map(([source, target]) => {
     const from = spec.nodes[source];
+    const to = spec.nodes[target];
     return {
       id: `${source}-${target}`,
       type: "thread",
       source,
       target,
-      focusable: false,
+      focusable: editable,
+      selectable: editable,
+      deletable: editable,
+      selected: editable && thread === `${source}-${target}`,
+      ...(from && to
+        ? { ariaLabel: `Thread from ${titleOf(source, from, agents)} to ${titleOf(target, to, agents)}` }
+        : {}),
       data: {
         color: from ? dyesOf(from, agents)[0] : undefined,
         state: run ? edgeState(stepStatus(source, run), stepStatus(target, run)) : "still",
@@ -134,16 +163,39 @@ function Cloth({ flow, spec, agents, run, selected, agent, onSelect }: CanvasPro
     };
   });
 
+  const drop = (event: DragEvent) => {
+    const raw = event.dataTransfer.getData(DRAG_TYPE);
+    if (!editing || raw === "") {
+      return;
+    }
+    event.preventDefault();
+    const dropped = JSON.parse(raw) as Dropped;
+    editing.onDrop(dropped, screenToFlowPosition({ x: event.clientX, y: event.clientY }));
+  };
+
   return (
-    <div className="canvas" role="region" aria-label="Canvas" ref={screen}>
+    <div
+      className={editable ? "canvas canvas-editable" : "canvas"}
+      role="region"
+      aria-label="Canvas"
+      ref={screen}
+      onDragOver={(event) => {
+        if (editing && event.dataTransfer.types.includes(DRAG_TYPE)) {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+        }
+      }}
+      onDrop={drop}
+    >
       <ReactFlow
         nodes={nodes}
         edges={edges}
         nodeTypes={NODE_TYPES}
         edgeTypes={EDGE_TYPES}
-        nodesDraggable={false}
-        nodesConnectable={false}
-        deleteKeyCode={null}
+        nodesDraggable={editable}
+        nodesConnectable={editable}
+        edgesFocusable={editable}
+        deleteKeyCode={editable ? ["Delete", "Backspace"] : null}
         onInit={showStart}
         onMoveStart={(event) => {
           // Without an event it was this page that moved the view, not the person.
@@ -158,12 +210,32 @@ function Cloth({ flow, spec, agents, run, selected, agent, onSelect }: CanvasPro
           onSelect(node.id);
         }}
         onNodesChange={(changes) => {
-          // Enter or Space on a focused step arrives here as a selection.
           for (const change of changes) {
+            // Enter or Space on a focused step arrives here as a selection.
             if (change.type === "select" && change.selected) {
               onSelect(change.id);
+            } else if (change.type === "position" && change.position && editing) {
+              editing.onMove(change.id, change.position);
+            } else if (change.type === "remove" && editing) {
+              editing.onRemove(change.id);
             }
           }
+        }}
+        onEdgesChange={(changes) => {
+          for (const change of changes) {
+            const edge = edges.find((e) => e.id === change.id);
+            if (change.type === "select") {
+              setThread((now) => (change.selected ? change.id : now === change.id ? null : now));
+            } else if (change.type === "remove" && edge && editing) {
+              editing.onDisconnect(edge.source, edge.target);
+            }
+          }
+        }}
+        isValidConnection={(connection) =>
+          plainRefusal(spec, connection.source, connection.target) === null
+        }
+        onConnect={(connection) => {
+          editing?.onConnect(connection.source, connection.target);
         }}
         onPaneClick={() => {
           onSelect(null);
@@ -199,15 +271,14 @@ function useView(spec: FlowSpec, placed: Map<string, Point>, selected: string | 
     }
     const last = framed.current;
     framed.current = { window: window.innerWidth, steps: placed.size, height: box.height };
-    if (!moved.current && (last.window !== window.innerWidth || last.steps !== placed.size)) {
-      void setViewport(frame(spec, placed, box, whole.current));
-      return;
-    }
     const view = getViewport();
-    const next = { ...view };
-    if (!moved.current) {
+    let next = { ...view };
+    if (!moved.current && (last.window !== window.innerWidth || last.steps !== placed.size)) {
+      next = frame(spec, placed, box, whole.current);
+    } else if (!moved.current) {
       next.y += (box.height - last.height) / 2; // stay centred when the run drawer opens
     }
+    // The chosen step stays in sight: a step just added may lie past the edge of the view.
     const at = chosen.current === null ? undefined : placed.get(chosen.current);
     const node = chosen.current === null ? undefined : spec.nodes[chosen.current];
     if (at && node) {
@@ -215,10 +286,18 @@ function useView(spec: FlowSpec, placed: Map<string, Point>, selected: string | 
       next.x += by.x;
       next.y += by.y;
     }
-    if (next.x !== view.x || next.y !== view.y) {
+    if (next.x !== view.x || next.y !== view.y || next.zoom !== view.zoom) {
       void setViewport(next);
     }
   }, [spec, placed, getViewport, setViewport]);
+  const latest = useRef(arrange);
+  useEffect(() => {
+    latest.current = arrange;
+  }, [arrange]);
+  // Again when a step is chosen, added or removed; not on every move, which would fight a drag.
+  useEffect(() => {
+    latest.current();
+  }, [selected, placed.size]);
   useEffect(() => {
     const observer = new ResizeObserver(arrange);
     if (screen.current) {
@@ -250,7 +329,11 @@ function useView(spec: FlowSpec, placed: Map<string, Point>, selected: string | 
 function Step({ id, data }: NodeProps<StepNode>) {
   return (
     <>
-      <Handle type="target" position={Position.Left} isConnectable={false} />
+      <Handle
+        type="target"
+        position={Position.Left}
+        isConnectable={data.editable && data.node.type !== "input"}
+      />
       <StepCard
         id={id}
         node={data.node}
@@ -260,14 +343,25 @@ function Step({ id, data }: NodeProps<StepNode>) {
         selected={data.chosen}
         related={data.related}
       />
-      <Handle type="source" position={Position.Right} isConnectable={false} />
+      <Handle
+        type="source"
+        position={Position.Right}
+        isConnectable={data.editable && data.node.type !== "output"}
+      />
     </>
   );
 }
 
 function ThreadLine(props: EdgeProps<ThreadEdge>) {
   const [path] = getBezierPath(props);
-  return <Thread path={path} color={props.data?.color} state={props.data?.state ?? "still"} />;
+  return (
+    <Thread
+      path={path}
+      color={props.data?.color}
+      state={props.data?.state ?? "still"}
+      selected={props.selected ?? false}
+    />
+  );
 }
 
 /** The warp moves and scales with the canvas. */

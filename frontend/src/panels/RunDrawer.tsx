@@ -22,6 +22,8 @@ interface RunDrawerProps {
   state: RunState;
   /** Errors in the workflow: with any, it cannot run. */
   errors: number;
+  /** Changes on screen not saved yet: a run uses the saved file. */
+  unsaved: boolean;
   open: boolean;
   onOpen: (open: boolean) => void;
   step: string | null;
@@ -30,7 +32,7 @@ interface RunDrawerProps {
 }
 
 export function RunDrawer(props: RunDrawerProps) {
-  const { spec, agents, state, errors, open, onOpen, step, onStep, formRef } = props;
+  const { spec, agents, state, errors, unsaved, open, onOpen, step, onStep, formRef } = props;
   const { run, busy } = state;
   const live = run?.status === "running";
   return (
@@ -48,7 +50,9 @@ export function RunDrawer(props: RunDrawerProps) {
             <span>
               {errors > 0
                 ? `Fix ${plural(errors, "error")} to run this workflow`
-                : "Nothing has run yet"}
+                : unsaved
+                  ? "Save your changes to run them"
+                  : "Nothing has run yet"}
             </span>
           )}
         </div>
@@ -73,7 +77,7 @@ export function RunDrawer(props: RunDrawerProps) {
           <section aria-label="Inputs">
             <InputForm
               spec={spec}
-              disabled={busy || live || errors > 0}
+              disabled={busy || live || errors > 0 || unsaved}
               quiet={run?.status === "paused"}
               running={live}
               onRun={state.start}

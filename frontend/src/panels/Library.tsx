@@ -1,9 +1,10 @@
 import { Cpu, PanelLeftClose, Plus, Wrench } from "lucide-react";
-import { type CSSProperties, useState } from "react";
+import { type CSSProperties, type DragEvent, useState } from "react";
 
+import { DRAG_TYPE, type Dropped } from "../canvas/Canvas";
 import { plural } from "../lib/format";
 import { readable } from "../lib/graph";
-import type { Agent, Template } from "../lib/types";
+import type { Agent, NodeType, Template } from "../lib/types";
 import { FAMILIES, type Family, KIND_LIST } from "../nodes/kinds";
 import { dye } from "../theme/tokens";
 import { Button, Chip, Empty, ICON, IconButton, SearchField, Tabs } from "../ui";
@@ -15,6 +16,13 @@ const TABS: { value: Tab; label: string }[] = [
   { value: "templates", label: "Templates" },
 ];
 
+/** What the library can do to the open workflow; null when nothing is open to change. */
+export interface LibraryEditing {
+  onAdd: (dropped: Dropped) => void;
+  /** Why a kind of step cannot be added from here, or null when it can. */
+  whyNot: (kind: NodeType) => string | null;
+}
+
 interface LibraryProps {
   agents: Agent[];
   templates: Template[];
@@ -22,9 +30,11 @@ interface LibraryProps {
   flows: ReadonlySet<string>;
   selected: string | null;
   onSelect: (id: string) => void;
+  onNewAgent: () => void;
   onAddTemplate: (template: Template) => void;
   adding: boolean;
   onClose: () => void;
+  editing: LibraryEditing | null;
 }
 
 export function Library(props: LibraryProps) {
@@ -46,21 +56,42 @@ export function Library(props: LibraryProps) {
             }}
           />
         )}
-        {tab === "steps" && <StepKinds />}
+        {tab === "steps" && <StepKinds editing={props.editing} />}
         {tab === "templates" && <TemplateList {...props} />}
       </Tabs>
     </aside>
   );
 }
 
+function carry(dropped: Dropped) {
+  return (event: DragEvent) => {
+    event.dataTransfer.setData(DRAG_TYPE, JSON.stringify(dropped));
+    event.dataTransfer.effectAllowed = "copy";
+  };
+}
+
 function AgentList(props: LibraryProps & { onTemplates: () => void }) {
-  const { agents, selected, onSelect, onTemplates } = props;
+  const { agents, selected, onSelect, onTemplates, onNewAgent, editing } = props;
   const [search, setSearch] = useState("");
+  const create = (
+    <Button onClick={onNewAgent}>
+      <Plus size={ICON} aria-hidden />
+      New agent
+    </Button>
+  );
   if (agents.length === 0) {
     return (
-      <Empty action={<Button onClick={onTemplates}>See templates</Button>}>
-        No agents yet. Start from a template, or run <code className="mono">texo agents new</code>{" "}
-        in your terminal.
+      <Empty
+        action={
+          <span className="actions">
+            {create}
+            <Button kind="quiet" onClick={onTemplates}>
+              See templates
+            </Button>
+          </span>
+        }
+      >
+        No agents yet. Create one or start from a template.
       </Empty>
     );
   }
@@ -70,27 +101,42 @@ function AgentList(props: LibraryProps & { onTemplates: () => void }) {
   );
   return (
     <>
-      <SearchField
-        label="Search agents"
-        value={search}
-        onChange={(event) => {
-          setSearch(event.target.value);
-        }}
-      />
+      <div className="library-tools">
+        {create}
+        <SearchField
+          label="Search agents"
+          value={search}
+          onChange={(event) => {
+            setSearch(event.target.value);
+          }}
+        />
+      </div>
       {found.length === 0 && <p className="muted">No agent matches “{search}”.</p>}
       <ul className="entries">
         {found.map((agent) => (
-          <li key={agent.id}>
+          <li key={agent.id} className="entry-row">
             <AgentEntry
               agent={agent}
               selected={agent.id === selected}
+              draggable={editing !== null && agent.spec !== null}
               onSelect={() => {
                 onSelect(agent.id);
               }}
             />
+            {editing && agent.spec && (
+              <IconButton
+                label={`Add ${agent.spec.name} to the workflow`}
+                onClick={() => {
+                  editing.onAdd({ agent: agent.id });
+                }}
+              >
+                <Plus size={ICON} aria-hidden />
+              </IconButton>
+            )}
           </li>
         ))}
       </ul>
+      {editing && <p className="muted library-tip">Drag an agent onto the canvas to use it.</p>}
     </>
   );
 }
@@ -98,14 +144,22 @@ function AgentList(props: LibraryProps & { onTemplates: () => void }) {
 interface AgentEntryProps {
   agent: Agent;
   selected: boolean;
+  draggable: boolean;
   onSelect: () => void;
 }
 
-function AgentEntry({ agent: { id, spec }, selected, onSelect }: AgentEntryProps) {
+function AgentEntry({ agent: { id, spec }, selected, draggable, onSelect }: AgentEntryProps) {
   const color = spec ? (spec.color ?? "indigo") : undefined;
   const tools = spec?.tools?.length ?? 0;
   return (
-    <button type="button" className="entry" aria-pressed={selected} onClick={onSelect}>
+    <button
+      type="button"
+      className="entry"
+      aria-pressed={selected}
+      onClick={onSelect}
+      draggable={draggable}
+      onDragStart={draggable ? carry({ agent: id }) : undefined}
+    >
       <span className="entry-stripe" style={{ "--dye": dye(color) } as CSSProperties} />
       <span className="entry-title">{spec?.name ?? readable(id)}</span>
       <span className="entry-about">
@@ -123,20 +177,43 @@ function AgentEntry({ agent: { id, spec }, selected, onSelect }: AgentEntryProps
   );
 }
 
-function StepKinds() {
+function StepKinds({ editing }: { editing: LibraryEditing | null }) {
   return (Object.keys(FAMILIES) as Family[]).map((family) => (
     <section key={family} className="family">
       <h3>{FAMILIES[family].label}</h3>
       <p className="entry-about">{FAMILIES[family].blurb}</p>
       <ul>
-        {KIND_LIST.filter(([, kind]) => kind.family === family).map(([type, kind]) => (
-          <li key={type} className="kind">
-            <kind.icon size={ICON} aria-hidden />
-            <span className="entry-title">{kind.label}</span>
-            <span />
-            <span className="entry-about">{kind.blurb}</span>
-          </li>
-        ))}
+        {KIND_LIST.filter(([, kind]) => kind.family === family).map(([type, kind]) => {
+          const whyNot = editing?.whyNot(type) ?? null;
+          const addable = editing !== null && whyNot === null;
+          return (
+            <li
+              key={type}
+              className={addable ? "kind kind-addable" : "kind"}
+              draggable={addable}
+              onDragStart={addable ? carry({ kind: type }) : undefined}
+            >
+              <kind.icon size={ICON} aria-hidden />
+              <span className="entry-title">{kind.label}</span>
+              {addable ? (
+                <IconButton
+                  label={`Add ${kind.label.toLowerCase()} step`}
+                  onClick={() => {
+                    editing.onAdd({ kind: type });
+                  }}
+                >
+                  <Plus size={ICON} aria-hidden />
+                </IconButton>
+              ) : (
+                <span />
+              )}
+              <span className="entry-about">
+                {kind.blurb}
+                {editing && whyNot && <span className="kind-note"> {whyNot}</span>}
+              </span>
+            </li>
+          );
+        })}
       </ul>
     </section>
   ));

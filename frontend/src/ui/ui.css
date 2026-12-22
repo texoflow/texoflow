@@ -391,3 +391,119 @@ textarea.input {
   align-items: center;
   gap: var(--space-1) var(--space-2);
 }
+
+/* ------------------------------------------------------------------- forms */
+.form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.group {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-node);
+}
+
+.group > legend {
+  padding: 0 var(--space-1);
+  font-weight: var(--weight-medium);
+}
+
+.names,
+.fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.names > legend,
+.fields > legend {
+  padding: 0;
+  margin-bottom: var(--space-1);
+}
+
+.fields {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.fields-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  align-items: end;
+  gap: var(--space-2);
+}
+
+.fields-row .field-label {
+  font-size: var(--text-12);
+  font-weight: var(--weight-regular);
+  color: var(--ink-muted);
+}
+
+.input-number {
+  max-width: 12ch;
+}
+
+.more {
+  display: grid;
+  gap: var(--space-3);
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-3);
+}
+
+.more > summary {
+  width: fit-content;
+  border-radius: var(--radius-chip);
+  color: var(--indigo);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.more[open] > summary {
+  margin-bottom: var(--space-3);
+}
+
+/* ------------------------------------------------------------- determinism */
+.predictable {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.predictable-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.predictable-score {
+  font-size: var(--text-20);
+  font-weight: var(--weight-strong);
+}
+
+.meter {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+}
+
+.meter > span {
+  flex-basis: 0;
+  border-radius: var(--radius-round);
+}
+
+.meter-fixed {
+  background: var(--indigo);
+}
+
+.meter-bounded {
+  background: var(--line-strong);
+}
+
+.meter-agentic {
+  background: var(--line);
+}

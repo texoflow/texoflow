@@ -71,7 +71,7 @@ const THREAD_STATES: [EdgeState, string][] = [
 
 function agent(id: string, name: string, description: string, more: Partial<AgentSpec>): Agent {
   const spec = { id, name, description, task: "", model: "fast", ...more };
-  return { id, file: "", spec, used_in: [], diagnostics: [] };
+  return { id, file: "", revision: "", spec, used_in: [], diagnostics: [] };
 }
 
 const AGENTS = new Map(

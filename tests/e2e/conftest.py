@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import shutil
 import time
 from collections.abc import Iterator
@@ -11,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from playwright.sync_api import Browser, ConsoleMessage, Page, Request, sync_playwright
+from playwright.sync_api import Browser, ConsoleMessage, Locator, Page, Request, sync_playwright
 
 from tests.conftest import public_resolver
 from tests.studio.conftest import serving
@@ -22,6 +23,26 @@ from texoflow.studio.server import static_folder
 
 FILES = Path(__file__).parent / "project"
 SCREENS = Path(__file__).parents[2] / ".texo" / "screens"
+
+
+def step(page: Page, name: str) -> Locator:
+    """A step on the canvas, by the start of its name. Threads are named "Thread from ..."."""
+    return page.get_by_role("group", name=re.compile("^" + re.escape(name)))
+
+
+def join(page: Page, source: str, target: str) -> None:
+    """Pull a thread from one step's knot to the next step's, as a person does with a mouse."""
+    start = page.locator(f'.react-flow__node[data-id="{source}"]')
+    start.hover()
+    out = start.locator(".react-flow__handle.source").bounding_box()
+    into = page.locator(f'.react-flow__node[data-id="{target}"] .react-flow__handle.target')
+    end = into.bounding_box()
+    assert out is not None
+    assert end is not None
+    page.mouse.move(out["x"] + out["width"] / 2, out["y"] + out["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(end["x"] + end["width"] / 2, end["y"] + end["height"] / 2, steps=12)
+    page.mouse.up()
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:

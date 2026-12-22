@@ -7,15 +7,23 @@ interface ThreadProps {
   path: string;
   color: string | undefined;
   state: EdgeState;
+  selected?: boolean;
 }
 
-/** One thread between two steps, in the colour of the agent it leaves. */
-export function Thread({ path, color, state }: ThreadProps) {
+/**
+ * One thread between two steps, in the colour of the agent it leaves. While the step after it
+ * works, a saffron thread travels along it; with reduced motion it simply turns saffron.
+ */
+export function Thread({ path, color, state, selected = false }: ThreadProps) {
   return (
-    <path
-      d={path}
-      className={`thread thread-${state}`}
-      style={{ "--dye": dye(color) } as CSSProperties}
-    />
+    <>
+      <path d={path} className="thread-hit" />
+      <path
+        d={path}
+        className={`thread thread-${state}${selected ? " thread-selected" : ""}`}
+        style={{ "--dye": dye(color) } as CSSProperties}
+      />
+      {state === "live" && <path d={path} className="thread-travel" pathLength={100} />}
+    </>
   );
 }

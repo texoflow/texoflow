@@ -54,6 +54,7 @@ async function request<T>(method: "GET" | "POST" | "PUT", path: string, body?: o
 
 export const get = <T>(path: string) => request<T>("GET", path);
 export const post = <T>(path: string, body: object = {}) => request<T>("POST", path, body);
+export const put = <T>(path: string, body: object) => request<T>("PUT", path, body);
 
 export function asApiError(error: unknown): ApiError {
   return error instanceof ApiError

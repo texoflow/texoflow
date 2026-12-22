@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.conftest import Open, PacedProvider
+from tests.e2e.conftest import Open, PacedProvider, step
 from tests.e2e.test_screens import ANSWERS, start_run
 from texoflow.cli.scaffold import init_project
 
@@ -45,7 +45,7 @@ def test_empty_project(open_studio: Open, tmp_path: Path, scheme: str) -> None:
 
 def test_canvas_and_outline(open_studio: Open, studio_root: Path, scheme: str) -> None:
     page = open_studio(studio_root, path="/?flow=weekly_brief", scheme=scheme)
-    page.get_by_role("group", name="Plan").click()
+    step(page, "Plan").click()
     check(page)
     page.get_by_role("tab", name="Steps").click()
     page.get_by_role("radio", name="Outline").check(force=True)

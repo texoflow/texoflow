@@ -204,3 +204,28 @@ export function edgeState(source: StepStatus, target: StepStatus): EdgeState {
   }
   return target === "waiting" || target === "unreached" ? "waiting" : "done";
 }
+
+/** Move `at` right, along the warp, until a card of `size` there touches no placed step. */
+export function clearOf(
+  placed: Map<string, Point>,
+  spec: FlowSpec,
+  at: Point,
+  size: { width: number; height: number },
+): Point {
+  const near = (x: number) =>
+    [...placed].find(([id, other]) => {
+      const box = sizeOf(spec.nodes[id] ?? { type: "input" });
+      return (
+        x < other.x + box.width + GAP.x &&
+        other.x < x + size.width + GAP.x &&
+        at.y < other.y + box.height + GAP.y &&
+        other.y < at.y + size.height + GAP.y
+      );
+    });
+  let x = at.x;
+  for (let hit = near(x); hit; hit = near(x)) {
+    const box = sizeOf(spec.nodes[hit[0]] ?? { type: "input" });
+    x = Math.ceil((hit[1].x + box.width + GAP.x) / WARP_GAP) * WARP_GAP;
+  }
+  return { x, y: at.y };
+}

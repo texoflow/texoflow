@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
 from playwright.sync_api import Page, expect
 
 from tests.e2e.conftest import Open, PacedProvider
+from tests.e2e.conftest import step as canvas_step
 from tests.e2e.test_screens import ANSWERS, start_run
 from texoflow.cli.scaffold import init_project
 
@@ -32,9 +34,9 @@ def test_panels_hide_and_return_with_the_keyboard(open_studio: Open, studio_root
 
 def test_a_small_window_gives_the_canvas_the_room(open_studio: Open, studio_root: Path) -> None:
     page = open_studio(studio_root, path=FLOW, width=1024)
-    expect(page.get_by_role("group", name="Approve")).to_be_in_viewport(ratio=0.99)
+    expect(canvas_step(page, "Approve")).to_be_in_viewport(ratio=0.99)
     expect(page.get_by_role("complementary")).to_have_count(0)
-    page.get_by_role("group", name="Plan").click()
+    canvas_step(page, "Plan").click()
     expect(page.get_by_role("complementary", name="Inspector")).to_contain_text("Model call")
 
 
@@ -52,13 +54,13 @@ def test_tabs_and_views_follow_the_arrow_keys(open_studio: Open, studio_root: Pa
 
 def test_a_step_opens_from_the_keyboard(open_studio: Open, studio_root: Path) -> None:
     page = open_studio(studio_root, path=FLOW)
-    page.get_by_role("group", name="Combine").press("Enter")
+    canvas_step(page, "Combine").press("Enter")
     expect(page.get_by_role("complementary", name="Inspector")).to_contain_text("Combine")
 
 
 def test_choosing_a_step_keeps_it_in_sight(open_studio: Open, studio_root: Path) -> None:
     page = open_studio(studio_root, path=FLOW)
-    step = page.get_by_role("group", name="Approve")
+    step = canvas_step(page, "Approve")
     before = step.bounding_box()
     step.click()
     expect(page.get_by_role("complementary", name="Inspector")).to_be_visible()
@@ -74,9 +76,9 @@ def test_opening_details_never_shrinks_the_canvas(open_studio: Open, studio_root
     text = file.read_text(encoding="utf-8")
     file.write_text(text.replace("model: smart", "model: smrt", 1), encoding="utf-8")
     page = open_studio(studio_root, path=FLOW)
-    step = page.get_by_role("group", name="Market researcher")
+    step = canvas_step(page, "Market researcher")
     before = step.bounding_box()
-    page.get_by_label("Library").get_by_role("button", name="Brief writer").click()
+    page.get_by_label("Library").get_by_role("button", name=re.compile("^Brief writer")).click()
     expect(page.get_by_role("complementary", name="Inspector")).to_be_visible()
     page.get_by_role("button", name="1 error").click()
     after = step.bounding_box()
@@ -109,7 +111,7 @@ def test_a_change_on_disk_shows_without_reloading(open_studio: Open, studio_root
     agent = studio_root / "agents" / "brief_writer.agent.yaml"
     text = agent.read_text(encoding="utf-8")
     agent.write_text(text.replace("name: Brief writer", "name: Head writer"), encoding="utf-8")
-    expect(page.get_by_role("group", name="Head writer")).to_be_visible()
+    expect(canvas_step(page, "Head writer")).to_be_visible()
 
 
 def test_a_template_starts_an_empty_project(open_studio: Open, tmp_path: Path) -> None:
@@ -147,7 +149,7 @@ def test_a_person_decides(open_studio: Open, studio_root: Path, answer: str, out
     ).click()
     expect(page.get_by_text(outcome, exact=True)).to_be_visible()
     decided = {"Approve": "approved", "Reject": "rejected"}[answer]
-    expect(page.get_by_role("group", name=f"Approve, Approval, {decided}")).to_be_visible()
+    expect(canvas_step(page, f"Approve, Approval, {decided}")).to_be_visible()
     shown = page.get_by_role("region", name="Result").get_by_text("Stock the small repair kit")
     expect(shown).to_have_count(1 if answer == "Approve" else 0)
 
@@ -187,12 +189,12 @@ def test_a_run_can_be_stopped(open_studio: Open, studio_root: Path) -> None:
     provider.hold_at = 3
     page = open_studio(studio_root, provider, path=FLOW)
     start_run(page)
-    expect(page.get_by_role("group", name="Brief writer, Agent, running")).to_be_visible()
+    expect(canvas_step(page, "Brief writer, Agent, running")).to_be_visible()
     page.get_by_role("button", name="Stop").click()
     expect(page.get_by_text("Run failed", exact=True)).to_be_visible()
     expect(page.get_by_role("button", name="Stop")).to_have_count(0)
     # The step after the stopped one is not still waiting: the run is over.
-    expect(page.get_by_role("group", name="Approve, Approval, not run")).to_be_visible()
+    expect(canvas_step(page, "Approve, Approval, not run")).to_be_visible()
 
 
 def test_a_stopped_studio_says_how_to_return(open_studio: Open, studio_root: Path) -> None:

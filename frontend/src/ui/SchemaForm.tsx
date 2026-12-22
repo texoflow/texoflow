@@ -1,0 +1,587 @@
+/** Forms generated from the JSON Schema of flow and agent files. */
+
+import { Plus, Trash2 } from "lucide-react";
+import { useId, useState } from "react";
+
+import { readable } from "../lib/graph";
+import {
+  type Control,
+  controlOf,
+  hintOf,
+  labelOf,
+  numberProblem,
+  type Schema,
+  unwrap,
+} from "../lib/schema";
+import type { FieldSpec, Json } from "../lib/types";
+import { Button, Field, ICON, IconButton, Select } from "./index";
+
+export interface Choices {
+  models: string[];
+  tools: string[];
+  agents: { id: string; name: string }[];
+}
+
+type Values = Record<string, Json>;
+
+interface SchemaFormProps {
+  schema: Schema;
+  root: Schema;
+  value: Values;
+  onChange: (next: Values) => void;
+  choices: Choices;
+  /** Settings edited elsewhere, or never by hand. */
+  omit?: ReadonlySet<string>;
+  /** Settings few people change; they go under "More settings". */
+  more?: ReadonlySet<string>;
+}
+
+/** Every setting of `schema` as a control. Leaving an optional setting empty removes it. */
+export function SchemaForm(props: SchemaFormProps) {
+  const { schema, root, value, onChange, choices, omit, more } = props;
+  const keys = Object.keys(schema.properties ?? {}).filter((key) => !omit?.has(key));
+  /** Change one setting; it keeps its place, so the order in the file stays the same. */
+  const set = (key: string, next: Json | undefined) => {
+    const entries = Object.entries(value).filter(([name]) => name !== key);
+    if (next !== undefined) {
+      const at = Object.keys(value).indexOf(key);
+      entries.splice(at === -1 ? entries.length : at, 0, [key, next]);
+    }
+    onChange(Object.fromEntries<Json>(entries));
+  };
+  const row = (key: string) => (
+    <Setting
+      key={key}
+      name={key}
+      schema={schema.properties?.[key] ?? {}}
+      root={root}
+      required={schema.required?.includes(key) ?? false}
+      value={value[key]}
+      onChange={(next) => {
+        set(key, next);
+      }}
+      choices={choices}
+    />
+  );
+  const main = keys.filter((key) => !more?.has(key));
+  const extra = keys.filter((key) => more?.has(key));
+  return (
+    <div className="form">
+      {main.map(row)}
+      {extra.length > 0 && (
+        <details className="more" open={extra.some((key) => value[key] !== undefined)}>
+          <summary>More settings</summary>
+          <div className="form">{extra.map(row)}</div>
+        </details>
+      )}
+    </div>
+  );
+}
+
+interface SettingProps {
+  name: string;
+  schema: Schema;
+  root: Schema;
+  required: boolean;
+  value: Json | undefined;
+  onChange: (next: Json | undefined) => void;
+  choices: Choices;
+}
+
+const CHOICE_LISTS: Record<string, keyof Choices> = {
+  tools: "tools",
+  delegates: "agents",
+  agents: "agents",
+};
+
+function Setting(props: SettingProps) {
+  const { name, root, choices } = props;
+  const { schema, optional } = unwrap(props.schema, root);
+  const control: Control = controlOf(name, schema, root, new Set(Object.keys(CHOICE_LISTS)));
+  const label = labelOf(name);
+  const hint = hintOf(name);
+  const shared = { ...props, schema, optional, label, hint };
+  switch (control) {
+    case "hidden":
+      return null;
+    case "text":
+    case "long":
+      return <TextSetting {...shared} long={control === "long"} />;
+    case "model":
+      return <ChoiceSetting {...shared} options={choices.models} />;
+    case "choice":
+      return <ChoiceSetting {...shared} options={(schema.enum ?? []).map(String)} />;
+    case "number":
+      return <NumberSetting {...shared} />;
+    case "switch":
+      return <SwitchSetting {...shared} />;
+    case "names": {
+      const list = choices[CHOICE_LISTS[name] ?? "tools"];
+      const options = list.map((item) =>
+        typeof item === "string" ? { id: item, name: item } : item,
+      );
+      return <NamesSetting {...shared} options={options} />;
+    }
+    case "lines":
+      return <LinesSetting {...shared} />;
+    case "group":
+      return <GroupSetting {...shared} />;
+    case "fields":
+      return <FieldsSetting {...shared} />;
+    case "value":
+      return <ValueSetting {...shared} />;
+    case "json":
+      return <JsonSetting {...shared} />;
+  }
+}
+
+interface ControlProps extends SettingProps {
+  optional: boolean;
+  label: string;
+  hint: string | undefined;
+}
+
+/**
+ * Text still being typed stays in the control until it means something; only then does it
+ * reach the file. A change from outside (a reload) replaces it.
+ */
+function useWritten<V, S>(value: V, show: (value: V) => S, means: (written: S) => V) {
+  const [written, setWritten] = useState(() => show(value));
+  const [seen, setSeen] = useState(value);
+  if (JSON.stringify(seen) !== JSON.stringify(value)) {
+    setSeen(value);
+    if (JSON.stringify(means(written)) !== JSON.stringify(value)) {
+      setWritten(show(value));
+    }
+  }
+  return [written, setWritten] as const;
+}
+
+function TextSetting({ value, onChange, required, label, hint, schema, long }: ControlProps & {
+  long: boolean;
+}) {
+  const text = typeof value === "string" ? value : "";
+  const empty = required && text.trim() === "" ? "Fill this in." : undefined;
+  return (
+    <Field label={label} hint={hint} error={empty}>
+      {(ids) => {
+        const shared = {
+          ...ids,
+          className: "input",
+          value: text,
+          maxLength: schema.maxLength,
+          onChange: (event: { target: { value: string } }) => {
+            const next = event.target.value;
+            onChange(next === "" && !required ? undefined : next);
+          },
+        };
+        return long ? <textarea {...shared} rows={4} /> : <input {...shared} />;
+      }}
+    </Field>
+  );
+}
+
+/**
+ * One value from a list. The first entry stands for leaving the setting out: its usual value,
+ * "None", or "Choose one" when the file needs a value.
+ */
+function ChoiceSetting(props: ControlProps & { options: string[] }) {
+  const { value, onChange, label, hint, schema, options, required } = props;
+  const usual = schema.default === undefined || schema.default === null ? null : asText(schema.default);
+  const written = value === undefined || value === null ? "" : asText(value);
+  const current = written === usual ? "" : written;
+  const others = [...(current && !options.includes(current) ? [current] : []), ...options];
+  const first = usual !== null ? `${usual} (usual)` : required ? "Choose one" : "None";
+  return (
+    <Field label={label} hint={hint} error={required && usual === null && current === "" ? "Choose one." : undefined}>
+      {(ids) => (
+        <Select
+          {...ids}
+          value={current}
+          onChange={(event) => {
+            onChange(event.target.value === "" ? undefined : event.target.value);
+          }}
+        >
+          <option value="">{first}</option>
+          {others
+            .filter((option) => option !== usual)
+            .map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+        </Select>
+      )}
+    </Field>
+  );
+}
+
+function NumberSetting({ value, onChange, label, hint, schema, required }: ControlProps) {
+  const read = (written: string): Json | undefined =>
+    written.trim() === "" ? undefined : Number(written);
+  const [written, setWritten] = useWritten<Json | undefined, string>(
+    value,
+    (v) => (typeof v === "number" ? String(v) : ""),
+    read,
+  );
+  const parsed = read(written);
+  const problem =
+    typeof parsed === "number"
+      ? numberProblem(parsed, schema)
+      : required
+        ? "Fill this in."
+        : undefined;
+  const usual = typeof schema.default === "number" ? `Usually ${String(schema.default)}.` : "";
+  return (
+    <Field label={label} hint={[hint, usual].filter(Boolean).join(" ") || undefined} error={problem}>
+      {(ids) => (
+        <input
+          {...ids}
+          className="input input-number"
+          inputMode="decimal"
+          value={written}
+          onChange={(event) => {
+            setWritten(event.target.value);
+            const next = read(event.target.value);
+            if (next === undefined || numberProblem(next as number, schema) === undefined) {
+              onChange(next);
+            }
+          }}
+        />
+      )}
+    </Field>
+  );
+}
+
+function SwitchSetting({ value, onChange, label, hint, schema }: ControlProps) {
+  const id = useId();
+  const on = value === undefined ? schema.default === true : value === true;
+  return (
+    <div className="field">
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={on}
+          aria-describedby={hint ? `${id}-hint` : undefined}
+          onChange={(event) => {
+            const next = event.target.checked;
+            onChange(next === (schema.default === true) ? undefined : next);
+          }}
+        />
+        {label}
+      </label>
+      {hint && (
+        <span className="field-hint" id={`${id}-hint`}>
+          {hint}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function NamesSetting(props: ControlProps & { options: { id: string; name: string }[] }) {
+  const { value, onChange, label, hint, options, optional } = props;
+  const chosen = Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
+  const known = new Set(options.map((o) => o.id));
+  const all = [...options, ...chosen.filter((c) => !known.has(c)).map((c) => ({ id: c, name: c }))];
+  const id = useId();
+  return (
+    <fieldset className="field names" aria-describedby={hint ? `${id}-hint` : undefined}>
+      <legend className="field-label">{label}</legend>
+      {hint && (
+        <span className="field-hint" id={`${id}-hint`}>
+          {hint}
+        </span>
+      )}
+      {all.length === 0 && <span className="muted">None to choose from yet.</span>}
+      {all.map((option) => (
+        <label key={option.id} className="check">
+          <input
+            type="checkbox"
+            checked={chosen.includes(option.id)}
+            onChange={(event) => {
+              const next = event.target.checked
+                ? [...chosen, option.id]
+                : chosen.filter((c) => c !== option.id);
+              onChange(next.length === 0 && optional ? undefined : next);
+            }}
+          />
+          {option.name}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+function LinesSetting({ value, onChange, label, hint, optional }: ControlProps) {
+  const read = (written: string): Json | undefined => {
+    const lines = written
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+    return lines.length === 0 && optional ? undefined : lines;
+  };
+  const [written, setWritten] = useWritten<Json | undefined, string>(
+    value,
+    (v) => (Array.isArray(v) ? v.map(String).join("\n") : ""),
+    read,
+  );
+  return (
+    <Field label={label} hint={hint}>
+      {(ids) => (
+        <textarea
+          {...ids}
+          className="input mono"
+          rows={3}
+          value={written}
+          onChange={(event) => {
+            setWritten(event.target.value);
+            onChange(read(event.target.value));
+          }}
+        />
+      )}
+    </Field>
+  );
+}
+
+function GroupSetting({ name, value, onChange, label, schema, root, choices }: ControlProps) {
+  const inner = value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+  return (
+    <fieldset className="group">
+      <legend>{label}</legend>
+      <SchemaForm
+        schema={schema}
+        root={root}
+        value={inner}
+        choices={choices}
+        onChange={(next) => {
+          onChange(Object.keys(next).length === 0 ? undefined : next);
+        }}
+      />
+      {name === "permissions" && (
+        <p className="field-hint">Nothing listed means the step may reach no host, file or key.</p>
+      )}
+    </fieldset>
+  );
+}
+
+const TYPES = ["string", "number", "integer", "boolean", "array", "object", "any"] as const;
+const TYPE_WORDS: Record<string, string> = {
+  string: "Text",
+  number: "Number",
+  integer: "Whole number",
+  boolean: "Yes or no",
+  array: "List",
+  object: "Group of fields",
+  any: "Anything",
+};
+const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
+/** What a field type change drops: it only fitted the old type. */
+const ONLY_FOR_TYPE = new Set(["type", "enum", "items", "properties"]);
+
+function asText(value: Json): string {
+  return typeof value === "string" || typeof value === "number" || typeof value === "boolean"
+    ? String(value)
+    : JSON.stringify(value);
+}
+
+interface Row {
+  name: string;
+  spec: FieldSpec;
+}
+
+/** A list of named fields with their types, like an agent's answer fields. */
+function FieldsSetting({ value, onChange, label, hint, optional }: ControlProps) {
+  const toRows = (v: Json | undefined): Row[] =>
+    v !== null && typeof v === "object" && !Array.isArray(v)
+      ? Object.entries(v).map(([name, spec]) => ({ name, spec: spec as FieldSpec }))
+      : [];
+  const asValue = (rows: Row[]): Json | undefined =>
+    rows.length === 0 && optional
+      ? undefined
+      : (Object.fromEntries(rows.map((r) => [r.name, r.spec])) as Json);
+  const [parsed, setRows] = useWritten<Json | undefined, Row[]>(value, toRows, asValue);
+  const update = (next: Row[]) => {
+    setRows(next);
+    const names = next.map((r) => r.name);
+    if (next.every((r, i) => FIELD_NAME.test(r.name) && names.indexOf(r.name) === i)) {
+      onChange(asValue(next));
+    }
+  };
+  const id = useId();
+  return (
+    <fieldset className="field fields" aria-describedby={hint ? `${id}-hint` : undefined}>
+      <legend className="field-label">{label}</legend>
+      {hint && (
+        <span className="field-hint" id={`${id}-hint`}>
+          {hint}
+        </span>
+      )}
+      {parsed.length === 0 && <span className="muted">The answer is plain text.</span>}
+      {parsed.map((row, index) => {
+        const names = parsed.map((r) => r.name);
+        const problem = !FIELD_NAME.test(row.name)
+          ? "Start with a letter; use letters, digits and _."
+          : names.indexOf(row.name) !== index
+            ? "Another field has this name."
+            : undefined;
+        const kind = row.spec.enum ? "choice" : (row.spec.type ?? "any");
+        return (
+          <div key={index} className="fields-row">
+            <Field label={`Field ${String(index + 1)} name`} error={problem}>
+              {(ids) => (
+                <input
+                  {...ids}
+                  className="input mono"
+                  value={row.name}
+                  onChange={(event) => {
+                    update(parsed.map((r, i) => (i === index ? { ...r, name: event.target.value } : r)));
+                  }}
+                />
+              )}
+            </Field>
+            <Field label={`Field ${String(index + 1)} type`}>
+              {(ids) => (
+                <Select
+                  {...ids}
+                  value={kind}
+                  onChange={(event) => {
+                    const type = event.target.value as NonNullable<FieldSpec["type"]>;
+                    // A new type drops what only fitted the old one; where the value comes from stays.
+                    const kept = Object.fromEntries(
+                      Object.entries(row.spec).filter(([k]) => !ONLY_FOR_TYPE.has(k)),
+                    ) as FieldSpec;
+                    const spec: FieldSpec = { ...kept, type };
+                    update(parsed.map((r, i) => (i === index ? { ...r, spec } : r)));
+                  }}
+                >
+                  {kind === "choice" && (
+                    <option value="choice">One of {row.spec.enum?.map(String).join(", ")}</option>
+                  )}
+                  {TYPES.map((type) => (
+                    <option key={type} value={type}>
+                      {TYPE_WORDS[type]}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+            <IconButton
+              label={`Remove field ${row.name || String(index + 1)}`}
+              onClick={() => {
+                update(parsed.filter((_, i) => i !== index));
+              }}
+            >
+              <Trash2 size={ICON} aria-hidden />
+            </IconButton>
+          </div>
+        );
+      })}
+      <span>
+        <Button
+          onClick={() => {
+            const taken = new Set(parsed.map((r) => r.name));
+            let n = parsed.length + 1;
+            while (taken.has(`field_${String(n)}`)) {
+              n += 1;
+            }
+            update([...parsed, { name: `field_${String(n)}`, spec: { type: "string" } }]);
+          }}
+        >
+          <Plus size={ICON} aria-hidden />
+          Add field
+        </Button>
+      </span>
+    </fieldset>
+  );
+}
+
+/** Written as JSON when it starts like JSON; anything else is text (references included). */
+function readValue(written: string): { value?: Json; error?: string } {
+  const trimmed = written.trim();
+  if (trimmed === "") {
+    return {};
+  }
+  if (/^[[{"]/.test(trimmed) || /^(-?\d|true$|false$|null$)/.test(trimmed)) {
+    try {
+      return { value: JSON.parse(trimmed) as Json };
+    } catch {
+      return { error: 'Write this as JSON, like {"text": "$inputs.ticket"}, or as plain text.' };
+    }
+  }
+  return { value: written };
+}
+
+function showValue(value: Json | undefined): string {
+  if (value === undefined || value === null) {
+    return "";
+  }
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+function ValueSetting({ value, onChange, label, hint }: ControlProps) {
+  const [written, setWritten] = useWritten<Json | undefined, string>(value, showValue, (w) => readValue(w).value);
+  const { error } = readValue(written);
+  return (
+    <Field label={label} hint={hint} error={error}>
+      {(ids) => (
+        <textarea
+          {...ids}
+          className="input mono"
+          rows={2}
+          value={written}
+          onChange={(event) => {
+            setWritten(event.target.value);
+            const read = readValue(event.target.value);
+            if (read.error === undefined) {
+              onChange(read.value);
+            }
+          }}
+        />
+      )}
+    </Field>
+  );
+}
+
+function JsonSetting({ value, onChange, label, hint, name }: ControlProps) {
+  const read = (written: string): { value?: Json; error?: string } => {
+    if (written.trim() === "") {
+      return {};
+    }
+    try {
+      return { value: JSON.parse(written) as Json };
+    } catch {
+      return { error: "This is not valid JSON yet." };
+    }
+  };
+  const [written, setWritten] = useWritten<Json | undefined, string>(
+    value,
+    (v) => (v === undefined ? "" : JSON.stringify(v, null, 2)),
+    (w) => read(w).value,
+  );
+  const { error } = read(written);
+  return (
+    <Field
+      label={label}
+      hint={hint ?? `Written as JSON. The file guide explains ${readable(name).toLowerCase()}.`}
+      error={error}
+    >
+      {(ids) => (
+        <textarea
+          {...ids}
+          className="input mono"
+          rows={4}
+          value={written}
+          onChange={(event) => {
+            setWritten(event.target.value);
+            const next = read(event.target.value);
+            if (next.error === undefined) {
+              onChange(next.value);
+            }
+          }}
+        />
+      )}
+    </Field>
+  );
+}
+

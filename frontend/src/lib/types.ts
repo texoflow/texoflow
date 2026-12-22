@@ -72,6 +72,14 @@ export interface Diagnostic {
   node: string | null;
 }
 
+export interface Determinism {
+  /** 0 to 100: how much of the workflow gives the same result for the same input. */
+  score: number;
+  fixed: number;
+  bounded: number;
+  agentic: number;
+}
+
 export interface Flow {
   name: string;
   file: string;
@@ -79,6 +87,13 @@ export interface Flow {
   spec: FlowSpec | null;
   layout: { positions: Record<string, { x: number; y: number }> };
   diagnostics: Diagnostic[];
+  determinism: Determinism | null;
+}
+
+/** What the server finds in a workflow that is not saved yet. */
+export interface Check {
+  diagnostics: Diagnostic[];
+  determinism: Determinism | null;
 }
 
 export interface FlowEntry {
@@ -97,6 +112,7 @@ export interface AgentSpec {
   model: string;
   tools?: string[];
   delegates?: string[];
+  input_schema?: Record<string, FieldSpec>;
   output_schema?: Record<string, FieldSpec>;
   limits?: Limits;
   permissions?: Permissions;
@@ -106,6 +122,7 @@ export interface AgentSpec {
 export interface Agent {
   id: string;
   file: string;
+  revision: string;
   spec: AgentSpec | null;
   used_in: string[];
   diagnostics: Diagnostic[];
@@ -123,7 +140,25 @@ export interface Project {
   folder: string;
   version: string;
   models: { alias: string; target: string }[];
+  tools: { name: string; description: string }[];
   diagnostics: Diagnostic[];
+}
+
+/** One answer from "Try it". */
+export interface Trial {
+  output: Json;
+  steps: number;
+  cost_usd: number;
+  seconds: number;
+  tool_calls: { name: string; ok: boolean }[];
+  untrusted: boolean;
+}
+
+/** Agent fields drafted by a model, for the person to review. */
+export interface AgentDraft {
+  draft: Pick<AgentSpec, "name" | "description" | "task" | "instructions" | "model" | "tools" | "color">;
+  left_out: string[];
+  cost_usd: number;
 }
 
 export type RunStatus = "running" | "completed" | "paused" | "failed" | "rejected";

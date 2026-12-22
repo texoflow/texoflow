@@ -83,6 +83,8 @@
   /* Motion */
   --quick: 120ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
+  /* One length of the saffron thread passing along a live edge. */
+  --travel: 900ms;
 }
 
 [data-theme="light"] {
@@ -96,5 +98,6 @@
 @media (prefers-reduced-motion: reduce) {
   :root {
     --quick: 0ms;
+    --travel: 0ms;
   }
 }

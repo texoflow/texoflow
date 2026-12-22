@@ -57,11 +57,15 @@ MakeStudio = Callable[..., Studio]
 def make_studio(tmp_path: Path, static: Path) -> Iterator[MakeStudio]:
     opened: list[TestClient] = []
 
-    def build(replies: list[Any] | None = None, root: Path | None = None) -> Studio:
+    def build(
+        replies: list[Any] | None = None,
+        root: Path | None = None,
+        provider: FakeProvider | None = None,
+    ) -> Studio:
         if root is None:
             root = tmp_path / "project"
             shutil.copytree(FIXTURE_PROJECT, root)
-        provider = FakeProvider(replies or [])
+        provider = provider or FakeProvider(replies or [])
         app = create_app(
             root,
             port=PORT,

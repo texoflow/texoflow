@@ -29,6 +29,7 @@ from texoflow.studio.events import Hub
 from texoflow.studio.guard import Guard, new_token
 from texoflow.studio.launch import LaunchPage, private_parent
 from texoflow.studio.runs import Runs
+from texoflow.studio.trial import Trials
 from texoflow.studio.watch import watch
 from texoflow.studio.workspace import Workspace
 
@@ -90,7 +91,7 @@ def create_app(
 
     app = Starlette(
         routes=[
-            *Api(workspace, runs, hub).routes(),
+            *Api(workspace, runs, hub, Trials(workspace, load_options)).routes(),
             *(Route(path, page, methods=["GET"]) for path in PAGES),
             *([Mount("/", StaticFiles(directory=folder))] if folder.is_dir() else []),
         ],

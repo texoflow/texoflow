@@ -25,6 +25,7 @@ from texoflow.spec.yamlio import MAX_NESTING
 from texoflow.studio.events import Hub
 from texoflow.studio.guard import MAX_BODY_BYTES
 from texoflow.studio.runs import Runs
+from texoflow.studio.trial import Trials
 from texoflow.studio.workspace import ConflictError, NotFoundError, Workspace
 
 Handler = Callable[[Request], Awaitable[Response]]
@@ -40,6 +41,20 @@ class SaveBody(SpecModel):
 
 class LayoutBody(SpecModel):
     layout: dict[str, Any]
+
+
+class CheckBody(SpecModel):
+    spec: dict[str, Any]
+
+
+class TryBody(SpecModel):
+    """One test input: text, or the fields of the agent's input schema."""
+
+    input: Any = None
+
+
+class DraftBody(SpecModel):
+    description: str = Field(min_length=1, max_length=2_000)
 
 
 class RunBody(SpecModel):
@@ -58,10 +73,11 @@ class ResumeBody(SpecModel):
 
 
 class Api:
-    def __init__(self, workspace: Workspace, runs: Runs, hub: Hub) -> None:
+    def __init__(self, workspace: Workspace, runs: Runs, hub: Hub, trials: Trials) -> None:
         self.workspace = workspace
         self.runs = runs
         self.hub = hub
+        self.trials = trials
 
     def routes(self) -> list[Route]:
         """Every API route; ``tests/studio/test_routes.py`` pins this list."""
@@ -72,10 +88,13 @@ class Api:
             self._route("GET", "/api/flows/{name}", self.flow),
             self._route("PUT", "/api/flows/{name}", self.save_flow),
             self._route("PUT", "/api/flows/{name}/layout", self.save_layout),
+            self._route("POST", "/api/check/flow", self.check_flow),
             self._route("GET", "/api/flows/{name}/runs", self.recent_runs),
             self._route("GET", "/api/agents", self.agents),
             self._route("GET", "/api/agents/{name}", self.agent),
             self._route("PUT", "/api/agents/{name}", self.save_agent),
+            self._route("POST", "/api/agents/{name}/try", self.try_agent),
+            self._route("POST", "/api/drafts/agent", self.draft_agent),
             self._route("GET", "/api/templates", self.templates),
             self._route("POST", "/api/templates/{name}", self.add_template),
             self._route("POST", "/api/runs", self.start_run),
@@ -173,6 +192,10 @@ class Api:
         name = request.path_params["name"]
         return JSONResponse(await asyncio.to_thread(self.workspace.save_layout, name, body.layout))
 
+    async def check_flow(self, request: Request) -> Response:
+        body = _parse(CheckBody, await _body(request))
+        return JSONResponse(await asyncio.to_thread(self.workspace.check_flow, body.spec))
+
     async def agents(self, request: Request) -> Response:
         return JSONResponse(await asyncio.to_thread(self.workspace.agents))
 
@@ -187,6 +210,14 @@ class Api:
         return JSONResponse(
             await asyncio.to_thread(self.workspace.save_agent, name, body.spec, body.revision)
         )
+
+    async def try_agent(self, request: Request) -> Response:
+        body = _parse(TryBody, await _body(request))
+        return JSONResponse(await self.trials.try_agent(request.path_params["name"], body.input))
+
+    async def draft_agent(self, request: Request) -> Response:
+        body = _parse(DraftBody, await _body(request))
+        return JSONResponse(await self.trials.draft_agent(body.description))
 
     # ---------------------------------------------------------------- runs
 

@@ -15,7 +15,8 @@ from typing import Any
 
 from texoflow._version import __version__
 from texoflow.cli.scaffold import Written, add_template
-from texoflow.compile import compile_document
+from texoflow.compile import compile_document, compile_flow
+from texoflow.compile.score import determinism
 from texoflow.errors import Diagnostic, SpecError, TexoError
 from texoflow.project import Project
 from texoflow.spec.agent import AgentBody, AgentSpec
@@ -150,6 +151,7 @@ class Workspace:
             "spec": None,
             "layout": Layout().model_dump(mode="json"),
             "diagnostics": [],
+            "determinism": None,
         }
         problems: list[Diagnostic] = []
         try:
@@ -159,6 +161,7 @@ class Workspace:
         try:
             doc = load_flow(path)
             shown["spec"] = model_data(doc.model)
+            shown["determinism"] = determinism(doc.model).as_json()
             problems += compile_document(doc, self.project()).diagnostics
         except SpecError as exc:
             problems += exc.diagnostics
@@ -173,6 +176,22 @@ class Workspace:
         """
         self._write(_FLOW, name, data, revision)
         return self.flow(name)
+
+    def check_flow(self, data: Mapping[str, Any]) -> dict[str, Any]:
+        """The problems an unsaved flow would have, found as ``run()`` would. Writes nothing.
+
+        A broken format is a problem like any other here, so the editor can show it on the step.
+        """
+        path = self.root / "workflows" / f"{data.get('name', 'draft')}{FLOW_SUFFIX}"
+        try:
+            spec = validate(FlowSpec, dict(data), path)
+        except SpecError as exc:
+            return {"diagnostics": self._diagnostics(exc.diagnostics), "determinism": None}
+        problems = compile_flow(spec, self.project()).diagnostics
+        return {
+            "diagnostics": self._diagnostics(problems),
+            "determinism": determinism(spec).as_json(),
+        }
 
     def save_layout(self, name: str, data: Mapping[str, Any]) -> dict[str, Any]:
         path = self._layout_path(self.flow_path(name))
@@ -192,6 +211,9 @@ class Workspace:
         """Every agent file. One broken file is listed with its problem; the rest still load."""
         uses = self._uses()
         return [self._agent(agent_id, path, uses) for agent_id, path in self._files(_AGENT).items()]
+
+    def agent_path(self, agent_id: str) -> Path:
+        return self._existing(_AGENT, agent_id)
 
     def agent(self, agent_id: str) -> dict[str, Any]:
         path = self._existing(_AGENT, agent_id)

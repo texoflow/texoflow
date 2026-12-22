@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Coroutine, Mapping
+from typing import Any, TypeVar
 
 from texoflow.agents.agent import Agent
 from texoflow.errors import TexoError
@@ -22,6 +22,10 @@ TRY_SECONDS = 300
 DRAFT_ALIASES = ("smart", "fast")
 """Model aliases tried in order for drafting; otherwise the project's first model."""
 _AGENT_OPTIONS = ("provider", "providers", "tools", "secrets")
+_DRAFTER_OPTIONS = ("provider", "providers", "secrets")
+"""The drafter gets no tools: it only writes text, and its input may come from anywhere."""
+_FILE_LIKE = (".md", ".txt")
+T = TypeVar("T")
 
 DRAFT_TASK = (
     "Write the definition of one AI agent from the person's description. The agent will run "
@@ -56,16 +60,9 @@ class Trials:
             project = await asyncio.to_thread(self.workspace.project)
             agent = await asyncio.to_thread(Agent.load, path, project=project, **self._options)
             started = time.perf_counter()
-            try:
-                async with asyncio.timeout(TRY_SECONDS):
-                    result = await agent.arun(value)
-            except TimeoutError:
-                raise TexoError(
-                    f"The agent was still working after {TRY_SECONDS // 60} minutes, so it was "
-                    "stopped.",
-                    "Lower its max_steps, or try a shorter input.",
-                    code="too_slow",
-                ) from None
+            result = await _within(
+                agent.arun(value), "Lower its max_steps, or try a shorter input."
+            )
             return {
                 "output": result.output,
                 "steps": result.steps,
@@ -74,6 +71,12 @@ class Trials:
                 "tool_calls": [
                     {"name": call.get("tool") or call.get("agent"), "ok": bool(call.get("ok"))}
                     for call in result.tool_calls
+                ],
+                # What the agent's permissions refused, in the runtime's own words.
+                "blocked": [
+                    f"{call.get('tool')}: {call['blocked']}"
+                    for call in result.tool_calls
+                    if isinstance(call.get("blocked"), str)
                 ],
                 "untrusted": result.untrusted,
             }
@@ -109,18 +112,18 @@ class Trials:
             },
             limits={"max_steps": 2},
             project=project,
-            **self._options,
+            **{k: v for k, v in self._options.items() if k in _DRAFTER_OPTIONS},
         )
         async with self._slot():
             started = time.perf_counter()
-            result = await drafter.arun(description)
+            result = await _within(drafter.arun(description), "Try a shorter description.")
         answer = result.output if isinstance(result.output, dict) else {}
         wanted = [t for t in answer.get("tools") or [] if isinstance(t, str)]
         draft = {
             "name": _clip(answer.get("name"), 80) or "New agent",
             "description": _clip(answer.get("description"), 500),
-            "task": _clip(answer.get("task"), 2_000),
-            "instructions": _clip(answer.get("instructions"), 20_000),
+            "task": _inline(_clip(answer.get("task"), 2_000)),
+            "instructions": _inline(_clip(answer.get("instructions"), 20_000)),
             "model": alias,
             "tools": [t for t in wanted if t in tools],
             "color": answer.get("color") if answer.get("color") in THREAD_COLOURS else "indigo",
@@ -144,3 +147,30 @@ class Trials:
 
 def _clip(value: Any, limit: int) -> str:
     return value.strip()[:limit] if isinstance(value, str) else ""
+
+
+def _inline(text: str) -> str:
+    """Drafted text that would read as a file name is dropped.
+
+    One line ending in .md or .txt is a prompt file for the runtime, which would then send that
+    project file to the model on every run. A draft may only ever be text.
+    """
+    return "" if "\n" not in text and text.lower().endswith(_FILE_LIKE) else text
+
+
+async def _within(work: Coroutine[Any, Any, T], fix: str) -> T:
+    """Wait at most TRY_SECONDS, whatever the agent's own limits say.
+
+    A Python tool running in a thread cannot be stopped; like a timed-out flow step, it may
+    finish in the background, and the message says so.
+    """
+    try:
+        async with asyncio.timeout(TRY_SECONDS):
+            return await work
+    except TimeoutError:
+        raise TexoError(
+            f"The model was still working after {TRY_SECONDS // 60} minutes, so the Studio "
+            "stopped waiting. A Python tool it called may still be finishing.",
+            fix,
+            code="too_slow",
+        ) from None

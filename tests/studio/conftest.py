@@ -61,6 +61,7 @@ def make_studio(tmp_path: Path, static: Path) -> Iterator[MakeStudio]:
         replies: list[Any] | None = None,
         root: Path | None = None,
         provider: FakeProvider | None = None,
+        tools: dict[str, Any] | None = None,
     ) -> Studio:
         if root is None:
             root = tmp_path / "project"
@@ -71,7 +72,11 @@ def make_studio(tmp_path: Path, static: Path) -> Iterator[MakeStudio]:
             port=PORT,
             token=TOKEN,
             static=static,
-            load_options={"provider": provider, "resolver": public_resolver},
+            load_options={
+                "provider": provider,
+                "resolver": public_resolver,
+                **({"tools": tools} if tools else {}),
+            },
         )
         client = TestClient(app, base_url=ORIGIN, follow_redirects=False)
         client.__enter__()

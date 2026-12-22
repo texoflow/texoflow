@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.conftest import SCREENS, Open, PacedProvider, step
+from tests.e2e.conftest import SCREENS, Open, PacedProvider, join, step
 from texoflow.cli.scaffold import init_project
 
 ANSWERS = [
@@ -27,10 +27,22 @@ def scheme(request: pytest.FixtureRequest) -> str:
     return str(request.param)
 
 
-def shoot(page: Page, name: str, scheme: str, *, both: bool = True, full: bool = False) -> None:
+def shoot(
+    page: Page,
+    name: str,
+    scheme: str,
+    *,
+    both: bool = True,
+    full: bool = False,
+    inspector: bool = False,
+) -> None:
+    """``inspector``: the state is in the inspector, which a narrow window opens on request."""
     SCREENS.mkdir(parents=True, exist_ok=True)
     for width, height in SIZES if both else SIZES[:1]:
         page.set_viewport_size({"width": width, "height": height})
+        show = page.get_by_role("button", name="Show inspector")
+        if inspector and show.is_visible():
+            show.click()
         page.mouse.move(0, 0)
         page.wait_for_timeout(100)
         page.screenshot(path=SCREENS / f"{name}-{scheme}-{width}.png", full_page=full)
@@ -109,6 +121,70 @@ def test_problems(open_studio: Open, studio_root: Path, scheme: str) -> None:
     file.write_text(text.replace("nodes:", "nodes: [", 1), encoding="utf-8")
     expect(page.get_by_role("heading", name="cannot be shown")).to_be_visible()
     shoot(page, "11-unreadable", scheme, both=False)
+
+
+DRAFT = (
+    '{"name": "Price watcher", "description": "Notes price changes on a list of products.", '
+    '"task": "Compare today\'s prices with last week\'s and list each change.", '
+    '"instructions": "", "tools": [], "color": "weld"}'
+)
+
+
+def test_agent_forms(open_studio: Open, studio_root: Path, scheme: str) -> None:
+    provider = PacedProvider([DRAFT, "Slow delivery, missing parts and rude support."])
+    page = open_studio(studio_root, provider, path="/?flow=weekly_brief", scheme=scheme)
+    library = page.get_by_label("Library")
+    library.get_by_role("button", name="New agent").click()
+    form = page.get_by_role("form", name="New agent")
+    form.get_by_label("What should the agent do?").fill("Watch the prices of our products.")
+    form.get_by_role("button", name="Draft", exact=True).click()
+    expect(form.get_by_label("Name", exact=True)).to_have_value("Price watcher")
+    shoot(page, "14-new-agent", scheme, both=False)
+    form.get_by_role("button", name="Cancel").click()
+
+    library.get_by_role("button", name=re.compile("^Brief writer")).click()
+    page.get_by_role("button", name="Edit agent").click()
+    edit = page.get_by_role("form", name="Edit Brief writer")
+    edit.get_by_label("Task", exact=True).fill("Write the brief in five lines.")
+    edit.get_by_role("button", name="Save agent").click()
+    expect(edit.get_by_role("alert")).to_be_visible()
+    shoot(page, "15-agent-shared", scheme, both=False)
+    edit.get_by_role("button", name="Keep editing").click()
+    edit.get_by_role("button", name="Cancel").click()
+
+    library.get_by_role("button", name=re.compile("^Customer researcher")).click()
+    trial = page.get_by_role("region", name="Try it")
+    trial.get_by_label("Test input").fill("Reviews of the corner shop")
+    trial.get_by_role("button", name="Try it").click()
+    expect(trial.get_by_role("heading", name="Answer")).to_be_visible()
+    shoot(page, "16-try", scheme, inspector=True)
+
+
+def test_editing(open_studio: Open, studio_root: Path, scheme: str) -> None:
+    page = open_studio(studio_root, path="/?flow=weekly_brief", scheme=scheme)
+    page.get_by_label("Library").get_by_role(
+        "button", name="Add Brief writer to the workflow"
+    ).click()
+    expect(page.get_by_role("button", name="Save", exact=True)).to_be_enabled()
+    shoot(page, "17-editing", scheme, both=False)
+    join(page, "approve", "write")
+    expect(page.get_by_role("alert").filter(has_text="Could not join")).to_be_visible()
+    shoot(page, "18-refused", scheme, both=False)
+    path = studio_root / "workflows" / "weekly_brief.flow.yaml"
+    path.write_text(path.read_text("utf-8").replace("Send this", "Mail this"), "utf-8")
+    expect(page.get_by_text("The file changed on disk while you were editing.")).to_be_visible()
+    shoot(page, "19-outdated", scheme, inspector=True)
+
+
+def test_new_workflow(open_studio: Open, studio_root: Path, scheme: str) -> None:
+    page = open_studio(studio_root, path="/?flow=weekly_brief", scheme=scheme)
+    page.get_by_role("banner").get_by_role("button", name="New workflow").click()
+    page.get_by_label("Workflow name").fill("fact_check")
+    shoot(page, "20-new-workflow", scheme, both=False)
+    page.get_by_role("button", name="Create workflow").click()
+    expect(step(page, "Start")).to_be_visible()
+    page.get_by_role("tab", name="Steps").click()
+    shoot(page, "21-blank", scheme, both=False)
 
 
 def test_styleguide(open_studio: Open, studio_root: Path) -> None:

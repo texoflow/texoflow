@@ -42,6 +42,13 @@ def said(page: Page, text: str) -> None:
     expect(page.get_by_role("status").filter(has_text=text)).to_have_count(1)
 
 
+def refused(page: Page, *texts: str) -> None:
+    """A refused join is shown beside the canvas, where the person was looking."""
+    notice = page.get_by_role("alert").filter(has_text=texts[0])
+    for text in texts:
+        expect(notice).to_contain_text(text)
+
+
 def test_a_join_with_the_wrong_type_is_refused(open_studio: Open, studio_root: Path) -> None:
     (studio_root / "agents" / "counter.agent.yaml").write_text(COUNTER, "utf-8")
     page = open_studio(studio_root, path="/?flow=weekly_brief")
@@ -49,8 +56,7 @@ def test_a_join_with_the_wrong_type_is_refused(open_studio: Open, studio_root: P
 
     # Counter asks for a whole number; Brief writer gives text. run() would refuse this.
     join(page, "write", "counter")
-    said(page, "Could not join Brief writer and Counter:")
-    said(page, "expects integer")
+    refused(page, "Could not join Brief writer and Counter.", "expects integer")
     expect(page.get_by_label("Thread from Brief writer to Counter")).to_have_count(0)
 
 
@@ -72,8 +78,7 @@ def test_a_join_that_fits_maps_the_fields_by_name(open_studio: Open, studio_root
 def test_a_loop_is_refused(open_studio: Open, studio_root: Path) -> None:
     page = open_studio(studio_root, path="/?flow=weekly_brief")
     join(page, "approve", "plan")
-    said(page, "Could not join Approve and Plan:")
-    expect(
-        page.get_by_role("status").filter(has_text=re.compile("cycle|loop", re.I))
-    ).to_have_count(1)
+    refused(page, "Could not join Approve and Plan.", "Edges form a cycle")
+    page.get_by_role("alert").get_by_role("button", name="Close").click()
+    expect(page.get_by_role("alert").filter(has_text="Could not join")).to_have_count(0)
     expect(page.get_by_label(re.compile("^Thread from Approve"))).to_have_count(0)

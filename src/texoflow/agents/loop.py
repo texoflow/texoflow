@@ -12,7 +12,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from texoflow.errors import BudgetError, RunError
+from texoflow.errors import BudgetError, PermissionDenied, RunError
 from texoflow.project import ModelRef
 from texoflow.providers.base import ChatRequest, Message, ToolCall, ToolSpec
 from texoflow.runtime.budget import Budget
@@ -171,6 +171,8 @@ class _Loop:
         except BudgetError:
             raise
         except RunError as exc:
+            if isinstance(exc, PermissionDenied):
+                record["blocked"] = exc.message  # our wording: what the permissions refused
             # Only our own wording reaches the model: a tool's exception text could hold a key.
             return json.dumps({"error": exc.model_message or exc.message})
         record["ok"] = True

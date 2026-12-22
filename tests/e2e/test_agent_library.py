@@ -36,7 +36,7 @@ def test_editing_a_shared_agent_asks_first(open_studio: Open, studio_root: Path)
     expect(form.get_by_role("alert")).to_contain_text("Used in 1 workflow: Weekly brief.")
     path = studio_root / "agents" / "brief_writer.agent.yaml"
     assert "five lines" not in path.read_text("utf-8")
-    form.get_by_role("button", name="Save for all 1").click()
+    form.get_by_role("button", name="Save in 1 workflow").click()
     expect(form).to_have_count(0)
     assert load_agent(path).model.task == "Write the brief in five lines."
 

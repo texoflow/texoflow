@@ -1,5 +1,5 @@
 import { FlaskConical, LoaderCircle, NotebookPen, PenLine, Save } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { type ApiError, asApiError, post, put } from "../lib/api";
 import { plural, price, seconds } from "../lib/format";
@@ -126,19 +126,24 @@ export function AgentEditor({ agent, schema, choices, start, onSaved, onCancel }
       {problem?.diagnostics.slice(1).map((d, index) => (
         <Notice key={index} title={d.message} fix={d.fix} />
       ))}
-      {confirming && (
-        <div className="confirm" role="alert">
-          <Notice
-            kind="warning"
-            title={`Used in ${plural(usedIn.length, "workflow")}: ${usedIn.map(readable).join(", ")}.`}
-            fix="Saving changes the agent everywhere it is used."
-          />
-        </div>
-      )}
       <div className="form-actions">
+        {/* Beside the buttons it explains, which stay in sight while the form scrolls. */}
+        {confirming && (
+          <div className="confirm" role="alert">
+            <Notice
+              kind="warning"
+              title={`Used in ${plural(usedIn.length, "workflow")}: ${usedIn.map(readable).join(", ")}.`}
+              fix="Saving changes the agent everywhere it is used."
+            />
+          </div>
+        )}
         <Button type="submit" kind="primary" disabled={saving || idProblem !== undefined}>
           {saving ? <LoaderCircle size={ICON} aria-hidden /> : <Save size={ICON} aria-hidden />}
-          {confirming ? `Save for all ${String(usedIn.length)}` : creating ? "Create agent" : "Save agent"}
+          {confirming
+            ? `Save in ${plural(usedIn.length, "workflow")}`
+            : creating
+              ? "Create agent"
+              : "Save agent"}
         </Button>
         <Button
           onClick={() => {
@@ -226,6 +231,12 @@ export function TryPanel({ agent }: { agent: Agent }) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [working, setWorking] = useState(false);
   const [answer, setAnswer] = useState<Trial | null>(null);
+  const shown = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (answer) {
+      shown.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [answer]);
   const [problem, setProblem] = useState<ApiError | null>(null);
   const heading = useId();
 
@@ -309,18 +320,33 @@ export function TryPanel({ agent }: { agent: Agent }) {
       <div aria-live="polite">
         {problem && <Problem error={problem} />}
         {answer && (
-          <div className="stack answer">
+          <div className="stack answer" ref={shown}>
             <h4>Answer</h4>
-            <pre className="value" tabIndex={0}>
-              {typeof answer.output === "string"
-                ? answer.output
-                : JSON.stringify(answer.output, null, 2)}
-            </pre>
+            {textOf(answer.output) === null ? (
+              <pre className="value" tabIndex={0}>
+                {JSON.stringify(answer.output, null, 2)}
+              </pre>
+            ) : (
+              <p className="value value-prose" tabIndex={0}>
+                {textOf(answer.output)}
+              </p>
+            )}
             <p className="muted">
               {plural(answer.steps, "step")} · {price(answer.cost_usd)} · {seconds(answer.seconds)}
               {answer.tool_calls.length > 0 &&
                 ` · tools used: ${answer.tool_calls.map((c) => c.name).join(", ")}`}
             </p>
+            {answer.blocked.length > 0 && (
+              <Notice
+                kind="warning"
+                title="Its permissions blocked something it tried."
+                fix="Grant it in the agent's permissions only if the agent should be able to do it."
+              >
+                {answer.blocked.map((line) => (
+                  <span key={line}>{line}</span>
+                ))}
+              </Notice>
+            )}
             {answer.untrusted && (
               <Notice
                 kind="warning"
@@ -333,6 +359,18 @@ export function TryPanel({ agent }: { agent: Agent }) {
       </div>
     </section>
   );
+}
+
+/** An answer in words, as an agent without fields gives it: `{text: "..."}` or a string. */
+function textOf(output: Json): string | null {
+  if (typeof output === "string") {
+    return output;
+  }
+  const record = output !== null && typeof output === "object" && !Array.isArray(output);
+  if (record && Object.keys(output).length === 1 && typeof output.text === "string") {
+    return output.text;
+  }
+  return null;
 }
 
 export function EditAgentButton({ onClick }: { onClick: () => void }) {

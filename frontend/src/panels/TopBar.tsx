@@ -71,12 +71,17 @@ interface TopBarProps {
   dirty: boolean;
   saving: boolean;
   onSave: () => void;
+  /** A new workflow is being named: nothing here can be run or saved yet. */
+  creating: boolean;
+  /** The file changed on disk under unsaved changes: saving is refused. */
+  outdated: boolean;
   onNewFlow: () => void;
 }
 
 export function TopBar(props: TopBarProps) {
   const { flows, flow, onFlow, view, onView, diagnostics, onProblems } = props;
   const { viewable, running, quiet, onRun, dirty, saving, onSave, onNewFlow } = props;
+  const { creating, outdated } = props;
   const errors = diagnostics?.filter((d) => d.severity === "error").length ?? 0;
   return (
     <header className="topbar">
@@ -113,21 +118,25 @@ export function TopBar(props: TopBarProps) {
         <Segments label="View" options={VIEWS} value={view} onChange={onView} />
       )}
       <div className="topbar-side">
-        {diagnostics && <LintStatus diagnostics={diagnostics} onClick={onProblems} />}
+        {diagnostics && !creating && <LintStatus diagnostics={diagnostics} onClick={onProblems} />}
         <ThemeSwitch />
         {flow !== null && viewable && (
           <Button
-            kind={dirty && !quiet ? "primary" : "plain"}
+            kind={dirty && !quiet && !outdated ? "primary" : "plain"}
             onClick={onSave}
-            disabled={!dirty || saving}
+            disabled={!dirty || saving || outdated}
             aria-keyshortcuts="Control+S"
-            title="Save (Ctrl+S)"
+            title={
+              outdated
+                ? "The file changed on disk: load its version before saving"
+                : "Save (Ctrl+S)"
+            }
           >
             {saving ? <LoaderCircle size={ICON} aria-hidden /> : <Save size={ICON} aria-hidden />}
             {saving ? "Saving" : dirty ? "Save" : "Saved"}
           </Button>
         )}
-        {flow !== null && (
+        {flow !== null && !creating && (
           <Button
             kind={quiet || dirty ? "plain" : "primary"}
             className="topbar-run"

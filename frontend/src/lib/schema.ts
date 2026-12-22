@@ -75,7 +75,15 @@ export type Control =
   | "json";
 
 /** Text people write at length: prompts, tasks, instructions and messages. */
-const LONG = new Set(["prompt", "system", "task", "instructions", "message", "template"]);
+const LONG = new Set([
+  "prompt",
+  "system",
+  "task",
+  "instructions",
+  "message",
+  "template",
+  "description",
+]);
 const MODELS = new Set(["model", "fallback_model"]);
 /** Values that may be a reference like `$classify.category`. */
 const VALUES = new Set(["input", "body", "query", "set"]);

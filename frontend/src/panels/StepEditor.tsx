@@ -134,6 +134,7 @@ function RunsAfter({ id, flow, agents, editing }: Pick<StepEditorProps, "id" | "
             }}
           />
           {titleOf(other, node, agents)}
+          <code className="check-id">{other}</code>
         </label>
       ))}
       {refusal && (
@@ -186,7 +187,6 @@ function AgentChoice(props: AgentChoiceProps) {
         {agents.has(chosen) && (
           <span>
             <Button
-              kind="quiet"
               onClick={() => {
                 onShowAgent(chosen);
               }}

@@ -150,6 +150,18 @@ button.entry:hover {
   border-bottom: 0;
 }
 
+/* The chosen agent's whole row is marked, its add button included. */
+.entry-row:has(> .entry[aria-pressed="true"]) {
+  border-radius: var(--radius-chip);
+  background: var(--indigo-soft);
+  box-shadow: inset 0 0 0 1px var(--indigo);
+}
+
+.entry-row > .entry[aria-pressed="true"] {
+  background: transparent;
+  box-shadow: none;
+}
+
 .entry-row > .button-icon {
   margin-top: var(--space-2);
 }
@@ -350,15 +362,22 @@ button.entry:hover {
   padding-bottom: 0;
 }
 
+/* Pinned to the panel's bottom edge, over its padding, so nothing shows through below it. */
 .form-actions {
   position: sticky;
-  bottom: 0;
+  bottom: calc(-1 * var(--space-4));
   z-index: 1;
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-  padding: var(--space-2) 0 var(--space-3);
+  margin-bottom: calc(-1 * var(--space-4));
+  padding: var(--space-3) 0 var(--space-4);
+  border-top: 1px solid var(--line);
   background: var(--surface);
+}
+
+.form-actions .confirm {
+  flex-basis: 100%;
 }
 
 .drawer-body h3 {
@@ -405,9 +424,10 @@ button.entry:hover {
   min-width: 104px;
 }
 
+/* The sides never shrink below their controls: in a narrow window the middle moves aside. */
 .topbar {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
   gap: var(--space-4);
 }
@@ -502,4 +522,14 @@ button.entry:hover {
   .steps-cost {
     display: none;
   }
+}
+
+/* "Try it" is a section of the agent's details, so it never outranks the panel title. */
+.try h3 {
+  font-size: var(--text-16);
+}
+
+.try .answer {
+  gap: var(--space-2);
+  scroll-margin-bottom: var(--space-4);
 }

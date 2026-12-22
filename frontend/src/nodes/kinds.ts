@@ -23,7 +23,7 @@ export type Family = "agent" | "model" | "fixed" | "person";
 
 export const FAMILIES: Record<Family, { label: string; blurb: string }> = {
   agent: {
-    label: "Agents",
+    label: "Agent steps",
     blurb: "A model works in steps and chooses tools, within its limits.",
   },
   model: {

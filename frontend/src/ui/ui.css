@@ -59,6 +59,7 @@
 /* --------------------------------------------------------- segmented control */
 .segments {
   display: inline-flex;
+  flex: none;
   padding: 2px;
   border: 1px solid var(--line);
   border-radius: calc(var(--radius-chip) + 2px);
@@ -358,6 +359,22 @@ textarea.input {
 
 .facts dd {
   overflow-wrap: anywhere;
+}
+
+/* An answer in words reads as text, not as code. */
+.value-prose {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--text-14);
+  line-height: var(--leading);
+  white-space: pre-wrap;
+}
+
+.check-id {
+  margin-left: var(--space-2);
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-12);
 }
 
 .value {

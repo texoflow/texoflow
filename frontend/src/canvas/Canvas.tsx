@@ -244,6 +244,9 @@ function Cloth({ flow, spec, agents, run, selected, agent, onSelect, editing }: 
         <MovingWarp />
       </ReactFlow>
       <Controls onWhole={showAll} onZoom={keep} />
+      {editing && Object.values(spec.nodes).every((node) => node.type === "input") && (
+        <p className="canvas-hint">Add a step from the library, or drag one here.</p>
+      )}
     </div>
   );
 }

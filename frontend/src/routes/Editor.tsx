@@ -66,6 +66,8 @@ export function Editor() {
   const [switching, setSwitching] = useState<string | null>(null);
   /** What the last change on the canvas did, for everyone (a live region). */
   const [said, setSaid] = useState("");
+  /** A join pulled on the canvas and refused: shown, since the pointer gave no other sign. */
+  const [refused, setRefused] = useState<{ title: string; fix: string } | null>(null);
   const bench = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const form = useRef<HTMLFormElement>(null);
@@ -290,14 +292,20 @@ export function Editor() {
     }
   };
 
-  const connectSteps = async (source: string, target: string) => {
+  const connectSteps = async (source: string, target: string, show = false) => {
     const refusal = await draft.tryConnect(source, target);
     const agents = state?.agents ?? new Map();
     const from = spec?.nodes[source];
     const to = spec?.nodes[target];
     const names =
       from && to ? `${titleOf(source, from, agents)} and ${titleOf(target, to, agents)}` : "them";
-    setSaid(refusal === null ? `Joined ${names}.` : `Could not join ${names}: ${refusal}`);
+    if (refusal !== null && show) {
+      setRefused({ title: `Could not join ${names}.`, fix: refusal });
+      setSaid(""); // the notice is an alert: said once, not twice
+    } else {
+      setRefused(null);
+      setSaid(refusal === null ? `Joined ${names}.` : `Could not join ${names}: ${refusal}`);
+    }
     return refusal;
   };
 
@@ -305,7 +313,7 @@ export function Editor() {
     ? {
         onMove: draft.move,
         onConnect: (source, target) => {
-          void connectSteps(source, target);
+          void connectSteps(source, target, true);
         },
         onDisconnect: (source, target) => {
           draft.edit((current) => disconnect(current, source, target));
@@ -423,6 +431,8 @@ export function Editor() {
         onRun={pressRun}
         dirty={draft.dirty}
         saving={draft.saving}
+        creating={creating}
+        outdated={draft.outdated}
         onSave={() => void save()}
         onNewFlow={() => {
           if (draft.dirty) {
@@ -490,6 +500,10 @@ export function Editor() {
           <EditNotices
             outdated={draft.outdated}
             saveProblem={draft.saveProblem}
+            refused={refused}
+            onDismiss={() => {
+              setRefused(null);
+            }}
             switching={switching}
             current={name}
             onDiscard={() => {
@@ -576,6 +590,8 @@ function pick(state: ProjectState | null, asked: string | null): string | null {
 interface EditNoticesProps {
   outdated: boolean;
   saveProblem: ApiError | null;
+  refused: { title: string; fix: string } | null;
+  onDismiss: () => void;
   switching: string | null;
   current: string | null;
   onDiscard: () => void;
@@ -585,8 +601,8 @@ interface EditNoticesProps {
 }
 
 function EditNotices(props: EditNoticesProps) {
-  const { outdated, saveProblem, switching, current } = props;
-  if (!outdated && !saveProblem && switching === null) {
+  const { outdated, saveProblem, refused, switching, current } = props;
+  if (!outdated && !saveProblem && !refused && switching === null) {
     return null;
   }
   return (
@@ -616,6 +632,15 @@ function EditNotices(props: EditNoticesProps) {
         >
           <span className="actions">
             <Button onClick={props.onDiscard}>Load the file's version</Button>
+          </span>
+        </Notice>
+      )}
+      {refused && (
+        <Notice kind="error" title={refused.title} fix={refused.fix}>
+          <span className="actions">
+            <Button onClick={props.onDismiss}>
+              Close
+            </Button>
           </span>
         </Notice>
       )}

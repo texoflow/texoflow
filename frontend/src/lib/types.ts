@@ -151,6 +151,8 @@ export interface Trial {
   cost_usd: number;
   seconds: number;
   tool_calls: { name: string; ok: boolean }[];
+  /** What the agent's permissions refused, one line each. */
+  blocked: string[];
   untrusted: boolean;
 }
 

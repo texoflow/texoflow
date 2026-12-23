@@ -18,6 +18,7 @@ import { agentOf, type Agents, dyesOf, inOrder, isRecord, names, readable, title
 import { nodeSchemas, resolve, type Schema } from "../lib/schema";
 import { insideOf, leaf, parentOf, pathOf, scopeOf, stepAt, within } from "../lib/scope";
 import type { Flow, FlowSpec, Json, NodeSpec, NodeType } from "../lib/types";
+import { KindIcon } from "../nodes/KindIcon";
 import { KIND_LIST, KINDS } from "../nodes/kinds";
 import { Selvedge } from "../nodes/StepCard";
 import { Button, Field, ICON, Monogram, Select } from "../ui";
@@ -95,7 +96,7 @@ export function StepEditor(props: StepEditorProps) {
           {agent ? (
             <Monogram name={agent.name} color={agent.color} />
           ) : (
-            <kind.icon size={20} aria-hidden />
+            <KindIcon type={node.type} />
           )}
           <div>
             <h3>{titleOf(id, node, agents)}</h3>

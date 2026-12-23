@@ -5,43 +5,69 @@
 :root {
   color-scheme: light dark;
 
-  /* Ground and surfaces */
-  --ground: light-dark(#eef1f4, #121826);
-  --surface: light-dark(#ffffff, #1a2233);
-  --surface-quiet: light-dark(#f5f7f9, #151c2b);
-  --surface-hover: light-dark(#e9edf2, #242e43);
-  --line: light-dark(#d3d9e1, #2f3a52);
-  --line-strong: light-dark(#7a8496, #707b93);
-  --warp: light-dark(#dde3ea, #1c2538);
+  /* The loom: bare ground, the cloth woven where the workflow is, and the threads of both.
+     Light is washed celadon cotton; dark is the green-black of an indigo vat. */
+  --ground: light-dark(#dfe7e3, #0c171b);
+  --cloth: light-dark(#d9e3de, #0e1b20);
+  --warp: light-dark(#cbd7d1, #1a2a31);
+  --weave: light-dark(#ebf1ee, #172930);
+  --cloth-edge: light-dark(#a9bab2, #35505a);
+
+  /* Surfaces */
+  --surface: light-dark(#ffffff, #18282f);
+  --surface-quiet: light-dark(#f3f7f5, #132127);
+  --surface-hover: light-dark(#e6eeea, #223740);
+  --line: light-dark(#ccd8d2, #2c444e);
+  --line-strong: light-dark(#6b7d76, #708a94);
 
   /* Text */
-  --ink: light-dark(#1b2232, #e6e9ef);
-  --ink-muted: light-dark(#5a6375, #9aa3b5);
+  --ink: light-dark(#13211d, #e7efec);
+  --ink-muted: light-dark(#4b5c56, #a0b4b6);
+
+  /* The beam: the bar the threads hang from, dyed deep indigo in both themes. */
+  --beam: light-dark(#182850, #0a1216);
+  --beam-surface: light-dark(#23376b, #152329);
+  --beam-hover: light-dark(#2e457f, #22373f);
+  --beam-line: light-dark(#40578f, #2c444e);
+  --beam-line-strong: light-dark(#8496c8, #708a94);
+  --beam-ink: light-dark(#f3f6fb, #e7efec);
+  --beam-ink-muted: light-dark(#b9c5e2, #a0b4b6);
+  --beam-accent: light-dark(#b4c6ff, #95b0f8);
+  --beam-accent-strong: light-dark(#d3deff, #b0c4fb);
+  --beam-weld: light-dark(#9ad8a0, #8fcb93);
+  --beam-madder: light-dark(#ffb0b3, #f38d92);
+  --beam-madder-soft: light-dark(#5b2a48, #45282f);
+  --beam-saffron: light-dark(#f2c14e, #eeb840);
 
   /* Meaning */
-  --indigo: light-dark(#3048a8, #8da2f0);
-  --indigo-strong: light-dark(#253a8c, #a6b7f5);
-  --indigo-soft: light-dark(#e5e9f7, #263154);
-  --on-indigo: light-dark(#ffffff, #121826);
-  --saffron: light-dark(#b07700, #e8b23a);
-  --saffron-text: light-dark(#8a5d00, #e8b23a);
-  --saffron-soft: light-dark(#faf0d9, #3a311d);
-  --madder: light-dark(#b3343f, #f08a92);
-  --madder-soft: light-dark(#f9e6e7, #42262f);
-  --weld: light-dark(#3f7a35, #8cc47e);
-  --weld-soft: light-dark(#e5f0e2, #22372a);
+  --indigo: light-dark(#27479e, #95b0f8);
+  --indigo-strong: light-dark(#1c3580, #b0c4fb);
+  --indigo-soft: light-dark(#e0e8f8, #21345a);
+  --on-indigo: light-dark(#ffffff, #0c1a30);
+  --saffron: light-dark(#a56a00, #eeb840);
+  --saffron-text: light-dark(#7c5200, #eeb840);
+  --saffron-soft: light-dark(#fbefcf, #3a301a);
+  --madder: light-dark(#b32b3a, #f38d92);
+  --madder-soft: light-dark(#fae4e5, #45282f);
+  --weld: light-dark(#35752f, #8fcb93);
+  --weld-soft: light-dark(#e0f0de, #1c3829);
+
+  /* Run is the one saffron button: it sends the saffron thread through the cloth. */
+  --run: light-dark(#eeb63a, #eeb840);
+  --run-strong: light-dark(#f7c95f, #f7cc68);
+  --on-run: light-dark(#23190a, #23190a);
 
   /* Thread dyes: one per agent colour (spec/agent.py THREAD_COLOURS). Madder, weld and
      saffron differ from the state colours, so an agent never looks failed, done or running. */
-  --thread-indigo: light-dark(#3048a8, #8da2f0);
-  --thread-teal: light-dark(#1e7b78, #5fbdb8);
-  --thread-plum: light-dark(#7b4e8e, #c39ad4);
-  --thread-slate: light-dark(#5b6474, #a3adbf);
-  --thread-madder: light-dark(#9c3a63, #e39abb);
-  --thread-weld: light-dark(#336b45, #b2dcc4);
-  --thread-saffron: light-dark(#8a5a2b, #d0a070);
-  --thread-moss: light-dark(#66661c, #bdbb6a);
-  --thread-undyed: light-dark(#7a8496, #707b93);
+  --thread-indigo: light-dark(#2f52b8, #8aa8f7);
+  --thread-teal: light-dark(#0b7673, #52c2bb);
+  --thread-plum: light-dark(#86408c, #d29be0);
+  --thread-slate: light-dark(#52667a, #a4b5c4);
+  --thread-madder: light-dark(#ab3868, #ef9cbd);
+  --thread-weld: light-dark(#256e4a, #a5ddbd);
+  --thread-saffron: light-dark(#93521a, #dda673);
+  --thread-moss: light-dark(#64660f, #c5c768);
+  --thread-undyed: light-dark(#6b7d76, #708a94);
 
   /* Type */
   --font-ui: "Schibsted Grotesk", system-ui, sans-serif;
@@ -74,12 +100,14 @@
   --radius-round: 999px;
 
   /* Shapes */
-  --stripe: 4px;
-  --thread: 1.5px;
+  --stripe: 6px;
+  --thread: 2px;
   --control: 32px;
   --control-small: 28px;
-  --shade: light-dark(rgb(27 34 50 / 0.4), rgb(0 0 0 / 0.55));
-  --lift: 0 6px 16px light-dark(rgb(27 34 50 / 0.14), rgb(0 0 0 / 0.45));
+  --shade: light-dark(rgb(12 26 24 / 0.45), rgb(0 0 0 / 0.6));
+  /* Resting on the cloth, and held above it. */
+  --rest: 0 1px 2px light-dark(rgb(19 40 34 / 0.14), rgb(0 0 0 / 0.4));
+  --lift: 0 8px 20px light-dark(rgb(19 40 34 / 0.18), rgb(0 0 0 / 0.5));
 
   /* Motion */
   --quick: 120ms;
@@ -94,6 +122,25 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
+}
+
+/* On the beam the same controls use the beam's colours. */
+.on-beam {
+  --surface: var(--beam-surface);
+  --surface-quiet: var(--beam-surface);
+  --surface-hover: var(--beam-hover);
+  --line: var(--beam-line);
+  --line-strong: var(--beam-line-strong);
+  --ink: var(--beam-ink);
+  --ink-muted: var(--beam-ink-muted);
+  --indigo: var(--beam-accent);
+  --indigo-strong: var(--beam-accent-strong);
+  --on-indigo: var(--beam);
+  --weld: var(--beam-weld);
+  --madder: var(--beam-madder);
+  --madder-soft: var(--beam-madder-soft);
+  --saffron-text: var(--beam-saffron);
+  color: var(--ink);
 }
 
 @media (prefers-reduced-motion: reduce) {

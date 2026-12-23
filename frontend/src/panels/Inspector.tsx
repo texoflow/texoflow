@@ -15,6 +15,7 @@ import type {
   Permissions,
 } from "../lib/types";
 import type { Schema } from "../lib/schema";
+import { KindIcon } from "../nodes/KindIcon";
 import { KINDS } from "../nodes/kinds";
 import { Chip, Empty, Fact, Facts, FilePath, ICON, IconButton, Monogram, Notice } from "../ui";
 import { type Choices, SchemaForm } from "../ui/SchemaForm";
@@ -308,7 +309,7 @@ export function StepDetails({ id, node, agents, flow }: StepDetailsProps) {
         {agent ? (
           <Monogram name={agent.name} color={agent.color} />
         ) : (
-          <kind.icon size={20} aria-hidden />
+          <KindIcon type={node.type} />
         )}
         <div>
           <h3>{titleOf(leaf(id), node, agents)}</h3>

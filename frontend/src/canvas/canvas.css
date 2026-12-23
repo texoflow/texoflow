@@ -46,15 +46,24 @@
 }
 
 .canvas-editable .react-flow__handle.connectable {
-  width: 12px;
-  height: 12px;
-  border: 1.5px solid var(--ink-muted);
-  border-radius: var(--radius-round);
-  background: var(--surface);
-  opacity: 0;
-  transition: opacity var(--quick) var(--ease);
   /* Above the card, which is drawn after it: a thread must be able to land on the knot. */
   z-index: 1;
+}
+
+/* The handle itself is a point on the step's border, where threads are tied; this is the part
+   that can be seen and pressed. */
+.canvas-editable .react-flow__handle.connectable::before {
+  position: absolute;
+  inset: -8px;
+  border: 2px solid var(--indigo);
+  border-radius: var(--radius-round);
+  background: var(--surface);
+  transition: background-color var(--quick) var(--ease);
+  content: "";
+}
+
+.canvas-editable .react-flow__handle.connectable {
+  transition: opacity var(--quick) var(--ease);
 }
 
 .canvas-editable .react-flow__node:hover .react-flow__handle.connectable,
@@ -66,10 +75,9 @@
   opacity: 1;
 }
 
-.canvas-editable .react-flow__handle.connectable:hover,
-.canvas-editable .react-flow__handle.connectingfrom,
-.canvas-editable .react-flow__handle.valid {
-  border-color: var(--indigo);
+.canvas-editable .react-flow__handle.connectable:hover::before,
+.canvas-editable .react-flow__handle.connectingfrom::before,
+.canvas-editable .react-flow__handle.valid::before {
   background: var(--indigo);
 }
 
@@ -123,15 +131,58 @@
   pointer-events: none;
 }
 
-.warp path {
+.warp-thread {
   stroke: var(--warp);
-  stroke-width: 1;
+}
+
+.cloth {
+  fill: var(--cloth);
+}
+
+.weave {
+  fill: none;
+  stroke: var(--weave);
+}
+
+.cloth-edge {
+  fill: none;
+  stroke: var(--cloth-edge);
+}
+
+/* The woven edge: where the weft turns back. */
+.cloth-selvedge {
+  stroke: var(--cloth-edge);
+  stroke-width: 3;
+  stroke-dasharray: 3 3;
 }
 
 .thread {
   fill: none;
   stroke: var(--dye);
   stroke-width: var(--thread);
+}
+
+/* A gap in the cloth's colour beside each thread, so one that crosses another passes over it. */
+.thread-over {
+  fill: none;
+  stroke: var(--weave);
+  stroke-width: 8;
+}
+
+/* Tied off where it meets a step. */
+.thread-knot {
+  fill: var(--dye);
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+
+.thread-waiting ~ .thread-knot {
+  fill: var(--surface);
+  stroke: var(--thread-undyed);
+}
+
+.thread-live ~ .thread-knot {
+  fill: var(--saffron);
 }
 
 .thread-waiting {
@@ -141,17 +192,16 @@
 
 .thread-live {
   stroke: var(--saffron);
-  stroke-width: 2;
-  stroke-opacity: 0.45;
+  stroke-width: 5;
 }
 
-/* The signature moment: a length of saffron thread passing along the edge. */
+/* The signature moment: a length of bright saffron passing along a darker thread. */
 .thread-travel {
   fill: none;
-  stroke: var(--saffron);
-  stroke-width: 2.5;
+  stroke: var(--run);
+  stroke-width: 3;
   stroke-linecap: round;
-  stroke-dasharray: 18 82;
+  stroke-dasharray: 30 70;
   animation: thread-travel var(--travel) linear infinite;
 }
 
@@ -174,11 +224,30 @@
 
 .canvas-controls {
   position: absolute;
-  bottom: var(--space-3);
-  left: var(--space-3);
+  bottom: var(--space-4);
+  left: var(--space-4);
   z-index: 5;
   display: flex;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-chip);
+  align-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-node);
   background: var(--surface);
+  box-shadow: var(--rest);
+}
+
+.canvas-controls .button {
+  border: 0;
+  border-radius: calc(var(--radius-node) - 1px);
+  background: transparent;
+}
+
+.canvas-controls .button:hover {
+  background: var(--surface-hover);
+}
+
+/* As wide as "100%", so the buttons stay put while zooming. */
+.canvas-zoom {
+  min-width: 56px;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
 }

@@ -16,7 +16,8 @@ import {
 } from "../lib/graph";
 import type { NodeSpec, StepStatus } from "../lib/types";
 import { dye } from "../theme/tokens";
-import { Chip, ICON, Monogram, Status } from "../ui";
+import { Chip, Monogram, Status } from "../ui";
+import { KindIcon } from "./KindIcon";
 import { KINDS } from "./kinds";
 
 interface StepProps {
@@ -106,12 +107,11 @@ function RouterCard(props: StepProps) {
   const { id, node, agents } = props;
   const dyes = dyesOf(node, agents);
   const choices = names(node.agents);
-  const Icon = KINDS.router.icon;
   return (
     <div className={look("card", props)}>
       <Selvedge dyes={dyes} />
       <div className="step-head">
-        <Icon size={ICON} className="step-icon" aria-hidden />
+        <KindIcon type="router" />
         <span className="step-title">{readable(id)}</span>
         <State {...props} />
       </div>
@@ -132,11 +132,10 @@ function RouterCard(props: StepProps) {
 
 function ApprovalCard(props: StepProps) {
   const { id, node } = props;
-  const Icon = KINDS.human_approval.icon;
   return (
     <div className={look("card approval", props)}>
       <div className="step-head">
-        <Icon size={ICON} className="step-icon" aria-hidden />
+        <KindIcon type="human_approval" />
         <span className="step-title">{readable(id)}</span>
       </div>
       <p className="card-about">{text(node.message) || "Approve this step?"}</p>
@@ -150,11 +149,9 @@ function ApprovalCard(props: StepProps) {
 
 function StepPill(props: StepProps) {
   const { id, node, agents, status, broken } = props;
-  const kind = KINDS[node.type];
-  const Icon = kind.icon;
   return (
     <div className={look("pill", props)}>
-      <Icon size={ICON} className="step-icon" aria-hidden />
+      <KindIcon type={node.type} />
       <span className="pill-text">
         <span className="step-title">{titleOf(id, node, agents)}</span>
         {status || broken ? (

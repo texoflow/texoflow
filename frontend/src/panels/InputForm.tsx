@@ -62,7 +62,7 @@ export function InputForm({ spec, disabled, quiet, running, onRun, formRef }: In
         <InputControl key={name} name={name} field={field} error={errors[name]} />
       ))}
       <div className="form-actions">
-        <Button type="submit" kind={quiet ? "plain" : "primary"} disabled={disabled}>
+        <Button type="submit" kind={quiet ? "plain" : "run"} disabled={disabled}>
           {running ? <LoaderCircle size={ICON} aria-hidden /> : <Play size={ICON} aria-hidden />}
           {running ? "Running" : "Run"}
         </Button>

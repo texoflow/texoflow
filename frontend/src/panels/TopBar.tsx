@@ -86,7 +86,7 @@ export function TopBar(props: TopBarProps) {
   const { creating, outdated, onShortcuts } = props;
   const errors = diagnostics?.filter((d) => d.severity === "error").length ?? 0;
   return (
-    <header className="topbar">
+    <header className="topbar on-beam">
       <div className="topbar-side">
         <Mark />
         <h1 className="hidden-text">Texo Flow Studio</h1>
@@ -148,7 +148,7 @@ export function TopBar(props: TopBarProps) {
         )}
         {flow !== null && !creating && (
           <Button
-            kind={quiet || dirty ? "plain" : "primary"}
+            kind={quiet || dirty ? "plain" : "run"}
             className="topbar-run"
             onClick={onRun}
             disabled={running || dirty || errors > 0 || diagnostics === null}
@@ -165,6 +165,7 @@ export function TopBar(props: TopBarProps) {
           </Button>
         )}
       </div>
+      <Stitch />
     </header>
   );
 }
@@ -190,6 +191,15 @@ export function ThemeSwitch() {
   const [theme, setTheme] = useTheme();
   return (
     <Segments<Theme> label="Theme" options={THEMES} value={theme} onChange={setTheme} iconsOnly />
+  );
+}
+
+/** Saffron topstitching along the edge of the beam, as on indigo denim. */
+function Stitch() {
+  return (
+    <svg className="stitch" aria-hidden width="100%" height="2">
+      <path d="M4 1H10000" />
+    </svg>
   );
 }
 

@@ -1,13 +1,13 @@
 import { Cpu, PanelLeftClose, Plus, Wrench } from "lucide-react";
-import { type CSSProperties, type DragEvent, useState } from "react";
+import { type DragEvent, useState } from "react";
 
 import { DRAG_TYPE, type Dropped } from "../canvas/Canvas";
 import { plural } from "../lib/format";
 import { readable } from "../lib/graph";
 import type { Agent, NodeType, Template } from "../lib/types";
 import { FAMILIES, type Family, KIND_LIST } from "../nodes/kinds";
-import { dye } from "../theme/tokens";
-import { Button, Chip, Empty, ICON, IconButton, SearchField, Tabs } from "../ui";
+import { KindIcon } from "../nodes/KindIcon";
+import { Button, Chip, Empty, ICON, IconButton, Monogram, SearchField, Tabs } from "../ui";
 
 type Tab = "agents" | "steps" | "templates";
 const TABS: { value: Tab; label: string }[] = [
@@ -158,13 +158,13 @@ function AgentEntry({ agent: { id, spec }, selected, draggable, onSelect }: Agen
   return (
     <button
       type="button"
-      className="entry"
+      className="entry entry-agent"
       aria-pressed={selected}
       onClick={onSelect}
       draggable={draggable}
       onDragStart={draggable ? carry({ agent: id }) : undefined}
     >
-      <span className="entry-stripe" style={{ "--dye": dye(color) } as CSSProperties} />
+      <Monogram name={spec?.name ?? readable(id)} color={color} />
       <span className="entry-title">{spec?.name ?? readable(id)}</span>
       <span className="entry-about">
         {spec?.description ?? "This file has a problem. Select it to see what."}
@@ -198,7 +198,7 @@ function StepKinds({ editing }: { editing: LibraryEditing | null }) {
               draggable={draggable}
               onDragStart={draggable ? carry({ kind: type }) : undefined}
             >
-              <kind.icon size={ICON} aria-hidden />
+              <KindIcon type={type} />
               <span className="entry-title">{kind.label}</span>
               {addable ? (
                 <IconButton

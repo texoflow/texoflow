@@ -14,7 +14,7 @@ import {
 } from "../lib/graph";
 import { insideOf, pathOf } from "../lib/scope";
 import type { FlowSpec, NodeSpec, Run } from "../lib/types";
-import { KINDS } from "../nodes/kinds";
+import { KindIcon } from "../nodes/KindIcon";
 import { detail, Selvedge } from "../nodes/StepCard";
 import { ICON, Status } from "../ui";
 import { AddStep } from "./AddStep";
@@ -129,7 +129,6 @@ function Row(props: StepsProps & { id: string; node: NodeSpec; number: string })
   const { repeated } = props;
   const path = pathOf(parent, id);
   const open = path === selected;
-  const Icon = KINDS[node.type].icon;
   const Mark = open ? ChevronDown : ChevronRight;
   const inside = insideOf(node);
   const title = titleOf(id, node, agents);
@@ -158,7 +157,7 @@ function Row(props: StepsProps & { id: string; node: NodeSpec; number: string })
         >
           <Selvedge dyes={dyesOf(node, agents)} />
           <span className="row-number">{number}</span>
-          <Icon size={ICON} aria-hidden />
+          <KindIcon type={node.type} />
           <span>
             <span className="row-title">{title}</span>
             <span className="entry-about">

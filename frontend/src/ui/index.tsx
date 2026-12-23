@@ -34,7 +34,8 @@ export const ICON = 16;
 // ------------------------------------------------------------------ buttons
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  kind?: "plain" | "primary" | "quiet";
+  /** "run" is only for the button that starts a run. */
+  kind?: "plain" | "primary" | "quiet" | "run";
   ref?: Ref<HTMLButtonElement>;
 }
 

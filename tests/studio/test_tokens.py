@@ -20,10 +20,20 @@ TOKENS = {
     )
 }
 PAPERS = ["ground", "surface", "surface-quiet", "surface-hover"]
+CLOTH = ["cloth", "weave"]
+BEAM = ["beam", "beam-surface", "beam-hover"]
 THREADS = [f"thread-{name}" for name in (*THREAD_COLOURS, "undyed")]
 
 TEXT = [
-    *((ink, paper) for ink in ("ink", "ink-muted") for paper in PAPERS),
+    *((ink, paper) for ink in ("ink", "ink-muted") for paper in (*PAPERS, *CLOTH)),
+    *((ink, paper) for ink in ("beam-ink", "beam-ink-muted") for paper in BEAM),
+    *(("beam", accent) for accent in ("beam-accent", "beam-accent-strong")),
+    ("beam-ink", "beam-madder-soft"),
+    ("on-run", "run"),
+    ("on-run", "run-strong"),
+    # An icon on its disc, and a saffron or red word on the canvas.
+    ("indigo", "indigo-soft"),
+    ("ink-muted", "surface-hover"),
     *((ink, "surface") for ink in ("indigo", "saffron-text", "madder", "weld")),
     *((ink, "indigo-soft") for ink in ("ink", "ink-muted")),
     ("ink", "madder-soft"),
@@ -35,9 +45,14 @@ TEXT = [
     ("surface", "ink-muted"),
 ]
 GRAPHICS = [
-    (mark, paper)
-    for mark in ("line-strong", "indigo", "saffron", "madder", "weld", *THREADS)
-    for paper in ("ground", "surface")
+    *(
+        (mark, paper)
+        for mark in ("line-strong", "indigo", "saffron", "madder", "weld", *THREADS)
+        for paper in ("ground", "surface", *CLOTH)
+    ),
+    # On the beam, where the controls use its own colours.
+    *((f"beam-{mark}", "beam") for mark in ("line-strong", "accent", "weld", "madder", "saffron")),
+    ("run", "beam"),
 ]
 
 

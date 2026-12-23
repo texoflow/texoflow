@@ -49,7 +49,7 @@ import { WARP_GAP } from "../theme/tokens";
 import { StepCard } from "../nodes/StepCard";
 import { ICON, IconButton, statusWord } from "../ui";
 import { Thread } from "./Thread";
-import { Warp } from "./Warp";
+import { type Piece, Warp } from "./Warp";
 
 type StepNode = Node<
   {
@@ -343,7 +343,7 @@ function Cloth({ flow, spec, agents, run, selected, agent, onSelect, onOpen, edi
           onSelect(null);
         }}
       >
-        <MovingWarp />
+        <MovingWarp cloth={clothOf(spec, placed)} />
       </ReactFlow>
       <Controls onWhole={showAll} onZoom={keep} />
       {editing && Object.values(spec.nodes).every((node) => node.type === "input") && (
@@ -462,6 +462,10 @@ function ThreadLine(props: EdgeProps<ThreadEdge>) {
   return (
     <Thread
       path={path}
+      ends={[
+        { x: props.sourceX, y: props.sourceY },
+        { x: props.targetX, y: props.targetY },
+      ]}
       color={props.data?.color}
       state={props.data?.state ?? "still"}
       selected={props.selected ?? false}
@@ -469,14 +473,37 @@ function ThreadLine(props: EdgeProps<ThreadEdge>) {
   );
 }
 
-/** The warp moves and scales with the canvas. */
-function MovingWarp() {
-  const { x, zoom } = useViewport();
-  return <Warp x={x} zoom={zoom} />;
+/** The loom moves and scales with the canvas. */
+function MovingWarp({ cloth }: { cloth: Piece | null }) {
+  const { x, y, zoom } = useViewport();
+  return <Warp x={x} y={y} zoom={zoom} cloth={cloth} />;
+}
+
+/** The cloth reaches two warp threads past the outermost steps, and ends on a thread. */
+function clothOf(spec: FlowSpec, placed: Map<string, Point>): Piece | null {
+  const steps = [...placed].map(([id, at]) => ({
+    ...at,
+    ...sizeOf(spec.nodes[id] ?? { type: "input" }),
+  }));
+  if (steps.length === 0) {
+    return null;
+  }
+  const down = (value: number) => (Math.floor(value / WARP_GAP) - 2) * WARP_GAP;
+  const up = (value: number) => (Math.ceil(value / WARP_GAP) + 2) * WARP_GAP;
+  const x = down(Math.min(...steps.map((step) => step.x)));
+  const y = down(Math.min(...steps.map((step) => step.y)));
+  return {
+    x,
+    y,
+    width: up(Math.max(...steps.map((step) => step.x + step.width))) - x,
+    height: up(Math.max(...steps.map((step) => step.y + step.height))) - y,
+  };
 }
 
 function Controls({ onWhole, onZoom }: { onWhole: () => void; onZoom: () => void }) {
-  const { zoomIn, zoomOut } = useReactFlow();
+  const { zoomIn, zoomOut, zoomTo } = useReactFlow();
+  const { zoom } = useViewport();
+  const percent = `${String(Math.round(zoom * 100))}%`;
   return (
     <div className="canvas-controls" role="group" aria-label="Zoom">
       <IconButton
@@ -488,6 +515,18 @@ function Controls({ onWhole, onZoom }: { onWhole: () => void; onZoom: () => void
       >
         <ZoomOut size={ICON} aria-hidden />
       </IconButton>
+      <button
+        type="button"
+        className="button canvas-zoom"
+        aria-label={`Zoom is ${percent}. Set it to 100%`}
+        title="Set the zoom to 100%"
+        onClick={() => {
+          onZoom();
+          void zoomTo(1);
+        }}
+      >
+        {percent}
+      </button>
       <IconButton
         label="Zoom in"
         onClick={() => {

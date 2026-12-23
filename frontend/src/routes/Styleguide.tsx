@@ -8,6 +8,8 @@ import { type CSSProperties, useState } from "react";
 import { Thread } from "../canvas/Thread";
 import type { EdgeState } from "../lib/graph";
 import type { Agent, AgentSpec, NodeSpec, RunStatus, StepStatus } from "../lib/types";
+import { KindIcon } from "../nodes/KindIcon";
+import { FAMILIES, KINDS } from "../nodes/kinds";
 import { StepCard } from "../nodes/StepCard";
 import { Mark, ThemeSwitch } from "../panels/TopBar";
 import { THREADS } from "../theme/tokens";
@@ -31,12 +33,14 @@ import {
 
 const COLOURS = [
   "ground",
+  "warp",
+  "cloth",
+  "weave",
   "surface",
   "surface-quiet",
   "surface-hover",
   "line",
   "line-strong",
-  "warp",
   "ink",
   "ink-muted",
   "indigo",
@@ -50,6 +54,10 @@ const COLOURS = [
   "madder-soft",
   "weld",
   "weld-soft",
+  "run",
+  "beam",
+  "beam-surface",
+  "beam-accent",
 ];
 const SIZES = ["28", "20", "16", "14", "12"];
 const STEP_STATES: StepStatus[] = [
@@ -165,10 +173,11 @@ function Controls({ theme }: { theme: "light" | "dark" }) {
       <section>
         <h2>Buttons and switches</h2>
         <div className="guide-row">
-          <Button kind="primary">
+          <Button kind="run">
             <Play size={ICON} aria-hidden />
             Run
           </Button>
+          <Button kind="primary">Approve</Button>
           <Button>Reject</Button>
           <Button kind="quiet">Cancel</Button>
           <IconButton label="Settings">
@@ -281,6 +290,14 @@ function Pieces() {
               <Monogram key={name} name={name} color={name} />
             ))}
           </div>
+          <div className="guide-row">
+            {(["tool", "llm", "agent", "human_approval"] as const).map((type) => (
+              <span key={type} className="guide-row">
+                <KindIcon type={type} />
+                {FAMILIES[KINDS[type].family].label}
+              </span>
+            ))}
+          </div>
         </div>
       </section>
       <section>
@@ -312,8 +329,16 @@ function Pieces() {
         <h2>Threads</h2>
         <svg className="guide-threads" role="img" aria-label="The four states of a thread">
           {THREAD_STATES.map(([state, words], index) => (
-            <g key={state} transform={`translate(0 ${String(index * 32 + 4)})`}>
-              <Thread path="M4 4C90 4 90 20 176 20" color="teal" state={state} />
+            <g key={state} transform={`translate(0 ${String(index * 32 + 6)})`}>
+              <Thread
+                path="M8 4C90 4 90 20 172 20"
+                ends={[
+                  { x: 8, y: 4 },
+                  { x: 172, y: 20 },
+                ]}
+                color="teal"
+                state={state}
+              />
               <text x="192" y="24">
                 {words}
               </text>

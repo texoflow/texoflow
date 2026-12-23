@@ -40,6 +40,17 @@
   background: var(--surface-quiet);
 }
 
+.button-run {
+  border-color: var(--run);
+  background: var(--run);
+  color: var(--on-run);
+  font-weight: var(--weight-strong);
+}
+
+.button-run:hover:not(:disabled) {
+  background: var(--run-strong);
+}
+
 .button-quiet {
   border-color: transparent;
   background: transparent;
@@ -298,8 +309,8 @@ input[type="checkbox"]:disabled {
   max-width: 100%;
   min-height: 20px;
   padding: 0 6px;
-  border: 1px solid var(--line);
   border-radius: var(--radius-chip);
+  background: var(--surface-hover);
   color: var(--ink-muted);
   font-size: var(--text-12);
   white-space: nowrap;
@@ -350,12 +361,12 @@ input[type="checkbox"]:disabled {
   display: inline-grid;
   flex: none;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-chip);
+  width: 32px;
+  height: 32px;
+  border-radius: calc(var(--radius-chip) + 2px);
   background: var(--dye);
   color: var(--surface);
-  font-size: var(--text-12);
+  font-size: var(--text-14);
   font-weight: var(--weight-strong);
 }
 

@@ -7,11 +7,15 @@
 
   /* The loom: bare ground, the cloth woven where the workflow is, and the threads of both.
      Light is washed celadon cotton; dark is the green-black of an indigo vat. */
-  --ground: light-dark(#dfe7e3, #0c171b);
-  --cloth: light-dark(#d9e3de, #0e1b20);
-  --warp: light-dark(#cbd7d1, #1a2a31);
+  --ground: light-dark(#d5dfda, #0c171b);
+  --cloth: light-dark(#e1eae5, #122227);
+  --warp: light-dark(#c3d0c9, #1a2a31);
   --weave: light-dark(#ebf1ee, #172930);
   --cloth-edge: light-dark(#a9bab2, #35505a);
+
+  /* A step: a label sewn onto the cloth, lighter than what it lies on in both themes. */
+  --label: light-dark(#ffffff, #21353e);
+  --label-quiet: light-dark(#e6eeea, #2c444e);
 
   /* Surfaces */
   --surface: light-dark(#ffffff, #18282f);
@@ -25,26 +29,31 @@
   --ink-muted: light-dark(#4b5c56, #a0b4b6);
 
   /* The beam: the bar the threads hang from, dyed deep indigo in both themes. */
-  --beam: light-dark(#182850, #0a1216);
-  --beam-surface: light-dark(#23376b, #152329);
-  --beam-hover: light-dark(#2e457f, #22373f);
-  --beam-line: light-dark(#40578f, #2c444e);
-  --beam-line-strong: light-dark(#8496c8, #708a94);
-  --beam-ink: light-dark(#f3f6fb, #e7efec);
-  --beam-ink-muted: light-dark(#b9c5e2, #a0b4b6);
-  --beam-accent: light-dark(#b4c6ff, #95b0f8);
-  --beam-accent-strong: light-dark(#d3deff, #b0c4fb);
+  --beam: light-dark(#182850, #131f42);
+  --beam-surface: light-dark(#23376b, #1d2c57);
+  --beam-hover: light-dark(#2e457f, #283a6c);
+  --beam-line: light-dark(#40578f, #33477a);
+  --beam-line-strong: light-dark(#8496c8, #7c8fc0);
+  --beam-ink: light-dark(#f3f6fb, #e9eefa);
+  --beam-ink-muted: light-dark(#b9c5e2, #b3c0de);
+  --beam-accent: light-dark(#b4c6ff, #a9bdfb);
+  --beam-accent-strong: light-dark(#d3deff, #c6d4ff);
   --beam-weld: light-dark(#9ad8a0, #8fcb93);
   --beam-madder: light-dark(#ffb0b3, #f38d92);
-  --beam-madder-soft: light-dark(#5b2a48, #45282f);
+  --beam-madder-soft: light-dark(#5b2a48, #5b2a48);
   --beam-saffron: light-dark(#f2c14e, #eeb840);
+  /* The topstitching on it, quieter than the saffron that means something is running. */
+  --stitch: light-dark(#d3a340, #a98738);
 
   /* Meaning */
   --indigo: light-dark(#27479e, #95b0f8);
   --indigo-strong: light-dark(#1c3580, #b0c4fb);
   --indigo-soft: light-dark(#e0e8f8, #21345a);
   --on-indigo: light-dark(#ffffff, #0c1a30);
+  --indigo-mid: light-dark(#6f87cd, #6280c4);
   --saffron: light-dark(#a56a00, #eeb840);
+  /* The thread that a bright length travels along. */
+  --saffron-deep: light-dark(#a56a00, #94701a);
   --saffron-text: light-dark(#7c5200, #eeb840);
   --saffron-soft: light-dark(#fbefcf, #3a301a);
   --madder: light-dark(#b32b3a, #f38d92);

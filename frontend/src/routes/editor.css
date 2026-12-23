@@ -53,6 +53,11 @@
   }
 }
 
+/* Pages lie on the loom like the workflow does; the canvas draws its own, which moves with it. */
+.middle:has(> .canvas) > .warp {
+  display: none;
+}
+
 .middle {
   position: relative;
   grid-column: 2;
@@ -79,43 +84,61 @@
   right: var(--space-4);
 }
 
-.welcome {
+/* A page is a length of plain cloth hanging on the loom, with its woven edges. No warp thread
+   runs through its words. */
+.welcome,
+.outline-page {
   position: relative;
-  isolation: isolate;
+  border: solid var(--cloth-edge);
+  border-width: 0 1px;
+}
+
+.welcome::before,
+.outline-page::before {
+  position: absolute;
+  inset: 0 3px;
+  border: dashed var(--cloth-edge);
+  border-width: 0 3px;
+  pointer-events: none;
+  content: "";
+}
+
+.welcome {
   display: grid;
   align-content: center;
   gap: var(--space-4);
-  max-width: 520px;
-  min-height: 100%;
+  width: min(568px, 100%);
   margin: 0 auto;
-  padding: var(--space-5);
+  padding: var(--space-6) var(--space-7);
+  background: var(--surface);
 }
 
-/* The warp stops around the words, so no line runs through them. */
-.welcome::before {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: var(--ground);
-  content: "";
+.welcome-wide {
+  gap: var(--space-5);
+  width: min(840px, 100%);
 }
 
 .welcome h2 {
   font-size: var(--text-28);
 }
 
-.welcome-templates {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-node);
-  background: var(--surface);
+.welcome-choose {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-5);
+}
+
+.welcome-choose h3 {
+  margin-bottom: var(--space-1);
 }
 
 .welcome-templates > li {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  padding: var(--space-3) var(--space-4);
+  gap: var(--space-4) var(--space-5);
+  padding: var(--space-3) 0;
 }
 
 .welcome-templates > li + li {
@@ -124,7 +147,6 @@
 
 .welcome-templates h3 {
   font-size: var(--text-14);
-  font-weight: var(--weight-medium);
   line-height: var(--leading);
 }
 
@@ -152,18 +174,51 @@
   box-shadow: var(--lift);
 }
 
-.welcome-blank {
-  padding-bottom: var(--space-5);
-  border-bottom: 1px solid var(--line);
+/* One button sits beside the words, so the notice covers less of the workflow. */
+.edit-notices .notice-body:has(> .actions > :only-child) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-4);
 }
 
-.welcome-blank .field {
+.edit-notices .actions:has(> :only-child) {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+
+.welcome .field {
   max-width: 360px;
 }
 
-/* The welcome page and the wizard scroll when the window is short. */
+/* The welcome page and the wizard scroll when the window is short, and the loom with them. */
 .middle:has(> .welcome) {
+  display: grid;
+  grid-template: auto / minmax(0, 1fr);
   overflow-y: auto;
+}
+
+.middle:has(> .welcome) > .warp {
+  position: relative;
+  height: 100%;
+}
+
+.middle > .welcome,
+.middle:has(> .welcome) > .warp {
+  grid-area: 1 / 1;
+}
+
+@media (max-width: 899px) {
+  .welcome {
+    padding: var(--space-7) var(--space-5) var(--space-5);
+  }
+
+  .welcome-templates > li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .welcome-templates .sketch {
+    grid-column: 1 / -1;
+  }
 }
 
 /* ------------------------------------------------------------------ wizard */
@@ -214,10 +269,13 @@
 .wizard-pick {
   display: grid;
   gap: var(--space-2);
-  padding: var(--space-4);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-node);
-  background: var(--surface);
+  padding: var(--space-4) 0;
+  border: solid var(--line);
+  border-width: 1px 0;
+}
+
+.wizard-pick .sketch {
+  margin-bottom: var(--space-2);
 }
 
 .wizard-pick .actions {

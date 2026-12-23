@@ -7,10 +7,12 @@ import { plural } from "../lib/format";
 import {
   agentOf,
   type Agents,
+  dyesInside,
   dyesOf,
   isRecord,
   names,
   readable,
+  type Severity,
   text,
   titleOf,
 } from "../lib/graph";
@@ -29,8 +31,8 @@ interface StepProps {
   related?: boolean;
   /** Set once there is a run on screen. */
   status?: StepStatus | undefined;
-  /** The file has an error in this step. */
-  broken?: boolean;
+  /** What the checks of the file found in this step. */
+  problem?: Severity | undefined;
 }
 
 const colour = (value: string | undefined) => ({ "--dye": dye(value) }) as CSSProperties;
@@ -49,32 +51,43 @@ export function StepCard(props: StepProps) {
   }
 }
 
-function look(kind: string, { selected, related, status, broken }: StepProps): string {
+function look(kind: string, { selected, related, status, problem }: StepProps): string {
   return [
     "step",
     kind,
     selected ? "step-selected" : "",
     related ? "step-related" : "",
     status === "running" || status === "pending" ? "step-running" : "",
-    status === "failed" || broken ? "step-failed" : "",
+    status === "failed" || problem === "error" ? "step-failed" : "",
   ].join(" ");
 }
 
 /** How the step is doing: in the run on screen, or in the file. */
-function State({ status, broken }: StepProps) {
-  if (broken) {
-    return <Status value="failed" word="Error" />;
-  }
-  return status ? <Status value={status} /> : null;
+function State({ status, problem }: StepProps) {
+  const value = problem === "error" ? problem : (status ?? problem);
+  return value ? <Status value={value} /> : null;
 }
 
+/** The woven edge of a step that has agents: a block of colour for each. */
 export function Selvedge({ dyes }: { dyes: (string | undefined)[] }) {
+  if (dyes.length === 0) {
+    return null;
+  }
   return (
     <span className="selvedge" aria-hidden>
       {dyes.map((value, index) => (
         <span key={index} style={colour(value)} />
       ))}
     </span>
+  );
+}
+
+/** How a step looks in a list: an agent by its monogram, as on its card, others by their icon. */
+export function StepMark({ id, node, agents }: Pick<StepProps, "id" | "node" | "agents">) {
+  return node.type === "agent" ? (
+    <Monogram name={titleOf(id, node, agents)} color={agentOf(node, agents).color} />
+  ) : (
+    <KindIcon type={node.type} />
   );
 }
 
@@ -148,16 +161,22 @@ function ApprovalCard(props: StepProps) {
 }
 
 function StepPill(props: StepProps) {
-  const { id, node, agents, status, broken } = props;
+  const { id, node, agents, status, problem } = props;
   return (
     <div className={look("pill", props)}>
       <KindIcon type={node.type} />
       <span className="pill-text">
         <span className="step-title">{titleOf(id, node, agents)}</span>
-        {status || broken ? (
+        {(status ?? problem) ? (
           <State {...props} />
         ) : (
-          <span className="pill-kind">{short(node)}</span>
+          <span className="pill-kind">
+            {/* A loop is a fixed step, but the agents inside it are not: their threads show. */}
+            {dyesInside(node, agents).map((value, index) => (
+              <span key={index} className="dot" style={colour(value)} />
+            ))}
+            {short(node)}
+          </span>
         )}
       </span>
     </div>

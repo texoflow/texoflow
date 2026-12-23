@@ -26,6 +26,8 @@ def test_a_step_kind_dragged_onto_the_canvas(open_studio: Open, studio_root: Pat
     kind.drag_to(page.get_by_role("region", name="Canvas"), target_position={"x": 300, "y": 600})
     expect(step(page, "Reshape")).to_be_visible()
     said(page, "Added Reshape.")
+    # Nothing leads to it yet: the checks say so, and the step itself does too.
+    expect(step(page, "Reshape, Transform, warning")).to_contain_text("Warning")
     # The new step is chosen, so its settings are open beside the canvas.
     expect(page.get_by_role("heading", name="Reshape")).to_be_visible()
 

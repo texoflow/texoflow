@@ -6,13 +6,15 @@
 /* An empty workflow says what to do next, below the Start step. */
 .canvas-hint {
   position: absolute;
-  top: calc(50% + var(--space-7));
-  right: 0;
-  left: 0;
-  margin: 0;
+  top: 50%;
+  left: 50%;
+  width: max-content;
+  max-width: 100%;
+  margin: var(--space-3) 0 0;
   color: var(--ink-muted);
   font-size: var(--text-14);
   text-align: center;
+  transform: translateX(-50%);
   pointer-events: none;
 }
 
@@ -103,15 +105,17 @@
   stroke-width: 3;
 }
 
-.canvas .react-flow__edge:focus-visible .thread-hit {
-  stroke: var(--indigo);
-  stroke-opacity: 0.25;
-}
-
 .thread-hit {
   fill: none;
   stroke: transparent;
   stroke-width: 16;
+}
+
+/* The thread that Delete would remove lies in an indigo band. */
+.canvas .react-flow__edge:focus-visible .thread-hit,
+.canvas .react-flow__edge.selected .thread-hit {
+  stroke: var(--indigo);
+  stroke-width: 9;
 }
 
 .canvas-editable .react-flow__edge {
@@ -137,6 +141,50 @@
 
 .cloth {
   fill: var(--cloth);
+}
+
+/* A workflow as a swatch of cloth (Sketch.tsx). */
+.sketch {
+  display: block;
+  flex: none;
+  max-width: 100%;
+}
+
+.sketch-cloth {
+  fill: var(--cloth);
+}
+
+/* Each step stands clear of the threads and of the patch it lies on. */
+.sketch-agent {
+  fill: var(--dye);
+  stroke: var(--weave);
+  stroke-width: 1.5;
+}
+
+.sketch-stitch {
+  stroke: var(--surface);
+  stroke-width: 1.5;
+  stroke-dasharray: 2 2;
+  opacity: 0.65;
+}
+
+.sketch-fixed {
+  fill: var(--label);
+  stroke: var(--thread-undyed);
+  stroke-width: 1.5;
+}
+
+.sketch-model {
+  fill: var(--indigo-soft);
+  stroke: var(--indigo);
+  stroke-width: 1.5;
+}
+
+.sketch-person {
+  fill: var(--saffron-soft);
+  stroke: var(--saffron);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 2;
 }
 
 .weave {
@@ -191,7 +239,7 @@
 }
 
 .thread-live {
-  stroke: var(--saffron);
+  stroke: var(--saffron-deep);
   stroke-width: 5;
 }
 

@@ -1,7 +1,21 @@
 import { CARD, GAP, PILL, WARP_GAP } from "../theme/tokens";
-import type { Agent, Edge, Flow, FlowSpec, Json, NodeSpec, Run, StepStatus } from "./types";
+import { insideOf } from "./scope";
+import type {
+  Agent,
+  AgentSpec,
+  Diagnostic,
+  Edge,
+  Flow,
+  FlowSpec,
+  Json,
+  NodeSpec,
+  Run,
+  StepStatus,
+} from "./types";
 
 export type Agents = ReadonlyMap<string, Agent>;
+/** All that is needed to know an agent's colour. */
+export type Dyes = Pick<ReadonlyMap<string, { spec: Pick<AgentSpec, "color"> | null }>, "get">;
 
 /** `billing_agent` reads as "Billing agent". */
 export function readable(id: string): string {
@@ -31,7 +45,7 @@ export function agentOf(node: NodeSpec, agents: Agents) {
       description: spec?.description ?? "This agent is not in the library.",
       model: spec?.model,
       tools: node.tools === undefined ? (spec?.tools ?? []) : names(node.tools),
-      color: spec?.color ?? (spec ? "indigo" : undefined),
+      color: colourOf(value, agents),
     };
   }
   const inline = isRecord(value) ? value : {};
@@ -40,8 +54,17 @@ export function agentOf(node: NodeSpec, agents: Agents) {
     description: text(inline.description),
     model: text(inline.model),
     tools: names(node.tools ?? inline.tools),
-    color: text(inline.color) || "indigo",
+    color: colourOf(value, agents),
   };
+}
+
+/** Undefined for an agent that is not in the library. */
+function colourOf(agent: Json | undefined, agents: Dyes): string | undefined {
+  if (typeof agent === "string") {
+    const spec = agents.get(agent)?.spec;
+    return spec ? (spec.color ?? "indigo") : undefined;
+  }
+  return (isRecord(agent) && text(agent.color)) || "indigo";
 }
 
 /** A step's name on the canvas and in lists. The step a "for each" repeats has no name. */
@@ -53,17 +76,19 @@ export function titleOf(id: string, node: NodeSpec, agents: Agents): string {
 }
 
 /** The colours of the threads a step works with; empty for steps without an agent. */
-export function dyesOf(node: NodeSpec, agents: Agents): (string | undefined)[] {
+export function dyesOf(node: NodeSpec, agents: Dyes): (string | undefined)[] {
   if (node.type === "agent") {
-    return [agentOf(node, agents).color];
+    return [colourOf(node.agent, agents)];
   }
-  if (node.type === "router") {
-    return names(node.agents).map((id) => {
-      const spec = agents.get(id)?.spec;
-      return spec ? (spec.color ?? "indigo") : undefined;
-    });
-  }
-  return [];
+  return node.type === "router" ? names(node.agents).map((id) => colourOf(id, agents)) : [];
+}
+
+/** The colours of the agents at work inside a loop or a "for each", however deep. */
+export function dyesInside(node: NodeSpec, agents: Dyes): (string | undefined)[] {
+  return Object.values(insideOf(node)?.nodes ?? {}).flatMap((step) => [
+    ...dyesOf(step, agents),
+    ...dyesInside(step, agents),
+  ]);
 }
 
 /** Step ids in an order where every step comes after the ones it waits for. */
@@ -106,31 +131,52 @@ export interface Point {
   y: number;
 }
 
+/** A piece of cloth on the loom, in canvas coordinates. */
+export type Piece = Point & { width: number; height: number };
+
+/**
+ * The cloth under the steps. It reaches one warp thread past them on the left and right and two
+ * above and below, and ends on a thread.
+ */
+export function clothOf(spec: FlowSpec, placed: Map<string, Point>): Piece | null {
+  const steps = [...placed].map(([id, at]) => ({
+    ...at,
+    ...sizeOf(spec.nodes[id] ?? { type: "input" }),
+  }));
+  if (steps.length === 0) {
+    return null;
+  }
+  const down = (value: number, past: number) => (Math.floor(value / WARP_GAP) - past) * WARP_GAP;
+  const up = (value: number, past: number) => (Math.ceil(value / WARP_GAP) + past) * WARP_GAP;
+  const x = down(Math.min(...steps.map((step) => step.x)), 1);
+  const y = down(Math.min(...steps.map((step) => step.y)), 2);
+  return {
+    x,
+    y,
+    width: up(Math.max(...steps.map((step) => step.x + step.width)), 1) - x,
+    height: up(Math.max(...steps.map((step) => step.y + step.height)), 2) - y,
+  };
+}
+
 /** Below this, 14 px text on a step is too small to read. */
 const READABLE = 0.82;
-const EDGE = 16;
+const EDGE = 12;
 
-/** Where to look: everything if it stays readable, otherwise from the first step on. */
+/** Where to look: the whole cloth if it stays readable, otherwise from its first edge on. */
 export function frame(
   spec: FlowSpec,
   placed: Map<string, Point>,
   screen: { width: number; height: number },
   whole: boolean,
 ): Point & { zoom: number } {
-  const boxes = [...placed].map(([id, at]) => ({
-    ...at,
-    ...sizeOf(spec.nodes[id] ?? { type: "input" }),
-  }));
-  const left = Math.min(...boxes.map((b) => b.x));
-  const top = Math.min(...boxes.map((b) => b.y));
-  const width = Math.max(...boxes.map((b) => b.x + b.width)) - left;
-  const height = Math.max(...boxes.map((b) => b.y + b.height)) - top;
+  const cloth = clothOf(spec, placed) ?? { x: 0, y: 0, width: 1, height: 1 };
+  const { width, height } = cloth;
   const fit = Math.min((screen.width - 2 * EDGE) / width, (screen.height - 2 * EDGE) / height, 1);
   const zoom = Math.max(fit, whole ? 0.25 : READABLE);
   const centred = (room: number, size: number) => Math.max(EDGE, (room - size * zoom) / 2);
   return {
-    x: centred(screen.width, width) - left * zoom,
-    y: centred(screen.height, height) - top * zoom,
+    x: centred(screen.width, width) - cloth.x * zoom,
+    y: centred(screen.height, height) - cloth.y * zoom,
     zoom,
   };
 }
@@ -150,16 +196,21 @@ export function slide(
   };
 }
 
-/** Saved positions, and a left-to-right arrangement for steps that have none. */
-export function place(spec: FlowSpec, saved: Record<string, Point>): Map<string, Point> {
+/** The steps left to right: each column comes after the ones it waits for. */
+export function columnsOf(spec: Pick<FlowSpec, "nodes" | "edges">): string[][] {
   const depth = depths(spec.nodes, spec.edges ?? []);
   const columns: string[][] = [];
   for (const id of inOrder(spec.nodes, spec.edges)) {
     (columns[depth.get(id) ?? 0] ??= []).push(id);
   }
+  return columns;
+}
+
+/** Saved positions, and a left-to-right arrangement for steps that have none. */
+export function place(spec: FlowSpec, saved: Record<string, Point>): Map<string, Point> {
   const placed = new Map<string, Point>();
   let x = 0;
-  for (const column of columns) {
+  for (const column of columnsOf(spec)) {
     const sizes = column.map((id) => sizeOf(spec.nodes[id] ?? { type: "input" }));
     const width = Math.max(...sizes.map((s) => s.width));
     const height = sizes.reduce((sum, s) => sum + s.height + GAP.y, -GAP.y);
@@ -200,12 +251,21 @@ export function neighbour(
   return joined.sort((a, b) => far(a) - far(b))[0] ?? null;
 }
 
-/** The steps with an error in the file, by path. An error inside a loop counts for the loop too. */
-export function brokenSteps(flow: Flow): Set<string> {
-  const found = new Set<string>();
+export type Severity = Diagnostic["severity"];
+
+/**
+ * The worst problem of each step that has one, by path. One inside a loop counts for the loop too.
+ */
+export function stepProblems(flow: Flow): Map<string, Severity> {
+  const found = new Map<string, Severity>();
   for (const { severity, node } of flow.diagnostics) {
-    const parts = severity === "error" && node !== null ? node.split(".") : [];
-    parts.forEach((_, index) => found.add(parts.slice(0, index + 1).join(".")));
+    const parts = node?.split(".") ?? [];
+    parts.forEach((_, index) => {
+      const path = parts.slice(0, index + 1).join(".");
+      if (found.get(path) !== "error") {
+        found.set(path, severity);
+      }
+    });
   }
   return found;
 }

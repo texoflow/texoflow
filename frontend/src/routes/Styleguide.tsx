@@ -2,16 +2,17 @@ import "../canvas/canvas.css";
 import "../panels/panels.css";
 import "./styleguide.css";
 
-import { Cpu, Play, Plus, Settings } from "lucide-react";
+import { Cpu, Play, Plus, Save, Settings } from "lucide-react";
 import { type CSSProperties, useState } from "react";
 
 import { Thread } from "../canvas/Thread";
+import { Warp } from "../canvas/Warp";
 import type { EdgeState } from "../lib/graph";
 import type { Agent, AgentSpec, NodeSpec, RunStatus, StepStatus } from "../lib/types";
 import { KindIcon } from "../nodes/KindIcon";
 import { FAMILIES, KINDS } from "../nodes/kinds";
 import { StepCard } from "../nodes/StepCard";
-import { Mark, ThemeSwitch } from "../panels/TopBar";
+import { Mark, Stitch, ThemeSwitch } from "../panels/TopBar";
 import { THREADS } from "../theme/tokens";
 import {
   Button,
@@ -36,6 +37,8 @@ const COLOURS = [
   "warp",
   "cloth",
   "weave",
+  "label",
+  "label-quiet",
   "surface",
   "surface-quiet",
   "surface-hover",
@@ -104,6 +107,9 @@ const NODES: [string, NodeSpec, StepStatus | undefined][] = [
   ["look_up", { type: "tool", tool: "tools.stock:look_up" }, undefined],
 ];
 
+/** Two warp threads around the steps, in the style guide's own bit of cloth. */
+const SWATCH = { x: 24, y: 24, width: 504, height: 480 };
+
 /** Every base component in light and dark, side by side. */
 export function Styleguide() {
   return (
@@ -170,6 +176,26 @@ function Controls({ theme }: { theme: "light" | "dark" }) {
   const [tab, setTab] = useState("agents");
   return (
     <>
+      <section>
+        <h2>The beam</h2>
+        <div className="guide-beam on-beam">
+          <Mark />
+          <span className="wordmark">Texo Flow</span>
+          <Button disabled>
+            <Save size={ICON} aria-hidden />
+            Saved
+          </Button>
+          <Button kind="primary">
+            <Save size={ICON} aria-hidden />
+            Save
+          </Button>
+          <Button kind="run">
+            <Play size={ICON} aria-hidden />
+            Run
+          </Button>
+          <Stitch />
+        </div>
+      </section>
       <section>
         <h2>Buttons and switches</h2>
         <div className="guide-row">
@@ -280,7 +306,7 @@ function Pieces() {
         <h2>Statuses, chips and monograms</h2>
         <div className="guide-surface">
           <div className="guide-row">
-            {[...STEP_STATES, ...RUN_STATES].map((status) => (
+            {[...STEP_STATES, ...RUN_STATES, "error" as const, "warning" as const].map((status) => (
               <Status key={status} value={status} />
             ))}
           </div>
@@ -310,8 +336,9 @@ function Pieces() {
         />
       </section>
       <section>
-        <h2>Steps</h2>
-        <div className="guide-row">
+        <h2>Steps on the cloth</h2>
+        <div className="guide-loom">
+          <Warp cloth={SWATCH} />
           {NODES.map(([id, node, status]) => (
             <StepCard
               key={id}
@@ -320,7 +347,7 @@ function Pieces() {
               agents={AGENTS}
               status={status}
               selected={id === "tech"}
-              broken={id === "look_up"}
+              problem={id === "look_up" ? "error" : id === "classify" ? "warning" : undefined}
             />
           ))}
         </div>

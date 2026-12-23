@@ -11,7 +11,7 @@ from playwright.sync_api import Page, expect
 from tests.e2e.conftest import Open, PacedProvider
 from tests.e2e.conftest import step as canvas_step
 from tests.e2e.test_screens import ANSWERS, start_run
-from texoflow.cli.scaffold import init_project
+from texoflow.cli.scaffold import init_project, templates
 
 FLOW = "/?flow=weekly_brief"
 
@@ -191,11 +191,38 @@ def test_a_run_can_be_stopped(open_studio: Open, studio_root: Path) -> None:
     page = open_studio(studio_root, provider, path=FLOW)
     start_run(page)
     expect(canvas_step(page, "Brief writer, Agent, running")).to_be_visible()
-    page.get_by_role("button", name="Stop").click()
+    # Stop is where Run was, so it is in reach with the run panel closed too.
+    page.get_by_role("button", name="Hide run details").click()
+    page.get_by_role("banner").get_by_role("button", name="Stop").press("Enter")
     expect(page.get_by_text("Run failed", exact=True)).to_be_visible()
     expect(page.get_by_role("button", name="Stop")).to_have_count(0)
+    # It is the same button, so the keyboard is still on it.
+    expect(page.get_by_role("banner").get_by_role("button", name="Run")).to_be_focused()
     # The step after the stopped one is not still waiting: the run is over.
     expect(canvas_step(page, "Approve, Approval, not run")).to_be_visible()
+
+
+# Every step of a drawing lies inside its swatch.
+OUTSIDE = """(swatches) => swatches.filter((svg) => {
+  const cloth = svg.getBoundingClientRect();
+  const steps = [...svg.querySelectorAll('circle, rect:not(pattern *)')];
+  return steps.length === 0 || steps.some((step) => {
+    const box = step.getBoundingClientRect();
+    return box.left < cloth.left + 3 || box.right > cloth.right - 3
+      || box.top < cloth.top + 3 || box.bottom > cloth.bottom - 3;
+  });
+}).length"""
+
+
+def test_the_first_page_draws_every_template(open_studio: Open, tmp_path: Path) -> None:
+    root = tmp_path / "corner-shop"
+    init_project(root, None)
+    page = open_studio(root)
+    listed = page.get_by_role("region", name="Templates").get_by_role("listitem")
+    expect(listed).to_have_count(len(templates()))
+    drawn = listed.locator("svg.sketch")
+    expect(drawn).to_have_count(len(templates()))
+    assert drawn.evaluate_all(OUTSIDE) == 0
 
 
 def test_a_stopped_studio_says_how_to_return(open_studio: Open, studio_root: Path) -> None:

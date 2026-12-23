@@ -2,6 +2,7 @@ import { Cpu, PanelLeftClose, Plus, Wrench } from "lucide-react";
 import { type DragEvent, useState } from "react";
 
 import { DRAG_TYPE, type Dropped } from "../canvas/Canvas";
+import { Sketch } from "../canvas/Sketch";
 import { plural } from "../lib/format";
 import { readable } from "../lib/graph";
 import type { Agent, NodeType, Template } from "../lib/types";
@@ -89,9 +90,7 @@ function AgentList(props: LibraryProps & { onTemplates: () => void }) {
         action={
           <span className="actions">
             {create}
-            <Button kind="quiet" onClick={onTemplates}>
-              See templates
-            </Button>
+            <Button onClick={onTemplates}>See templates</Button>
           </span>
         }
       >
@@ -234,12 +233,13 @@ function TemplateList({ templates, flows, onAddTemplate, onWizard, adding }: Lib
         {templates.map((template) => (
           <li key={template.name}>
             <div className="entry entry-plain">
+              <Sketch template={template} />
               <span className="entry-title">{template.title}</span>
               <span className="entry-about">{template.description}</span>
               {flows.has(template.flow) ? (
                 <span className="entry-about">Already in this project</span>
               ) : (
-                <span>
+                <span className="entry-add">
                   <Button
                     disabled={adding}
                     aria-label={`Add ${template.title}`}

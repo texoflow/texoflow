@@ -9,21 +9,21 @@ import {
   dyesOf,
   inOrder,
   readable,
+  type Severity,
   stepStatus,
   titleOf,
 } from "../lib/graph";
 import { insideOf, pathOf } from "../lib/scope";
 import type { FlowSpec, NodeSpec, Run } from "../lib/types";
-import { KindIcon } from "../nodes/KindIcon";
-import { detail, Selvedge } from "../nodes/StepCard";
+import { detail, Selvedge, StepMark } from "../nodes/StepCard";
 import { ICON, Status } from "../ui";
 import { AddStep } from "./AddStep";
 
 interface OutlineProps {
   spec: FlowSpec;
   agents: Agents;
-  /** Steps with an error in the file, by path. */
-  broken: ReadonlySet<string>;
+  /** The worst problem the checks found in each step, by path. */
+  problems: ReadonlyMap<string, Severity>;
   run: Run | null;
   /** The open step, by path (`review.writer` for a step in a loop). */
   selected: string | null;
@@ -124,19 +124,17 @@ function Steps(props: StepsProps) {
 }
 
 function Row(props: StepsProps & { id: string; node: NodeSpec; number: string }) {
-  const { id, node, number, scope, parent, agents, broken, run, selected, onSelect, form } =
-    props;
-  const { repeated } = props;
+  const { id, node, number, scope, parent, agents, run, selected, onSelect, form } = props;
+  const { repeated, problems } = props;
   const path = pathOf(parent, id);
   const open = path === selected;
   const Mark = open ? ChevronDown : ChevronRight;
   const inside = insideOf(node);
   const title = titleOf(id, node, agents);
-  const status = broken.has(path) ? (
-    <Status value="failed" word="Error" />
-  ) : (
-    run && parent === null && <Status value={stepStatus(id, run)} />
-  );
+  const problem = problems.get(path);
+  // As on the canvas: an error first, then how the run goes, then a warning.
+  const status =
+    run && parent === null && problem !== "error" ? stepStatus(id, run) : problem;
   return (
     <li>
       <div
@@ -146,6 +144,7 @@ function Row(props: StepsProps & { id: string; node: NodeSpec; number: string })
           open ? "row-open" : "",
         ].join(" ")}
       >
+        <Selvedge dyes={dyesOf(node, agents)} />
         <button
           type="button"
           className="row-head"
@@ -155,16 +154,15 @@ function Row(props: StepsProps & { id: string; node: NodeSpec; number: string })
             onSelect(open ? null : path);
           }}
         >
-          <Selvedge dyes={dyesOf(node, agents)} />
           <span className="row-number">{number}</span>
-          <KindIcon type={node.type} />
+          <StepMark id={id} node={node} agents={agents} />
           <span>
             <span className="row-title">{title}</span>
             <span className="entry-about">
               {repeated ? `${detail(node)}. Once for every item` : waitsFor(id, node, scope, agents)}
             </span>
           </span>
-          {status}
+          {status && <Status value={status} />}
           <Mark size={ICON} className="row-mark" aria-hidden />
         </button>
         {open && (

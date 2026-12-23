@@ -28,7 +28,7 @@ import {
 import { plainRefusal } from "../lib/edit";
 import {
   type Agents,
-  brokenSteps,
+  clothOf,
   dyesOf,
   type EdgeState,
   edgeState,
@@ -36,10 +36,13 @@ import {
   inOrder,
   names,
   neighbour,
+  type Piece,
   place,
   type Point,
+  type Severity,
   sizeOf,
   slide,
+  stepProblems,
   stepStatus,
   titleOf,
 } from "../lib/graph";
@@ -49,14 +52,14 @@ import { WARP_GAP } from "../theme/tokens";
 import { StepCard } from "../nodes/StepCard";
 import { ICON, IconButton, statusWord } from "../ui";
 import { Thread } from "./Thread";
-import { type Piece, Warp } from "./Warp";
+import { Warp } from "./Warp";
 
 type StepNode = Node<
   {
     node: NodeSpec;
     agents: Agents;
     status: StepStatus | undefined;
-    broken: boolean;
+    problem: Severity | undefined;
     chosen: boolean;
     related: boolean;
     editable: boolean;
@@ -137,7 +140,7 @@ function Cloth({ flow, spec, agents, run, selected, agent, onSelect, onOpen, edi
   const placed = useMemo(() => place(spec, saved), [spec, saved]);
   /** The thread chosen with a click or Enter, so Delete can remove it. */
   const [thread, setThread] = useState<string | null>(null);
-  const broken = useMemo(() => brokenSteps(flow), [flow]);
+  const problems = useMemo(() => stepProblems(flow), [flow]);
   const { screen, showStart, keep, showAll } = useView(spec, placed, selected);
   const { screenToFlowPosition } = useReactFlow();
   const editable = editing !== null;
@@ -150,7 +153,7 @@ function Cloth({ flow, spec, agents, run, selected, agent, onSelect, onOpen, edi
       titleOf(id, node, agents),
       KINDS[node.type].label,
       status && statusWord(status).toLowerCase(),
-      broken.has(id) && "error",
+      problems.get(id),
     ];
     return {
       id,
@@ -160,7 +163,7 @@ function Cloth({ flow, spec, agents, run, selected, agent, onSelect, onOpen, edi
         node,
         agents,
         status,
-        broken: broken.has(id),
+        problem: problems.get(id),
         chosen: id === selected,
         related: agent !== null && (node.agent === agent || names(node.agents).includes(agent)),
         editable,
@@ -273,6 +276,8 @@ function Cloth({ flow, spec, agents, run, selected, agent, onSelect, onOpen, edi
     editing.onDrop(dropped, screenToFlowPosition({ x: event.clientX, y: event.clientY }));
   };
 
+  const cloth = clothOf(spec, placed);
+
   return (
     <div
       className={editable ? "canvas canvas-editable" : "canvas"}
@@ -343,11 +348,11 @@ function Cloth({ flow, spec, agents, run, selected, agent, onSelect, onOpen, edi
           onSelect(null);
         }}
       >
-        <MovingWarp cloth={clothOf(spec, placed)} />
+        <MovingWarp cloth={cloth} />
       </ReactFlow>
       <Controls onWhole={showAll} onZoom={keep} />
       {editing && Object.values(spec.nodes).every((node) => node.type === "input") && (
-        <p className="canvas-hint">Add a step from the library, or drag one here.</p>
+        <Hint cloth={cloth} />
       )}
     </div>
   );
@@ -444,7 +449,7 @@ function Step({ id, data }: NodeProps<StepNode>) {
         node={data.node}
         agents={data.agents}
         status={data.status}
-        broken={data.broken}
+        problem={data.problem}
         selected={data.chosen}
         related={data.related}
       />
@@ -479,25 +484,18 @@ function MovingWarp({ cloth }: { cloth: Piece | null }) {
   return <Warp x={x} y={y} zoom={zoom} cloth={cloth} />;
 }
 
-/** The cloth reaches two warp threads past the outermost steps, and ends on a thread. */
-function clothOf(spec: FlowSpec, placed: Map<string, Point>): Piece | null {
-  const steps = [...placed].map(([id, at]) => ({
-    ...at,
-    ...sizeOf(spec.nodes[id] ?? { type: "input" }),
-  }));
-  if (steps.length === 0) {
-    return null;
-  }
-  const down = (value: number) => (Math.floor(value / WARP_GAP) - 2) * WARP_GAP;
-  const up = (value: number) => (Math.ceil(value / WARP_GAP) + 2) * WARP_GAP;
-  const x = down(Math.min(...steps.map((step) => step.x)));
-  const y = down(Math.min(...steps.map((step) => step.y)));
-  return {
-    x,
-    y,
-    width: up(Math.max(...steps.map((step) => step.x + step.width))) - x,
-    height: up(Math.max(...steps.map((step) => step.y + step.height))) - y,
+/** What to do on a new workflow, just below its cloth at any zoom. */
+function Hint({ cloth }: { cloth: Piece | null }) {
+  const { x, y, zoom } = useViewport();
+  const under = cloth && {
+    left: x + (cloth.x + cloth.width / 2) * zoom,
+    top: y + (cloth.y + cloth.height) * zoom,
   };
+  return (
+    <p className="canvas-hint" style={under ?? undefined}>
+      Add a step from the library, or drag one here.
+    </p>
+  );
 }
 
 function Controls({ onWhole, onZoom }: { onWhole: () => void; onZoom: () => void }) {

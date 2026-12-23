@@ -6,6 +6,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { flushSync } from "react-dom";
 
 import { Canvas, type CanvasEditing, type Dropped } from "../canvas/Canvas";
+import { Sketch } from "../canvas/Sketch";
 import { Warp } from "../canvas/Warp";
 import { type ApiError, asApiError, get, post, put } from "../lib/api";
 import { plural } from "../lib/format";
@@ -23,13 +24,13 @@ import {
   whyNot,
 } from "../lib/edit";
 import {
-  brokenSteps,
   clearOf,
   inOrder,
   place,
   type Point,
   readable,
   sizeOf,
+  stepProblems,
   titleOf,
 } from "../lib/graph";
 import { allNames, leaf, parentOf, pathOf, scopeOf, stepAt, within } from "../lib/scope";
@@ -484,6 +485,8 @@ export function Editor() {
   // -------------------------------------------------------------- layout
 
   const step = selection?.kind === "step" ? selection.id : null;
+  /** The run on screen, while it can be stopped from here. */
+  const live = run.run?.status === "running" && run.run.active && !run.busy ? run.run : null;
   let middle: ReactNode = null;
   if (connected && (problem ?? addProblem)) {
     middle = (
@@ -548,7 +551,7 @@ export function Editor() {
           key={flow.name}
           {...shared}
           selected={step}
-          broken={brokenSteps(flow)}
+          problems={stepProblems(flow)}
           adding={editable ? { stock, onAdd: addAfter } : null}
           form={(path, node) =>
             stepEditing && schemas ? (
@@ -586,6 +589,7 @@ export function Editor() {
         onProblems={showProblems}
         viewable={Boolean(flow?.spec) && !creating && !choosing}
         running={run.run?.status === "running"}
+        onStop={live && (() => void run.stop(live.run_id))}
         quiet={drawer || run.run?.status === "paused"}
         onRun={pressRun}
         dirty={draft.dirty}
@@ -626,7 +630,7 @@ export function Editor() {
           />
         )}
         <div className="middle">
-          {!flow?.spec && <Warp />}
+          <Warp />
           {!library && (
             <IconButton
               label="Show library"
@@ -862,11 +866,10 @@ function Welcome({ state, adding, onAdd, onWizard, onCreate, onCancel }: Welcome
         : taken
           ? "There is already a workflow with this name."
           : undefined;
-  return (
-    <div className="welcome">
-      <h2>{state.flows.length === 0 ? "No workflows yet" : "New workflow"}</h2>
+  const first = state.flows.length === 0;
+  const blank = (
       <form
-        className="stack welcome-blank"
+        className="stack"
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
@@ -906,17 +909,25 @@ function Welcome({ state, adding, onAdd, onWizard, onCreate, onCancel }: Welcome
           {onCancel && <Button onClick={onCancel}>Cancel</Button>}
         </span>
       </form>
-      <h3>Or start from a template</h3>
-      <p>
-        A template adds a workflow with its agents and prompts to{" "}
-        <strong>{state.project.folder}</strong>, as files you can read and change.
-      </p>
-      <span>
-        <Button onClick={onWizard}>Help me choose</Button>
-      </span>
+  );
+  const templates = (
+    <section className="stack" aria-label="Templates">
+      <div className="welcome-choose">
+        <div>
+          <h3>Start from a template</h3>
+          <p className="muted">
+            Adds a workflow with its agents and prompts to{" "}
+            <strong>{state.project.folder}</strong>, as files you can change.
+          </p>
+        </div>
+        <Button kind={first ? "primary" : "plain"} onClick={onWizard}>
+          Help me choose
+        </Button>
+      </div>
       <ul className="welcome-templates">
         {state.templates.map((template) => (
           <li key={template.name}>
+            <Sketch template={template} />
             <div>
               <h3>{template.title}</h3>
               <p className="muted">{template.description}</p>
@@ -934,6 +945,14 @@ function Welcome({ state, adding, onAdd, onWizard, onCreate, onCancel }: Welcome
           </li>
         ))}
       </ul>
+    </section>
+  );
+  // Somebody new sees what a workflow can be before being asked to name one.
+  return (
+    <div className="welcome welcome-wide">
+      <h2>{first ? "No workflows yet" : "New workflow"}</h2>
+      {first ? templates : blank}
+      {first ? blank : templates}
     </div>
   );
 }

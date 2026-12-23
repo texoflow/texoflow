@@ -10,6 +10,7 @@ import {
   Play,
   Plus,
   Save,
+  Square,
   Sun,
   TriangleAlert,
   Workflow,
@@ -65,6 +66,8 @@ interface TopBarProps {
   /** The workflow can be drawn, so there are views to choose from. */
   viewable: boolean;
   running: boolean;
+  /** Null when the run on screen cannot be stopped from here. */
+  onStop: (() => void) | null;
   /** Another button on screen is the next thing to press. */
   quiet: boolean;
   onRun: () => void;
@@ -82,14 +85,15 @@ interface TopBarProps {
 
 export function TopBar(props: TopBarProps) {
   const { flows, flow, onFlow, view, onView, diagnostics, onProblems } = props;
-  const { viewable, running, quiet, onRun, dirty, saving, onSave, onNewFlow } = props;
+  const { viewable, running, onStop, quiet, onRun, dirty, saving, onSave, onNewFlow } = props;
   const { creating, outdated, onShortcuts } = props;
   const errors = diagnostics?.filter((d) => d.severity === "error").length ?? 0;
   return (
     <header className="topbar on-beam">
       <div className="topbar-side">
         <Mark />
-        <h1 className="hidden-text">Texo Flow Studio</h1>
+        {/* With no workflow open there is no other name on the bar. */}
+        <h1 className={flow === null ? "wordmark" : "hidden-text"}>Texo Flow Studio</h1>
         {flow !== null && (
           <div className="picker">
             <select
@@ -120,7 +124,6 @@ export function TopBar(props: TopBarProps) {
         <Segments label="View" options={VIEWS} value={view} onChange={onView} />
       )}
       <div className="topbar-side">
-        {diagnostics && !creating && <LintStatus diagnostics={diagnostics} onClick={onProblems} />}
         <IconButton
           label="Keyboard shortcuts"
           aria-keyshortcuts="Control+/"
@@ -129,6 +132,8 @@ export function TopBar(props: TopBarProps) {
           <Keyboard size={ICON} aria-hidden />
         </IconButton>
         <ThemeSwitch />
+        {/* What is about this workflow stands apart from what is about the Studio. */}
+        {diagnostics && !creating && <LintStatus diagnostics={diagnostics} onClick={onProblems} />}
         {flow !== null && viewable && (
           <Button
             kind={dirty && !quiet && !outdated ? "primary" : "plain"}
@@ -147,21 +152,32 @@ export function TopBar(props: TopBarProps) {
           </Button>
         )}
         {flow !== null && !creating && (
+          // One button that turns into the other, so it keeps the keyboard focus. While a run
+          // starts or stops it only says that it is unavailable: a disabled button loses the focus.
           <Button
-            kind={quiet || dirty ? "plain" : "run"}
+            kind={onStop || quiet || dirty ? "plain" : "run"}
             className="topbar-run"
-            onClick={onRun}
-            disabled={running || dirty || errors > 0 || diagnostics === null}
+            onClick={onStop ?? (running ? undefined : onRun)}
+            aria-disabled={running && !onStop}
+            disabled={!running && (dirty || errors > 0 || diagnostics === null)}
             title={
-              dirty
+              running
+                ? undefined
+                : dirty
                 ? "Save your changes first: a run uses the saved file"
                 : errors > 0
                   ? "Fix the errors before running"
                   : undefined
             }
           >
-            {running ? <LoaderCircle size={ICON} aria-hidden /> : <Play size={ICON} aria-hidden />}
-            {running ? "Running" : "Run"}
+            {onStop ? (
+              <Square size={12} aria-hidden />
+            ) : running ? (
+              <LoaderCircle size={ICON} aria-hidden />
+            ) : (
+              <Play size={ICON} aria-hidden />
+            )}
+            {onStop ? "Stop" : running ? "Running" : "Run"}
           </Button>
         )}
       </div>
@@ -194,8 +210,8 @@ export function ThemeSwitch() {
   );
 }
 
-/** Saffron topstitching along the edge of the beam, as on indigo denim. */
-function Stitch() {
+/** Topstitching along the edge of the beam, as on indigo denim. */
+export function Stitch() {
   return (
     <svg className="stitch" aria-hidden width="100%" height="2">
       <path d="M4 1H10000" />

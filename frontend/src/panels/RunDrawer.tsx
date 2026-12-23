@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, Square } from "lucide-react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import type { Ref } from "react";
 
 import { dollars, plural, seconds, shown, textOf, visible } from "../lib/format";
@@ -56,12 +56,6 @@ export function RunDrawer(props: RunDrawerProps) {
             </span>
           )}
         </div>
-        {live && run.active && (
-          <Button onClick={() => void state.stop(run.run_id)} disabled={busy}>
-            <Square size={12} aria-hidden />
-            Stop
-          </Button>
-        )}
         <IconButton
           label={open ? "Hide run details" : "Show run details"}
           aria-expanded={open}
@@ -79,7 +73,6 @@ export function RunDrawer(props: RunDrawerProps) {
               spec={spec}
               disabled={busy || live || errors > 0 || unsaved}
               quiet={run?.status === "paused"}
-              running={live}
               onRun={state.start}
               formRef={formRef}
             />

@@ -19,7 +19,9 @@
   background: var(--surface-hover);
 }
 
-.button:disabled {
+.button:disabled,
+.button[aria-disabled="true"],
+.button[aria-disabled="true"]:hover {
   border-color: var(--line);
   background: var(--surface-quiet);
   color: var(--ink-muted);
@@ -65,6 +67,12 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+/* On the beam a button that cannot be pressed is an outline, not a filled box. */
+.on-beam .button:disabled,
+.on-beam .button[aria-disabled="true"] {
+  background: transparent;
 }
 
 /* --------------------------------------------------------- segmented control */
@@ -343,7 +351,8 @@ input[type="checkbox"]:disabled {
 
 .status-running,
 .status-pending,
-.status-paused {
+.status-paused,
+.status-warning {
   color: var(--saffron-text);
 }
 
@@ -353,6 +362,7 @@ input[type="checkbox"]:disabled {
 }
 
 .status-failed,
+.status-error,
 .status-rejected {
   color: var(--madder);
 }
@@ -426,17 +436,8 @@ input[type="checkbox"]:disabled {
   overflow-wrap: anywhere;
 }
 
-/* An answer in words reads as text, not as code. */
-.value-prose {
-  margin: 0;
-  font-family: var(--font-ui);
-  font-size: var(--text-14);
-  line-height: var(--leading);
-  white-space: pre-wrap;
-}
-
 .check-id {
-  margin-left: var(--space-2);
+  margin-left: auto;
   color: var(--ink-muted);
   font-family: var(--font-mono);
   font-size: var(--text-12);
@@ -456,6 +457,7 @@ input[type="checkbox"]:disabled {
 }
 
 /* Something written for a person, not code. */
+.value-prose,
 .value-text {
   font-family: var(--font-ui);
   font-size: var(--text-14);
@@ -578,14 +580,15 @@ input[type="checkbox"]:disabled {
   border-radius: var(--radius-round);
 }
 
+/* As on the discs: the more dye, the more is left to a model. */
 .meter-fixed {
-  background: var(--indigo);
+  background: var(--thread-undyed);
 }
 
 .meter-bounded {
-  background: var(--line-strong);
+  background: var(--indigo-mid);
 }
 
 .meter-agentic {
-  background: var(--line);
+  background: var(--indigo);
 }

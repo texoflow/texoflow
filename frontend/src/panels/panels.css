@@ -108,6 +108,15 @@ button.entry:hover {
 
 .entry-plain {
   padding-left: 0;
+  border-radius: 0;
+}
+
+.entry-plain > .sketch {
+  margin-bottom: var(--space-1);
+}
+
+.entry-add {
+  margin-top: var(--space-1);
 }
 
 .family {
@@ -126,6 +135,8 @@ button.entry:hover {
   grid-template-rows: minmax(var(--control), auto) auto;
   align-items: center;
   gap: 0 var(--space-3);
+  /* The add buttons line up with the one that hides the panel. */
+  margin-right: calc(-1 * var(--space-2));
   padding: var(--space-2) 0;
 }
 
@@ -142,9 +153,7 @@ button.entry:hover {
 }
 
 .entry-row {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: start;
+  position: relative;
   margin: 0 calc(-1 * var(--space-2));
 }
 
@@ -179,8 +188,15 @@ button.entry:hover {
   -webkit-line-clamp: 2;
 }
 
+/* The add button takes room from the name only, not from the lines below it. */
 .entry-row > .button-icon {
-  margin-top: var(--space-2);
+  position: absolute;
+  top: var(--space-1);
+  right: 0;
+}
+
+.entry-row:has(> .button-icon) .entry-title {
+  padding-right: var(--space-6);
 }
 
 .entry[draggable="true"] {
@@ -249,10 +265,13 @@ button.entry:hover {
 
 .outline-page {
   display: grid;
+  align-content: start;
   gap: var(--space-4);
-  max-width: 720px;
+  max-width: 752px;
+  min-height: 100%;
   margin: 0 auto;
-  padding: var(--space-5) var(--space-6) var(--space-7);
+  padding: var(--space-5) var(--space-7) var(--space-7);
+  background: var(--weave);
 }
 
 .outline h2 {
@@ -283,12 +302,19 @@ button.entry:hover {
 }
 
 /* A step in the list. Open, it holds its own settings. */
+.row,
+.outline .add-form {
+  /* The same label on the cloth as a step on the canvas. */
+  --surface-hover: var(--label-quiet);
+
+  background: var(--label);
+}
+
 .row {
   position: relative;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius-node);
-  background: var(--surface);
 }
 
 .row-approval {
@@ -342,7 +368,12 @@ button.entry:hover {
 
 .row-title {
   display: block;
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-strong);
+}
+
+/* The settings lie inside the woven edge, which runs the whole length of an open step. */
+.row > .selvedge {
+  z-index: 1;
 }
 
 .row-form {
@@ -379,8 +410,21 @@ button.entry:hover {
   position: relative;
   justify-content: flex-start;
   width: 100%;
+  min-height: 40px;
   padding-left: var(--space-4);
   overflow: hidden;
+}
+
+.inside-list .monogram,
+.inside-list .disc {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-chip);
+  font-size: var(--text-12);
+}
+
+.inside-list .disc {
+  border-radius: var(--radius-round);
 }
 
 .stack > h4 {
@@ -539,7 +583,7 @@ button.entry:hover {
 }
 
 .stitch path {
-  stroke: var(--run);
+  stroke: var(--stitch);
   stroke-width: 2;
   stroke-dasharray: 9 4;
 }
@@ -553,6 +597,16 @@ button.entry:hover {
 
 .topbar-side:last-of-type {
   justify-content: flex-end;
+}
+
+/* The Studio on one side of the gap, the open workflow on the other. */
+.topbar-checks {
+  margin-left: var(--space-3);
+}
+
+.wordmark {
+  margin: 0 var(--space-2);
+  font-size: var(--text-16);
 }
 
 .mark {

@@ -18,7 +18,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from texoflow.advisor import QUESTIONS, recommend
-from texoflow.cli.scaffold import templates
+from texoflow.cli.scaffold import drawing, templates
 from texoflow.errors import SpecError, TexoError
 from texoflow.security.redact import log
 from texoflow.spec.common import SpecModel
@@ -164,7 +164,10 @@ class Api:
     async def templates(self, request: Request) -> Response:
         found = await asyncio.to_thread(templates)
         keys = ("name", "title", "description", "flow")
-        return JSONResponse([{k: getattr(t, k) for k in keys} for t in found.values()])
+        drawn = await asyncio.to_thread(lambda: {name: drawing(name) for name in found})
+        return JSONResponse(
+            [{k: getattr(t, k) for k in keys} | drawn[t.name] for t in found.values()]
+        )
 
     async def add_template(self, request: Request) -> Response:
         """Copy a bundled template into the project. Existing files are never overwritten."""

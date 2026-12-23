@@ -133,6 +133,11 @@ export interface Template {
   title: string;
   description: string;
   flow: string;
+  /** Enough of its workflow to draw it before it is in the project. */
+  nodes: Record<string, NodeSpec>;
+  edges: Edge[];
+  /** The thread colour of each of its agents. */
+  colors: Record<string, string>;
 }
 
 /** The offline wizard (src/texoflow/advisor). */

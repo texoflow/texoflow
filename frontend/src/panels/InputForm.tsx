@@ -1,4 +1,4 @@
-import { LoaderCircle, Play } from "lucide-react";
+import { Play } from "lucide-react";
 import { type Ref, useState } from "react";
 
 import { readable } from "../lib/graph";
@@ -10,13 +10,12 @@ interface InputFormProps {
   disabled: boolean;
   /** Something else on screen matters more now. */
   quiet: boolean;
-  running: boolean;
   onRun: (inputs: Record<string, Json>) => Promise<void>;
   formRef: Ref<HTMLFormElement>;
 }
 
 /** The workflow's inputs as a form. The server checks them again before anything runs. */
-export function InputForm({ spec, disabled, quiet, running, onRun, formRef }: InputFormProps) {
+export function InputForm({ spec, disabled, quiet, onRun, formRef }: InputFormProps) {
   const fields = Object.entries(spec.inputs ?? {});
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -63,8 +62,8 @@ export function InputForm({ spec, disabled, quiet, running, onRun, formRef }: In
       ))}
       <div className="form-actions">
         <Button type="submit" kind={quiet ? "plain" : "run"} disabled={disabled}>
-          {running ? <LoaderCircle size={ICON} aria-hidden /> : <Play size={ICON} aria-hidden />}
-          {running ? "Running" : "Run"}
+          <Play size={ICON} aria-hidden />
+          Run
         </Button>
       </div>
     </form>

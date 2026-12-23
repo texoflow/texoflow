@@ -56,3 +56,34 @@ def test_larger_text_alone_keeps_every_control(open_studio: Open, studio_root: P
     )
     assert size == "28px"
     assert page.evaluate(CUT_OFF) == []
+
+
+def test_the_zoom_button_says_the_scale_and_sets_it_to_full_size(
+    open_studio: Open, studio_root: Path
+) -> None:
+    page = open_studio(studio_root, path=FLOW)
+    zoom = page.get_by_role("group", name="Zoom")
+    zoom.get_by_role("button", name="Zoom out").click()
+    scale = zoom.get_by_role("button", name="Set it to 100%")
+    expect(scale).not_to_have_text("100%")
+    scale.click()
+    expect(scale).to_have_text("100%")
+    assert step(page, "Plan").bounding_box()["height"] == pytest.approx(48, abs=1)
+
+
+def test_the_hint_on_a_new_workflow_stays_below_its_cloth(
+    open_studio: Open, studio_root: Path
+) -> None:
+    page = open_studio(studio_root, path=FLOW)
+    page.get_by_role("banner").get_by_role("button", name="New workflow").click()
+    page.get_by_label("Workflow name").fill("fact_check")
+    page.get_by_role("button", name="Create workflow").click()
+    hint = page.get_by_text("Add a step from the library, or drag one here.")
+    for press in ("Zoom in", "Zoom out", "Zoom out"):
+        cloth = page.locator(".cloth").bounding_box()
+        words = hint.bounding_box()
+        assert words["y"] >= cloth["y"] + cloth["height"]
+        middle = cloth["x"] + cloth["width"] / 2
+        assert words["x"] + words["width"] / 2 == pytest.approx(middle, abs=1)
+        page.get_by_role("button", name=press).click()
+        page.wait_for_timeout(300)

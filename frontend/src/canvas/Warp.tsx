@@ -1,10 +1,7 @@
 import { useId } from "react";
 
-import type { Point } from "../lib/graph";
+import type { Piece } from "../lib/graph";
 import { WARP_GAP } from "../theme/tokens";
-
-/** A piece of cloth on the loom, in canvas coordinates. */
-export type Piece = Point & { width: number; height: number };
 
 interface WarpProps {
   x?: number;
@@ -23,19 +20,6 @@ export function Warp({ x = 0, y = 0, zoom = 1, cloth = null }: WarpProps) {
   const id = useId();
   // Zoomed far out, draw every other thread (then every fourth) so they stay faint.
   const gap = WARP_GAP * zoom * (zoom < 0.4 ? 4 : zoom < 0.75 ? 2 : 1);
-  // One repeat of a plain weave: two warp and two weft threads, each over then under. The cloth
-  // is twice as close as the bare warp.
-  const half = gap / 2;
-  const [first, second] = [half / 2, half + half / 2];
-  const thick = half * 0.56;
-  // Where a thread passes under another it stops just short of it.
-  const over = thick / 2 + half * 0.1;
-  const weave = [
-    `M${String(first)} 0V${String(second - over)}M${String(first)} ${String(second + over)}V${String(gap)}`,
-    `M${String(second)} 0V${String(first - over)}M${String(second)} ${String(first + over)}V${String(gap)}`,
-    `M0 ${String(first)}H${String(first - over)}M${String(first + over)} ${String(first)}H${String(gap)}`,
-    `M0 ${String(second)}H${String(second - over)}M${String(second + over)} ${String(second)}H${String(gap)}`,
-  ].join("");
   const box = cloth && {
     x: Math.round(cloth.x * zoom + x) + 0.5,
     y: Math.round(cloth.y * zoom + y) + 0.5,
@@ -50,17 +34,8 @@ export function Warp({ x = 0, y = 0, zoom = 1, cloth = null }: WarpProps) {
       <rect width="100%" height="100%" fill={`url(#${id})`} />
       {box && (
         <>
-          <pattern
-            id={`${id}-cloth`}
-            // So that each bare warp thread runs on into one of the cloth's.
-            x={(x - first) % gap}
-            y={(y - first) % gap}
-            width={gap}
-            height={gap}
-            patternUnits="userSpaceOnUse"
-          >
-            <path className="weave" d={weave} strokeWidth={thick} />
-          </pattern>
+          {/* Shifted so that each bare warp thread runs on into one of the cloth's. */}
+          <Weave id={`${id}-cloth`} x={x - gap / 4} y={y - gap / 4} gap={gap} />
           <rect className="cloth" {...box} />
           <rect {...box} fill={`url(#${id}-cloth)`} />
           <rect className="cloth-edge" {...box} />
@@ -74,5 +49,37 @@ export function Warp({ x = 0, y = 0, zoom = 1, cloth = null }: WarpProps) {
         </>
       )}
     </svg>
+  );
+}
+
+/**
+ * One repeat of a plain weave: two warp and two weft threads, each over then under. The cloth is
+ * twice as close as the bare warp.
+ */
+export function Weave({ id, x, y, gap }: { id: string; x: number; y: number; gap: number }) {
+  const half = gap / 2;
+  const [first, second] = [half / 2, half + half / 2];
+  const thick = half * 0.56;
+  // Where a thread passes under another it stops just short of it.
+  const over = thick / 2 + half * 0.1;
+  const [a, b, end] = [String(first), String(second), String(gap)];
+  const weave = [
+    `M${a} 0V${String(second - over)}M${a} ${String(second + over)}V${end}`,
+    `M${b} 0V${String(first - over)}M${b} ${String(first + over)}V${end}`,
+    `M0 ${a}H${String(first - over)}M${String(first + over)} ${a}H${end}`,
+    `M0 ${b}H${String(second - over)}M${String(second + over)} ${b}H${end}`,
+  ].join("");
+  return (
+    <pattern
+      id={id}
+      // On whole pixels, so the threads stay crisp while the canvas moves.
+      x={Math.round(x % gap)}
+      y={Math.round(y % gap)}
+      width={gap}
+      height={gap}
+      patternUnits="userSpaceOnUse"
+    >
+      <path className="weave" d={weave} strokeWidth={thick} />
+    </pattern>
   );
 }

@@ -26,7 +26,7 @@ import {
 } from "react";
 
 import type { ApiError } from "../lib/api";
-import type { RunStatus, StepStatus } from "../lib/types";
+import type { StepStatus } from "../lib/types";
 import { dye } from "../theme/tokens";
 
 export const ICON = 16;
@@ -248,6 +248,8 @@ const STATUSES = {
   pending: { word: "Needs you", icon: Hand },
   paused: { word: "Waiting for approval", icon: Hand },
   rejected: { word: "Rejected", icon: Ban },
+  error: { word: "Error", icon: CircleX },
+  warning: { word: "Warning", icon: TriangleAlert },
 } as const;
 
 export function statusWord(value: StepStatus): string {
@@ -255,7 +257,7 @@ export function statusWord(value: StepStatus): string {
 }
 
 /** A state as an icon, a word and a colour; never colour alone. */
-export function Status({ value, word }: { value: StepStatus | RunStatus; word?: string }) {
+export function Status({ value, word }: { value: keyof typeof STATUSES; word?: string }) {
   const { word: usual, icon: Icon } = STATUSES[value];
   return (
     <span className={`status status-${value}`}>

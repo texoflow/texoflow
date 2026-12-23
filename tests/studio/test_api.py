@@ -164,6 +164,17 @@ def test_agents_say_where_they_are_used(studio: Studio) -> None:
     assert studio.get("/api/agents/critic").json()["spec"]["id"] == "critic"
 
 
+def test_a_template_can_be_drawn_before_it_is_added(studio: Studio) -> None:
+    shown = {t["name"]: t for t in studio.get("/api/templates").json()}
+    triage = shown["support_triage"]
+    assert triage["nodes"]["route"]["agents"] == ["billing_agent", "tech_agent"]
+    assert triage["edges"] == [["classify", "route"], ["route", "approve"]]
+    assert triage["colors"] == {"billing_agent": "teal", "tech_agent": "plum"}
+    assert set(shown["review_loop"]["nodes"]["review"]["nodes"]) == {"draft_writer", "draft_critic"}
+    # A single step has no edges, and a workflow without agents has no colours.
+    assert (shown["hello"]["edges"], shown["hello"]["colors"]) == ([], {})
+
+
 def test_templates_are_added_without_overwriting(studio: Studio) -> None:
     names = {t["name"] for t in studio.get("/api/templates").json()}
     assert {"hello", "support_triage"} <= names

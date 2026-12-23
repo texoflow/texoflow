@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tomllib
 from dataclasses import dataclass, field
+from functools import cache
 from importlib import resources
 from importlib.resources.abc import Traversable
 from pathlib import Path
@@ -11,6 +12,9 @@ from typing import Any
 
 from texoflow.errors import TexoError
 from texoflow.project import CONFIG_NAME
+from texoflow.spec.agent import AgentSpec
+from texoflow.spec.flow import FlowSpec
+from texoflow.spec.yamlio import model_data, parse_yaml, validate
 
 FOLDERS = ("agents", "workflows", "prompts")
 GITIGNORE_LINE = ".texo/"
@@ -65,6 +69,25 @@ def template(name: str) -> Template:
             code="unknown_template",
         )
     return known[name]
+
+
+@cache  # bundled files do not change while the program runs
+def drawing(name: str) -> dict[str, Any]:
+    """A template's steps, edges and agent colours: the Studio draws it before it is added."""
+    info = template(name)
+    source = _root().joinpath(info.name)
+    text = source.joinpath("workflows", f"{info.flow}.flow.yaml").read_text(encoding="utf-8")
+    flow = model_data(validate(FlowSpec, parse_yaml(text)))
+    agents = [
+        validate(AgentSpec, parse_yaml(item.read_text(encoding="utf-8")))
+        for relative, item in _files(source)
+        if relative.endswith(".agent.yaml")
+    ]
+    return {
+        "nodes": flow["nodes"],
+        "edges": flow.get("edges", []),
+        "colors": {agent.id: agent.color for agent in agents},
+    }
 
 
 def _files(folder: Traversable, prefix: str = "") -> list[tuple[str, Traversable]]:

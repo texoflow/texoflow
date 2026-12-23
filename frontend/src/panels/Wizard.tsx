@@ -2,6 +2,7 @@ import { CircleAlert, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
+import { Sketch } from "../canvas/Sketch";
 import { type ApiError, asApiError, get, post } from "../lib/api";
 import type { Advice, Question, Template } from "../lib/types";
 import { Button, ICON, Problem } from "../ui";
@@ -73,6 +74,7 @@ export function Wizard({ templates, flows, adding, onAdd, onOpen, onBack }: Wiza
           <p key={line}>{line}</p>
         ))}
         <section className="wizard-pick" aria-label="Recommended template">
+          <Sketch template={template} />
           <h3>{template.title}</h3>
           <p className="muted">{template.description}</p>
           <span className="actions">

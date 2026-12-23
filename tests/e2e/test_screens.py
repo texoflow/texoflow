@@ -64,7 +64,8 @@ def test_no_workflows(open_studio: Open, tmp_path: Path, scheme: str) -> None:
     root = tmp_path / "corner-shop"
     init_project(root, None)
     page = open_studio(root, scheme=scheme)
-    expect(page.get_by_role("heading", name="No workflows yet")).to_be_visible()
+    # In sight, not only on the page: a long page once grew past the top of the window.
+    expect(page.get_by_role("heading", name="No workflows yet")).to_be_in_viewport(ratio=1)
     shoot(page, "01-empty", scheme)
 
 

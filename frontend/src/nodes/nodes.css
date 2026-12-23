@@ -1,16 +1,22 @@
 /* A step on the canvas: a label sewn onto the cloth. Selection is a ring in the action colour. */
 .step {
+  /* Chips, discs and hovered buttons stand out from the label they lie on. */
+  --surface-hover: var(--label-quiet);
+
   position: relative;
   overflow: hidden;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-node);
-  background: var(--surface);
+  background: var(--label);
   box-shadow: var(--rest);
   text-align: left;
 }
 
 .step-related {
   border-color: var(--indigo);
+  box-shadow:
+    0 0 0 1px var(--indigo),
+    var(--rest);
 }
 
 .step-selected {
@@ -27,6 +33,15 @@
 
 .step-failed {
   border-color: var(--madder);
+  box-shadow:
+    0 0 0 1px var(--madder),
+    var(--rest);
+}
+
+.step-selected.step-failed {
+  box-shadow:
+    0 0 0 1px var(--madder),
+    0 0 0 3px var(--indigo);
 }
 
 .step-title {
@@ -92,9 +107,8 @@
 
 /* Cards: agents and routers (selvedge stripe), approvals (dashed). */
 .card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: space-between;
+  display: flex;
+  flex-direction: column;
   gap: var(--space-1);
   width: 216px;
   height: 128px;
@@ -147,7 +161,7 @@
 
 .approval.step-running .disc,
 .approval.step-running .chip {
-  background: var(--surface);
+  background: var(--label);
 }
 
 .step-selected.step-running {
@@ -163,6 +177,7 @@
   justify-content: space-between;
   gap: var(--space-2);
   min-height: 20px;
+  margin-top: auto;
 }
 
 /* Agents a router can pick share one line; long names shorten. */
@@ -185,6 +200,11 @@
   height: 8px;
   border-radius: var(--radius-round);
   background: var(--dye);
+}
+
+.pill-kind > .dot {
+  display: inline-block;
+  margin-right: var(--space-1);
 }
 
 /* Pills: everything that is not an agent or a person. */

@@ -20,7 +20,7 @@ import { insideOf, leaf, parentOf, pathOf, scopeOf, stepAt, within } from "../li
 import type { Flow, FlowSpec, Json, NodeSpec, NodeType } from "../lib/types";
 import { KindIcon } from "../nodes/KindIcon";
 import { KIND_LIST, KINDS } from "../nodes/kinds";
-import { Selvedge } from "../nodes/StepCard";
+import { Selvedge, StepMark } from "../nodes/StepCard";
 import { Button, Field, ICON, Monogram, Select } from "../ui";
 import { type Choices, SchemaForm } from "../ui/SchemaForm";
 import { AddStep } from "./AddStep";
@@ -315,10 +315,8 @@ function InsideSteps(props: {
       <ol className="inside-list">
         {inOrder(inside.nodes, inside.edges).map((id, index) => {
           const step = inside.nodes[id];
-          const Icon = step && KINDS[step.type].icon;
           return (
-            step &&
-            Icon && (
+            step && (
               <li key={id}>
                 <Button
                   onClick={() => {
@@ -327,7 +325,7 @@ function InsideSteps(props: {
                 >
                   <Selvedge dyes={dyesOf(step, agents)} />
                   <span className="row-number">{index + 1}</span>
-                  <Icon size={ICON} aria-hidden />
+                  <StepMark id={id} node={step} agents={agents} />
                   {titleOf(id, step, agents)}
                 </Button>
               </li>

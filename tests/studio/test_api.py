@@ -169,10 +169,10 @@ def test_a_template_can_be_drawn_before_it_is_added(studio: Studio) -> None:
     triage = shown["support_triage"]
     assert triage["nodes"]["route"]["agents"] == ["billing_agent", "tech_agent"]
     assert triage["edges"] == [["classify", "route"], ["route", "approve"]]
-    assert triage["colors"] == {"billing_agent": "teal", "tech_agent": "plum"}
+    assert triage["colors"] == {"billing_agent": "teal", "tech_agent": "saffron"}
     # Only the icons that files name; the Studio finds the others from the agents' names.
     assert triage["icons"] == {}
-    assert shown["contract_review"]["icons"] == {"contract_summariser": "pen"}
+    assert shown["contract_review"]["icons"] == {"contract_summariser": "note"}
     assert set(shown["review_loop"]["nodes"]["review"]["nodes"]) == {"draft_writer", "draft_critic"}
     # A single step has no edges, and a workflow without agents has no colours.
     assert (shown["hello"]["edges"], shown["hello"]["colors"]) == ([], {})

@@ -71,19 +71,24 @@ def test_the_zoom_button_says_the_scale_and_sets_it_to_full_size(
     assert step(page, "Plan").bounding_box()["height"] == pytest.approx(56, abs=1)
 
 
-def test_the_hint_on_a_new_workflow_stays_below_its_first_step(
+def test_a_new_workflow_shows_where_its_next_step_goes(
     open_studio: Open, studio_root: Path
 ) -> None:
     page = open_studio(studio_root, path=FLOW)
     page.get_by_role("banner").get_by_role("button", name="New workflow").click()
-    page.get_by_label("Workflow name").fill("fact_check")
+    page.get_by_label("Workflow name").fill("Fact check")
     page.get_by_role("button", name="Create workflow").click()
-    hint = page.get_by_text("Add a step from the library, or drag one here.")
+    invitation = page.get_by_role("button", name="Add a step Pick one")
     for press in ("Zoom in", "Zoom out", "Zoom out"):
         first = step(page, "Start").bounding_box()
-        words = hint.bounding_box()
-        assert words["y"] >= first["y"] + first["height"]
-        middle = first["x"] + first["width"] / 2
-        assert words["x"] + words["width"] / 2 == pytest.approx(middle, abs=1)
+        card = invitation.bounding_box()
+        assert card["x"] == pytest.approx(first["x"] + first["width"] + 48, abs=1)
+        middle = first["y"] + first["height"] / 2
+        assert card["y"] + card["height"] / 2 == pytest.approx(middle, abs=1)
         page.get_by_role("button", name=press).click()
         page.wait_for_timeout(300)
+    # It leads to the steps to choose from; with one added it has done its work.
+    invitation.click()
+    expect(page.get_by_role("tab", name="Steps")).to_have_attribute("aria-selected", "true")
+    page.keyboard.press("Enter")
+    expect(invitation).to_have_count(0)

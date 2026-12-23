@@ -1,7 +1,7 @@
 /** Forms generated from the JSON Schema of flow and agent files. */
 
-import { Plus, Trash2 } from "lucide-react";
-import { type ReactNode, useId, useState } from "react";
+import { ChevronRight, Plus, Trash2 } from "lucide-react";
+import { type ComponentProps, type ReactNode, useId, useState } from "react";
 
 import { readable } from "../lib/graph";
 import {
@@ -22,7 +22,14 @@ import { Button, Field, ICON, IconButton, Select } from "./index";
 export interface Choices {
   models: string[];
   tools: string[];
-  agents: { id: string; name: string }[];
+  agents: Named[];
+}
+
+/** Something to pick by name; an agent by its face too. */
+interface Named {
+  id: string;
+  name: string;
+  face?: ComponentProps<typeof AgentTile>["agent"];
 }
 
 type Values = Record<string, Json>;
@@ -35,6 +42,8 @@ interface SchemaFormProps {
   choices: Choices;
   /** Settings edited elsewhere, or never by hand. */
   omit?: ReadonlySet<string>;
+  /** Settings that come first, in this order. */
+  first?: string[];
   /** Settings few people change; they go under "More settings". */
   more?: ReadonlySet<string>;
   /** Words for a setting that differ from the usual ones here. */
@@ -49,8 +58,9 @@ interface About {
 
 /** Every setting of `schema` as a control. Leaving an optional setting empty removes it. */
 export function SchemaForm(props: SchemaFormProps) {
-  const { schema, root, value, onChange, choices, omit, more, about } = props;
-  const keys = Object.keys(schema.properties ?? {}).filter((key) => !omit?.has(key));
+  const { schema, root, value, onChange, choices, omit, first = [], more, about } = props;
+  const all = Object.keys(schema.properties ?? {}).filter((key) => !omit?.has(key));
+  const keys = [...first.filter((key) => all.includes(key)), ...all.filter((key) => !first.includes(key))];
   /** Change one setting; it keeps its place, so the order in the file stays the same. */
   const set = (key: string, next: Json | undefined) => {
     const entries = Object.entries(value).filter(([name]) => name !== key);
@@ -83,7 +93,10 @@ export function SchemaForm(props: SchemaFormProps) {
       {main.map(row)}
       {extra.length > 0 && (
         <details className="more" open={extra.some((key) => value[key] !== undefined)}>
-          <summary>More settings</summary>
+          <summary>
+            <ChevronRight size={ICON} aria-hidden />
+            More settings
+          </summary>
           <div className="form">{extra.map(row)}</div>
         </details>
       )}
@@ -355,11 +368,14 @@ function SwitchSetting({ value, onChange, label, hint, schema }: ControlProps) {
   );
 }
 
-function NamesSetting(props: ControlProps & { options: { id: string; name: string }[] }) {
+function NamesSetting(props: ControlProps & { options: Named[] }) {
   const { value, onChange, label, hint, options, optional } = props;
   const chosen = Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
   const known = new Set(options.map((o) => o.id));
-  const all = [...options, ...chosen.filter((c) => !known.has(c)).map((c) => ({ id: c, name: c }))];
+  const all: Named[] = [
+    ...options,
+    ...chosen.filter((c) => !known.has(c)).map((c) => ({ id: c, name: c })),
+  ];
   const id = useId();
   return (
     <fieldset className="field names" aria-describedby={hint ? `${id}-hint` : undefined}>
@@ -382,6 +398,7 @@ function NamesSetting(props: ControlProps & { options: { id: string; name: strin
               onChange(next.length === 0 && optional ? undefined : next);
             }}
           />
+          {option.face && <AgentTile agent={option.face} size={24} />}
           {option.name}
         </label>
       ))}

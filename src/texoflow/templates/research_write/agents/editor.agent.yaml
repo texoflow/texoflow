@@ -6,4 +6,4 @@ task: Edit the draft for clarity and length. Cut filler, keep every fact, add no
 model: fast
 output_schema:
   article: {type: string}
-color: moss
+color: slate

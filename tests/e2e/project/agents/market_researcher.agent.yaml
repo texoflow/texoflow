@@ -1,7 +1,7 @@
 version: 1
 id: market_researcher
 name: Market researcher
-description: Finds prices, sizes and trends in one market, and names the source of each number.
+description: Finds prices, sizes and trends in one market, with sources.
 task: Answer each question with one or two facts.
 model: smart
 color: indigo

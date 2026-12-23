@@ -32,6 +32,13 @@ export const AGENT = {
       </g>
     </>
   ),
+  note: (
+    <>
+      <path className="dab" d="M14 3.25V8.5h5.25zM5 14.5h14v4.25a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z" />
+      <path d="M7 3.25h7l5.25 5.25v10.25a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5.25a2 2 0 0 1 2-2zM14 3.25V8.5h5.25" />
+      <path className="move move-write" d="M8.5 12.5h5M8.5 16.25h3.5" />
+    </>
+  ),
   book: (
     <>
       <path className="dab" d="M12 6.75c2-1.6 5-2.1 8.5-1.75v13c-3.5-.35-6.5.15-8.5 1.75z" />
@@ -318,8 +325,9 @@ const WORDS: [AgentGlyph, string][] = [
   ["flask", "test experiment scien laborat"],
   ["image", "design image photo visual brand"],
   ["checklist", "critic check review edit proof quality approv valid"],
-  ["pen", "writ draft author copy summar blog article"],
-  ["book", "answer librar document knowledge read teach tutor note folder faq"],
+  ["pen", "writ draft author copy blog article"],
+  ["note", "summar digest minutes brief note"],
+  ["book", "answer librar document knowledge read teach tutor folder faq"],
   ["search", "research search find look fact source"],
   ["compass", "plan guide strateg coach lead"],
   ["bulb", "idea brainstorm creat inspir suggest"],

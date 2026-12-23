@@ -20,6 +20,8 @@ interface State {
   /** The file changed on disk while there were unsaved changes here. */
   outdated: boolean;
   check: Check | null;
+  /** What `check` is about. */
+  checked: FlowSpec | null;
 }
 
 function fresh(flow: Flow | null, source: Flow | null = flow): State {
@@ -31,6 +33,7 @@ function fresh(flow: Flow | null, source: Flow | null = flow): State {
     dirty: false,
     outdated: false,
     check: null,
+    checked: null,
   };
 }
 
@@ -39,6 +42,8 @@ export interface Draft {
   flow: Flow | null;
   dirty: boolean;
   outdated: boolean;
+  /** The last change has not been checked yet: the problems shown are of the version before. */
+  checking: boolean;
   saving: boolean;
   saveProblem: ApiError | null;
   edit: (change: (spec: FlowSpec) => FlowSpec, placed?: Record<string, Point>) => void;
@@ -81,7 +86,7 @@ export function useDraft(flow: Flow | null, agents: Agents): Draft {
     const timer = window.setTimeout(() => {
       post<Check>("check/flow", { spec }).then(
         (check) => {
-          setState((now) => (now.spec === spec ? { ...now, check } : now));
+          setState((now) => (now.spec === spec ? { ...now, check, checked: spec } : now));
         },
         () => undefined, // the page shows a lost connection by itself
       );
@@ -148,7 +153,9 @@ export function useDraft(flow: Flow | null, agents: Agents): Draft {
       return `${added.message} ${added.fix}`.trim();
     }
     setState((current) =>
-      current.spec === now.spec ? { ...current, spec: candidate, dirty: true, check } : current,
+      current.spec === now.spec
+        ? { ...current, spec: candidate, dirty: true, check, checked: candidate }
+        : current,
     );
     return null;
   }, []);
@@ -207,6 +214,7 @@ export function useDraft(flow: Flow | null, agents: Agents): Draft {
     flow: shown,
     dirty: state.dirty,
     outdated: state.outdated,
+    checking: state.dirty && state.spec !== state.checked && state.spec !== state.base?.spec,
     saving,
     saveProblem,
     edit,

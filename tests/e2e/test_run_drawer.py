@@ -37,6 +37,15 @@ def test_the_live_thread_follows_the_motion_setting(
         assert part.evaluate("part => getComputedStyle(part).animationName") == name
 
 
+def test_a_failed_run_leads_to_the_step_that_failed(open_studio: Open, studio_root: Path) -> None:
+    page = open_studio(studio_root, PacedProvider(ANSWERS[:3]), path="/?flow=weekly_brief")
+    start_run(page)
+    result = page.get_by_role("region", name="Result")
+    result.get_by_role("button", name="Show Brief writer").click()
+    settings = page.get_by_role("complementary", name="Inspector")
+    expect(settings.get_by_role("heading", name="Brief writer")).to_be_visible()
+
+
 def test_unsaved_changes_are_saved_before_a_run(open_studio: Open, studio_root: Path) -> None:
     page = open_studio(studio_root, path="/?flow=weekly_brief")
     step(page, "Approve").click()

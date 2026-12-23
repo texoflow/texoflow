@@ -10,7 +10,7 @@ import { FAMILIES, type Family, KIND_LIST } from "../nodes/kinds";
 import { AgentTile, KindIcon } from "../nodes/Tile";
 import { Button, Chip, Empty, ICON, IconButton, SearchField, Tabs } from "../ui";
 
-type Tab = "agents" | "steps" | "templates";
+export type Tab = "agents" | "steps" | "templates";
 const TABS: { value: Tab; label: string }[] = [
   { value: "agents", label: "Agents" },
   { value: "steps", label: "Steps" },
@@ -40,10 +40,12 @@ interface LibraryProps {
   adding: boolean;
   onClose: () => void;
   editing: LibraryEditing | null;
+  tab: Tab;
+  onTab: (tab: Tab) => void;
 }
 
 export function Library(props: LibraryProps) {
-  const [tab, setTab] = useState<Tab>("agents");
+  const { tab, onTab: setTab } = props;
   return (
     <aside className="panel library" aria-label="Library">
       <div className="panel-head">
@@ -193,7 +195,7 @@ function StepKinds({ editing }: { editing: LibraryEditing | null }) {
           return (
             <li
               key={type}
-              className={draggable ? "kind kind-addable" : "kind"}
+              className={`kind${draggable ? " kind-addable" : ""}${whyNot ? " kind-off" : ""}`}
               draggable={draggable}
               onDragStart={draggable ? carry({ kind: type }) : undefined}
             >
@@ -213,7 +215,7 @@ function StepKinds({ editing }: { editing: LibraryEditing | null }) {
               )}
               <span className="entry-about">
                 {kind.blurb}
-                {editing && whyNot && <span className="kind-note"> {whyNot}</span>}
+                {editing && whyNot && <span className="kind-note">{whyNot}</span>}
               </span>
             </li>
           );

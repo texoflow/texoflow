@@ -97,13 +97,13 @@
 }
 
 .orbit-track {
-  stroke: var(--live);
+  stroke: var(--live-line);
   stroke-width: 5;
   opacity: 0.28;
 }
 
 .orbit-thread {
-  stroke: var(--live);
+  stroke: var(--live-line);
   stroke-width: 6;
   stroke-linecap: round;
   stroke-dasharray: 30 70;
@@ -257,15 +257,19 @@
 /* ------------------------------------------------------------------ steps */
 .step {
   position: relative;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-card);
   border-radius: var(--radius-node);
   background: var(--surface);
   box-shadow: var(--rest);
   text-align: left;
 }
 
+/* Uses the agent chosen in the library: a soft band, since a firm line means "chosen". */
 .step-related {
-  border-color: var(--indigo);
+  border-color: var(--indigo-mid);
+  box-shadow:
+    0 0 0 5px var(--indigo-soft),
+    var(--rest);
 }
 
 .step-selected {
@@ -276,9 +280,9 @@
     var(--lift);
 }
 
-/* Lit from its edge: a bright band, with a darker line that can be seen on any background. */
+/* Lit from its edge: a bright band, with a firmer line that can be seen on any background. */
 .step-running {
-  border-color: var(--saffron);
+  border-color: var(--live-line);
   box-shadow:
     0 0 0 4px var(--live-soft),
     var(--lift);
@@ -330,8 +334,21 @@
   min-width: 0;
 }
 
-.step-head > .step-title {
+.step-head > .step-title,
+.step-names {
   flex: 1;
+  min-width: 0;
+}
+
+.step-names {
+  display: grid;
+}
+
+.step-id {
+  overflow: hidden;
+  color: var(--ink-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* A card has room for a name on two lines. */
@@ -366,9 +383,14 @@
   background: var(--wash, var(--surface-quiet));
 }
 
+/* On a surface of its own, so that no agent's colour is taken for "done" or "failed". */
 .step-foot > .status {
   flex: none;
+  min-height: 22px;
   margin-left: auto;
+  padding: 0 7px;
+  border-radius: var(--radius-chip);
+  background: var(--surface);
 }
 
 .detail {
@@ -395,26 +417,44 @@
 /* The agents a router chooses from stand together. */
 .team {
   display: flex;
+  align-items: center;
+  gap: var(--space-1);
 }
 
-.team > .tile {
-  box-shadow: 0 0 0 2px var(--surface-quiet);
+/* Far away, a card says less in larger letters. */
+.canvas-far .card-about {
+  display: none;
 }
 
-.team > .tile + .tile {
-  margin-left: -5px;
+.canvas-far .card > .step-head {
+  margin-block: auto;
+}
+
+.canvas-far .step-title {
+  font-size: var(--text-16);
+}
+
+.canvas-far .small-more {
+  display: none;
+}
+
+.canvas-far .detail,
+.canvas-far .small-kind,
+.canvas-far .step .status {
+  font-size: var(--text-14);
 }
 
 /* A person's checkpoint: dashed in every state; the colour and a word show the state. */
 .approval {
-  --wash: var(--saffron-soft);
-
   border-style: dashed;
   border-color: var(--line-strong);
 }
 
+/* Amber fills the foot only while somebody has to answer. */
 .approval.step-running {
-  border-color: var(--saffron);
+  --wash: var(--saffron-soft);
+
+  border-color: var(--live-line);
 }
 
 .approval.step-selected {

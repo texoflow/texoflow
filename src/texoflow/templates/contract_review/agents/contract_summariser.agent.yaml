@@ -9,5 +9,5 @@ model: smart
 output_schema:
   summary: {type: string}
   risk: {enum: [low, medium, high]}
-color: teal
-icon: pen
+color: weld
+icon: note

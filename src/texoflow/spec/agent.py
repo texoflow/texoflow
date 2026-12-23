@@ -14,9 +14,9 @@ THREAD_COLOURS = (
 )  # fmt: skip
 ThreadColour = Literal["indigo", "teal", "plum", "slate", "madder", "weld", "saffron", "moss"]
 AgentIcon = Literal[
-    "search", "compass", "pen", "book", "chat", "headset", "people", "receipt", "coins", "wrench",
-    "code", "chart", "scales", "shield", "checklist", "mail", "calendar", "globe", "megaphone",
-    "box", "bulb", "flask", "image", "spool",
+    "search", "compass", "pen", "note", "book", "chat", "headset", "people", "receipt", "coins",
+    "wrench", "code", "chart", "scales", "shield", "checklist", "mail", "calendar", "globe",
+    "megaphone", "box", "bulb", "flask", "image", "spool",
 ]  # fmt: skip
 
 

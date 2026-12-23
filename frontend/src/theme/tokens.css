@@ -15,6 +15,8 @@
   --surface-quiet: light-dark(#f3f5fa, #131720);
   --surface-hover: light-dark(#ebeff6, #262c39);
   --line: light-dark(#dce2ec, #2a3140);
+  /* Round a card on the canvas: in the dark a shadow alone does not lift it. */
+  --line-card: light-dark(#dce2ec, #3a4458);
   /* Round a button or a switch, and round what is typed in: at least 3:1. */
   --line-mid: light-dark(#cbd3e1, #3a4458);
   --line-strong: light-dark(#7b869b, #707b92);
@@ -30,8 +32,11 @@
   --indigo: light-dark(#1d4fe0, #8fabff);
   --indigo-strong: light-dark(#163db3, #b0c4ff);
   --indigo-soft: light-dark(#e5ecff, #1c2a52);
-  --on-indigo: light-dark(#ffffff, #0b1433);
   --indigo-mid: light-dark(#86a3f5, #4d69c4);
+  /* A filled button, or a box that is ticked. */
+  --action: light-dark(#1d4fe0, #3b6cf5);
+  --action-strong: light-dark(#163db3, #2f5fe6);
+  --on-action: light-dark(#ffffff, #ffffff);
   --saffron: light-dark(#b06a00, #ffbe3d);
   --saffron-text: light-dark(#7f4c00, #ffc95c);
   --saffron-soft: light-dark(#fff1d2, #3a2c10);
@@ -40,20 +45,22 @@
   --weld: light-dark(#16764a, #6fd6a0);
   --weld-soft: light-dark(#dcf5e8, #14372a);
 
-  /* The one bright thread: it runs along the connectors and round the agent at work. */
-  --live: light-dark(#ffae1a, #ffbe3d);
+  /* The one bright thread. Along a connector: a light length on a deeper thread. Round the
+     agent at work, and round its card: one line that shows on any surface. */
+  --live: light-dark(#ffe08a, #ffbe3d);
+  --live-deep: light-dark(#c76400, #8a5f12);
+  --live-line: light-dark(#d06a00, #ffbe3d);
   --live-soft: light-dark(#ffdf9e, #4f3c14);
-  --live-deep: light-dark(#8f5400, #8a5f12);
 
   /* Run is the darkest thing on a light screen and the lightest on a dark one. */
   --run: light-dark(#10131b, #eff2f8);
   --run-strong: light-dark(#2b3140, #ffffff);
   --on-run: light-dark(#ffffff, #10131b);
-  --run-mark: light-dark(#ffbe3d, #a86400);
+  --run-mark: light-dark(#ffbe3d, #c96f00);
 
   /* Agent colours (spec/agent.py THREAD_COLOURS): the tile and its thread, the second colour
      inside its icon, and a wash of it behind the agent's details. */
-  --thread-indigo: light-dark(#3d5cf0, #5f7bff);
+  --thread-indigo: light-dark(#0f74c0, #2b8ad6);
   --thread-teal: light-dark(#07857f, #169a92);
   --thread-plum: light-dark(#a03cb4, #b65aca);
   --thread-slate: light-dark(#4b5b76, #67799a);
@@ -71,7 +78,7 @@
   --dab-saffron: light-dark(#ffe07a, #ffe07a);
   --dab-moss: light-dark(#f6ee7c, #f6ee7c);
   --dab-undyed: light-dark(#d3dae6, #a3adc0);
-  --wash-indigo: light-dark(#eaeeff, #20294a);
+  --wash-indigo: light-dark(#e2f1fc, #142f47);
   --wash-teal: light-dark(#dff6f3, #143532);
   --wash-plum: light-dark(#f9e9fc, #372040);
   --wash-slate: light-dark(#e9eef6, #252e3e);

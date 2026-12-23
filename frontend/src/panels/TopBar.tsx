@@ -62,6 +62,8 @@ interface TopBarProps {
   onView: (view: View) => void;
   /** null until the workflow has loaded. */
   diagnostics: Diagnostic[] | null;
+  /** The last change is still being checked. */
+  checking: boolean;
   onProblems: () => void;
   /** The workflow can be drawn, so there are views to choose from. */
   viewable: boolean;
@@ -70,6 +72,8 @@ interface TopBarProps {
   onStop: (() => void) | null;
   /** Another button on screen is the next thing to press. */
   quiet: boolean;
+  /** Nothing but the start of a workflow yet: running it is possible, but not what comes next. */
+  empty: boolean;
   onRun: () => void;
   /** There are changes on screen that are not in the file yet. */
   dirty: boolean;
@@ -86,7 +90,7 @@ interface TopBarProps {
 export function TopBar(props: TopBarProps) {
   const { flows, flow, onFlow, view, onView, diagnostics, onProblems } = props;
   const { viewable, running, onStop, quiet, onRun, dirty, saving, onSave, onNewFlow } = props;
-  const { creating, outdated, onShortcuts } = props;
+  const { creating, outdated, onShortcuts, checking, empty } = props;
   const errors = diagnostics?.filter((d) => d.severity === "error").length ?? 0;
   return (
     <header className="topbar">
@@ -98,11 +102,16 @@ export function TopBar(props: TopBarProps) {
           <div className="picker">
             <select
               aria-label="Workflow"
-              value={flow}
+              value={creating ? "" : flow}
               onChange={(event) => {
                 onFlow(event.target.value);
               }}
             >
+              {creating && (
+                <option value="" hidden>
+                  New workflow
+                </option>
+              )}
               {flows.map(({ name }) => (
                 <option key={name} value={name}>
                   {readable(name)}
@@ -118,10 +127,16 @@ export function TopBar(props: TopBarProps) {
           </IconButton>
         )}
       </div>
-      {flow === null || !viewable ? (
+      {flow === null || creating ? (
         <span />
       ) : (
-        <Segments label="View" options={VIEWS} value={view} onChange={onView} />
+        <Segments
+          label="View"
+          options={VIEWS}
+          value={view}
+          onChange={onView}
+          disabled={!viewable}
+        />
       )}
       <div className="topbar-side">
         <IconButton
@@ -133,8 +148,10 @@ export function TopBar(props: TopBarProps) {
         </IconButton>
         <ThemeSwitch />
         {/* What is about this workflow stands apart from what is about the Studio. */}
-        {diagnostics && !creating && <LintStatus diagnostics={diagnostics} onClick={onProblems} />}
-        {flow !== null && viewable && (
+        {diagnostics && !creating && (
+          <LintStatus diagnostics={diagnostics} checking={checking} onClick={onProblems} />
+        )}
+        {flow !== null && !creating && (
           <Button
             kind={dirty && !quiet && !outdated ? "primary" : "plain"}
             className="topbar-save"
@@ -148,14 +165,14 @@ export function TopBar(props: TopBarProps) {
             }
           >
             {saving ? <LoaderCircle size={ICON} aria-hidden /> : <Save size={ICON} aria-hidden />}
-            {saving ? "Saving" : dirty ? "Save" : "Saved"}
+            <span className="roomy">{saving ? "Saving" : dirty ? "Save" : "Saved"}</span>
           </Button>
         )}
         {flow !== null && !creating && (
           // One button that turns into the other, so it keeps the keyboard focus. While a run
           // starts or stops it only says that it is unavailable: a disabled button loses the focus.
           <Button
-            kind={onStop || quiet || dirty ? "plain" : "run"}
+            kind={onStop || quiet || dirty || empty ? "plain" : "run"}
             className="topbar-run"
             onClick={onStop ?? (running ? undefined : onRun)}
             aria-disabled={running && !onStop}
@@ -185,19 +202,33 @@ export function TopBar(props: TopBarProps) {
   );
 }
 
-function LintStatus({ diagnostics, onClick }: { diagnostics: Diagnostic[]; onClick: () => void }) {
+interface LintStatusProps {
+  diagnostics: Diagnostic[];
+  checking: boolean;
+  onClick: () => void;
+}
+
+function LintStatus({ diagnostics, checking, onClick }: LintStatusProps) {
   const errors = diagnostics.filter((d) => d.severity === "error").length;
-  const kind = errors > 0 ? "error" : diagnostics.length > 0 ? "warning" : "ok";
-  const Icon = { error: CircleAlert, warning: TriangleAlert, ok: CircleCheck }[kind];
+  // "Passed" is only said of what is on the screen.
+  const passed = checking ? "checking" : "ok";
+  const kind = errors > 0 ? "error" : diagnostics.length > 0 ? "warning" : passed;
+  const Icon = {
+    error: CircleAlert,
+    warning: TriangleAlert,
+    checking: LoaderCircle,
+    ok: CircleCheck,
+  }[kind];
   const words = {
     error: plural(errors, "error"),
     warning: plural(diagnostics.length, "warning"),
+    checking: "Checking",
     ok: "Checks passed",
   }[kind];
   return (
-    <Button kind="quiet" className={`topbar-checks lint-${kind}`} onClick={onClick}>
+    <Button kind="quiet" className={`topbar-checks lint-${kind}`} title={words} onClick={onClick}>
       <Icon size={ICON} aria-hidden />
-      {words}
+      <span className="roomy">{words}</span>
     </Button>
   );
 }

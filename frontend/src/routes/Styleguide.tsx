@@ -49,7 +49,9 @@ const COLOURS = [
   "indigo",
   "indigo-strong",
   "indigo-soft",
-  "on-indigo",
+  "action",
+  "action-strong",
+  "on-action",
   "saffron",
   "saffron-text",
   "saffron-soft",
@@ -60,6 +62,7 @@ const COLOURS = [
   "run",
   "live",
   "live-deep",
+  "live-line",
 ];
 const SIZES = ["28", "20", "16", "14", "12"];
 const STEP_STATES: StepStatus[] = [

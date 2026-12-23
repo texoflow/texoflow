@@ -13,8 +13,9 @@ import {
   ReactFlowProvider,
   useReactFlow,
   useViewport,
+  useViewportStore,
 } from "@xyflow/react";
-import { Maximize, ZoomIn, ZoomOut } from "lucide-react";
+import { Maximize, Plus, ZoomIn, ZoomOut } from "lucide-react";
 import {
   type DragEvent,
   type KeyboardEvent,
@@ -30,8 +31,10 @@ import {
   type Agents,
   type Area,
   areaOf,
+  centre,
   type EdgeState,
   edgeState,
+  FAR,
   frame,
   inOrder,
   names,
@@ -49,7 +52,7 @@ import {
 import type { Flow, FlowSpec, NodeSpec, Run, StepStatus } from "../lib/types";
 import { KINDS } from "../nodes/kinds";
 import { StepCard } from "../nodes/StepCard";
-import { dyed, GRID } from "../theme/tokens";
+import { dyed, GAP, GRID } from "../theme/tokens";
 import { ICON, IconButton, statusWord } from "../ui";
 import { Grid } from "./Grid";
 import { Thread } from "./Thread";
@@ -62,6 +65,7 @@ type StepNode = Node<
     problem: Severity | undefined;
     chosen: boolean;
     related: boolean;
+    twin: boolean;
     editable: boolean;
     /** Where threads are plugged in, in the colour and state of the first one. */
     ports: { into: Joined | undefined; out: Joined | undefined };
@@ -72,7 +76,11 @@ interface Joined {
   color: string | undefined;
   state: EdgeState;
 }
-type ThreadEdge = FlowEdge<Joined & Record<string, unknown>, "thread">;
+interface Woven extends Joined {
+  /** Threads of several agents end in the same step. */
+  mixed: boolean;
+}
+type ThreadEdge = FlowEdge<Woven & Record<string, unknown>, "thread">;
 
 const NODE_TYPES = { step: Step };
 const EDGE_TYPES = { thread: ThreadLine };
@@ -122,9 +130,13 @@ interface CanvasProps {
   selected: string | null;
   /** The agent chosen in the library: steps that use it are marked. */
   agent: string | null;
+  /** The first step with a problem, while the problems are being shown. */
+  troubled: string | null;
   onSelect: (id: string | null) => void;
   /** Enter on a step: choose it and go to its settings. */
   onOpen: (id: string) => void;
+  /** Go to where steps can be picked. */
+  onPick: () => void;
   editing: CanvasEditing | null;
 }
 
@@ -152,16 +164,34 @@ export function Canvas(props: CanvasProps) {
   );
 }
 
-function Board({ flow, spec, agents, run, selected, agent, onSelect, onOpen, editing }: CanvasProps) {
+function Board(props: CanvasProps) {
+  const { flow, spec, agents, run, selected, agent, troubled, onSelect, onOpen, onPick } = props;
+  const { editing } = props;
   const saved = flow.layout.positions;
   const placed = useMemo(() => place(spec, saved), [spec, saved]);
   /** The thread chosen with a click or Enter, so Delete can remove it. */
   const [thread, setThread] = useState<string | null>(null);
   const problems = useMemo(() => stepProblems(flow), [flow]);
-  const { screen, showStart, keep, showAll } = useView(spec, placed, selected);
+  const order = useMemo(() => inOrder(spec.nodes, spec.edges), [spec]);
+  const uses = (id: string) => {
+    const node = spec.nodes[id];
+    return agent !== null && (node?.agent === agent || names(node?.agents).includes(agent));
+  };
+  // What the panel beside the canvas is about stays in sight.
+  const { screen, showStart, keep, showAll } = useView(
+    spec,
+    placed,
+    selected ?? order.find(uses) ?? troubled,
+  );
   const { screenToFlowPosition } = useReactFlow();
+  const far = useViewportStore(({ transform }) => transform[2] < FAR);
   const editable = editing !== null;
+  const titles = order.map((id) => titleOf(id, spec.nodes[id] ?? { type: "input" }, agents));
 
+  const mixed = (target: string) => {
+    const into = (spec.edges ?? []).filter(([, to]) => to === target);
+    return new Set(into.map(([from]) => threadOf(spec.nodes[from], agents))).size > 1;
+  };
   const edges: ThreadEdge[] = (spec.edges ?? []).map(([source, target]) => {
     const from = spec.nodes[source];
     const to = spec.nodes[target];
@@ -180,16 +210,20 @@ function Board({ flow, spec, agents, run, selected, agent, onSelect, onOpen, edi
       data: {
         color: threadOf(from, agents),
         state: run ? edgeState(stepStatus(source, run), stepStatus(target, run)) : "still",
+        mixed: mixed(target),
       },
     };
   });
   // In running order, which is also the order Tab goes through them.
-  const nodes: StepNode[] = inOrder(spec.nodes, spec.edges).map((id) => {
+  const nodes: StepNode[] = order.map((id, index) => {
     const node = spec.nodes[id] ?? { type: "input" };
     const status = run ? stepStatus(id, run) : undefined;
+    const title = titles[index];
+    const twin = titles.filter((other) => other === title).length > 1;
     const name = [
-      titleOf(id, node, agents),
+      title,
       KINDS[node.type].label,
+      twin && id,
       status && statusWord(status).toLowerCase(),
       problems.get(id),
     ];
@@ -203,7 +237,8 @@ function Board({ flow, spec, agents, run, selected, agent, onSelect, onOpen, edi
         status,
         problem: problems.get(id),
         chosen: id === selected,
-        related: agent !== null && (node.agent === agent || names(node.agents).includes(agent)),
+        related: uses(id),
+        twin,
         editable,
         // A live thread first: that is where the work is.
         ports: {
@@ -300,7 +335,7 @@ function Board({ flow, spec, agents, run, selected, agent, onSelect, onOpen, edi
 
   return (
     <div
-      className={editable ? "canvas canvas-editable" : "canvas"}
+      className={["canvas", editable && "canvas-editable", far && "canvas-far"].filter(Boolean).join(" ")}
       role="region"
       aria-label="Canvas"
       ref={screen}
@@ -372,7 +407,7 @@ function Board({ flow, spec, agents, run, selected, agent, onSelect, onOpen, edi
       </ReactFlow>
       <Controls onWhole={showAll} onZoom={keep} />
       {editing && Object.values(spec.nodes).every((node) => node.type === "input") && (
-        <Hint area={areaOf(spec, placed)} />
+        <FirstStep area={areaOf(spec, placed)} onPick={onPick} />
       )}
     </div>
   );
@@ -381,18 +416,19 @@ function Board({ flow, spec, agents, run, selected, agent, onSelect, onOpen, edi
 /**
  * Frames the workflow when it opens, and again when the window changes, until the person moves it.
  * Panels opening and closing never change the scale: text must not shrink under the reader.
+ * `subject` is the step that has to be in sight.
  */
-function useView(spec: FlowSpec, placed: Map<string, Point>, selected: string | null) {
+function useView(spec: FlowSpec, placed: Map<string, Point>, subject: string | null) {
   const { getViewport, setViewport } = useReactFlow();
   const screen = useRef<HTMLDivElement>(null);
   const moved = useRef(false);
   const whole = useRef(false);
-  const chosen = useRef(selected);
+  const shown = useRef(subject);
   /** What the view was last framed for. */
-  const framed = useRef({ window: 0, steps: 0, height: 0 });
+  const framed = useRef({ window: 0, steps: 0, width: 0, height: 0 });
   useEffect(() => {
-    chosen.current = selected;
-  }, [selected]);
+    shown.current = subject;
+  }, [subject]);
 
   const arrange = useCallback(() => {
     const box = screen.current?.getBoundingClientRect();
@@ -400,17 +436,18 @@ function useView(spec: FlowSpec, placed: Map<string, Point>, selected: string | 
       return;
     }
     const last = framed.current;
-    framed.current = { window: window.innerWidth, steps: placed.size, height: box.height };
+    const { width, height } = box;
+    framed.current = { window: window.innerWidth, steps: placed.size, width, height };
     const view = getViewport();
     let next = { ...view };
     if (!moved.current && (last.window !== window.innerWidth || last.steps !== placed.size)) {
       next = frame(spec, placed, box, whole.current);
-    } else if (!moved.current) {
-      next.y += (box.height - last.height) / 2; // stay centred when the run drawer opens
+    } else if (!moved.current && (last.width !== width || last.height !== height)) {
+      next = { ...centre(spec, placed, box, view.zoom), zoom: view.zoom }; // a panel opened
     }
-    // The chosen step stays in sight: a step just added may lie past the edge of the view.
-    const at = chosen.current === null ? undefined : placed.get(chosen.current);
-    const node = chosen.current === null ? undefined : spec.nodes[chosen.current];
+    // A step just added may lie past the edge of the view.
+    const at = shown.current === null ? undefined : placed.get(shown.current);
+    const node = shown.current === null ? undefined : spec.nodes[shown.current];
     if (at && node) {
       const by = slide(next, at, sizeOf(node), box);
       next.x += by.x;
@@ -427,7 +464,7 @@ function useView(spec: FlowSpec, placed: Map<string, Point>, selected: string | 
   // Again when a step is chosen, added or removed; not on every move, which would fight a drag.
   useEffect(() => {
     latest.current();
-  }, [selected, placed.size]);
+  }, [subject, placed.size]);
   useEffect(() => {
     const observer = new ResizeObserver(arrange);
     if (screen.current) {
@@ -450,7 +487,7 @@ function useView(spec: FlowSpec, placed: Map<string, Point>, selected: string | 
     }
   }, [spec, placed, setViewport]);
   const showStart = useCallback(() => {
-    framed.current = { window: 0, steps: 0, height: 0 };
+    framed.current = { window: 0, steps: 0, width: 0, height: 0 };
     arrange();
   }, [arrange]);
   return { screen, showStart, keep, showAll };
@@ -472,6 +509,7 @@ function Step({ id, data }: NodeProps<StepNode>) {
         problem={data.problem}
         selected={data.chosen}
         related={data.related}
+        twin={data.twin}
       />
       <Port side="in" joined={data.ports.into} />
       <Port side="out" joined={data.ports.out} />
@@ -496,14 +534,21 @@ function Port({ side, joined }: { side: "in" | "out"; joined: Joined | undefined
   );
 }
 
+/** How much of the threads into one step lies on top of each other, after their last bend. */
+const SHARED = 10;
+
 function ThreadLine(props: EdgeProps<ThreadEdge>) {
+  const { data, selected = false, targetX: x, targetY: y } = props;
   const [path] = getSmoothStepPath({ ...props, borderRadius: 14, offset: 16 });
+  const state = data?.state ?? "still";
+  const plain = data?.mixed && state !== "live" && state !== "waiting";
   return (
     <Thread
       path={path}
-      color={props.data?.color}
-      state={props.data?.state ?? "still"}
-      selected={props.selected ?? false}
+      color={data?.color}
+      state={state}
+      selected={selected}
+      shared={plain ? `M${String(x - SHARED)} ${String(y)}H${String(x)}` : undefined}
     />
   );
 }
@@ -513,17 +558,21 @@ function MovingGrid() {
   return <Grid x={x} y={y} zoom={zoom} />;
 }
 
-/** What to do on a new workflow, just below its first step at any zoom. */
-function Hint({ area }: { area: Area | null }) {
+/** What to do on a new workflow, where its next step would be. */
+function FirstStep({ area, onPick }: { area: Area | null; onPick: () => void }) {
   const { x, y, zoom } = useViewport();
-  const under = area && {
-    left: x + (area.x + area.width / 2) * zoom,
-    top: y + (area.y + area.height) * zoom,
+  const beside = area && {
+    left: x + (area.x + area.width) * zoom + GAP.x,
+    top: y + (area.y + area.height / 2) * zoom,
   };
   return (
-    <p className="canvas-hint" style={under ?? undefined}>
-      Add a step from the library, or drag one here.
-    </p>
+    <button type="button" className="first-step" style={beside ?? undefined} onClick={onPick}>
+      <Plus size={ICON} aria-hidden />
+      <span>
+        <strong>Add a step</strong>
+        <span className="muted">Pick one, or drag it here.</span>
+      </span>
+    </button>
   );
 }
 

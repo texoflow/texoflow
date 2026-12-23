@@ -6,4 +6,4 @@ task: Write an article of about 200 words that uses every note, in plain languag
 model: smart
 output_schema:
   draft: {type: string}
-color: slate
+color: saffron

@@ -33,6 +33,8 @@ interface StepProps {
   status?: StepStatus | undefined;
   /** What the checks of the file found in this step. */
   problem?: Severity | undefined;
+  /** Another step has the same name, so this one also shows its name in the file. */
+  twin?: boolean;
 }
 
 /**
@@ -78,11 +80,12 @@ export function StepMark({
   node,
   agents,
   size = 32,
-}: Pick<StepProps, "node" | "agents"> & { size?: 24 | 32 }) {
+  working = false,
+}: Pick<StepProps, "node" | "agents"> & { size?: 24 | 32; working?: boolean }) {
   return node.type === "agent" ? (
-    <AgentTile agent={agentOf(node, agents)} size={size} />
+    <AgentTile agent={agentOf(node, agents)} size={size} working={working} />
   ) : (
-    <KindIcon type={node.type} size={size} />
+    <KindIcon type={node.type} size={size} working={working} />
   );
 }
 
@@ -102,7 +105,10 @@ function AgentCard(props: StepProps) {
     <div className={look("card", props)} style={dyed(agent.color)}>
       <div className="step-head">
         <AgentTile agent={agent} size={40} working={props.status === "running"} />
-        <span className="step-title">{agent.name}</span>
+        <span className="step-names">
+          <span className="step-title">{agent.name}</span>
+          {props.twin && <span className="step-id mono">{props.id}</span>}
+        </span>
       </div>
       <p className="card-about">{agent.description}</p>
       <div className="step-foot">
@@ -117,6 +123,9 @@ function AgentCard(props: StepProps) {
     </div>
   );
 }
+
+/** How many tiles fit beside the state of a step. */
+const TEAM = 3;
 
 /** A step that is about other steps: it picks an agent, or repeats what is inside it. */
 function TeamCard({ about, fact, ...props }: StepProps & { about: string; fact: string }) {
@@ -133,9 +142,10 @@ function TeamCard({ about, fact, ...props }: StepProps & { about: string; fact: 
         {/* The agents, by the same tiles as on their own cards. */}
         {team.length > 0 && (
           <span className="team">
-            {team.slice(0, 4).map((agent, index) => (
+            {team.slice(0, TEAM).map((agent, index) => (
               <AgentTile key={index} agent={agent} size={24} />
             ))}
+            {team.length > TEAM && <span className="detail">+{team.length - TEAM}</span>}
           </span>
         )}
         {/* The state takes its place when there is one. */}
@@ -193,6 +203,7 @@ function ApprovalCard(props: StepProps) {
 
 function SmallCard(props: StepProps) {
   const { id, node, agents, status, problem } = props;
+  const { label } = KINDS[node.type];
   return (
     <div className={look("small-card", props)}>
       <KindIcon type={node.type} size={40} working={status === "running"} />
@@ -201,7 +212,10 @@ function SmallCard(props: StepProps) {
         {(status ?? problem) ? (
           <State {...props} />
         ) : (
-          <span className="small-kind">{detail(node)}</span>
+          <span className="small-kind">
+            {label}
+            <span className="small-more">{detail(node).slice(label.length)}</span>
+          </span>
         )}
       </span>
     </div>

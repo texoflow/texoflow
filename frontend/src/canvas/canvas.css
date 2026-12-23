@@ -3,19 +3,42 @@
   inset: 0;
 }
 
-/* An empty workflow says what to do next, below the Start step. */
-.canvas-hint {
+/* The place of a new workflow's next step: a card still to come, on a thread still to come. */
+.first-step {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: max-content;
-  max-width: 100%;
-  margin: var(--space-3) 0 0;
-  color: var(--ink-muted);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 64px;
+  padding: var(--space-2) var(--space-4);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-node);
+  background: var(--surface);
+  color: var(--ink);
   font-size: var(--text-14);
-  text-align: center;
-  transform: translateX(-50%);
-  pointer-events: none;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.first-step > span {
+  display: grid;
+}
+
+.first-step:hover {
+  background: var(--surface-hover);
+}
+
+.first-step::before {
+  position: absolute;
+  top: calc(50% - 1px);
+  right: 100%;
+  width: 48px;
+  border-top: var(--thread) dashed var(--line-strong);
+  content: "";
 }
 
 .canvas .react-flow {
@@ -99,6 +122,12 @@
 .canvas .react-flow__edge:focus-visible .thread,
 .thread-selected {
   stroke-width: 3;
+}
+
+/* Small pictures are enlarged a little; their threads are not. */
+.sketch .thread,
+.sketch .thread-shared {
+  vector-effect: non-scaling-stroke;
 }
 
 .thread-hit {
@@ -194,6 +223,13 @@
   stroke: var(--dye, var(--thread-undyed));
   stroke-width: var(--thread);
   stroke-linejoin: round;
+}
+
+/* Where threads of several agents have become one, just before a step. */
+.thread-shared {
+  fill: none;
+  stroke: var(--thread-undyed);
+  stroke-width: var(--thread);
 }
 
 /* Where a thread is plugged into a step: on the step's border, half in and half out. */

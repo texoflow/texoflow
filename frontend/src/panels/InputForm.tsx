@@ -62,7 +62,7 @@ export function InputForm({ spec, disabled, quiet, onRun, formRef }: InputFormPr
       ))}
       <div className="form-actions">
         <Button type="submit" kind={quiet ? "plain" : "run"} disabled={disabled}>
-          <Play size={ICON} aria-hidden />
+          <Play size={ICON} className="run-mark" aria-hidden />
           Run
         </Button>
       </div>

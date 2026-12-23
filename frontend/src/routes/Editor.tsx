@@ -24,7 +24,9 @@ import {
   whyNot,
 } from "../lib/edit";
 import {
+  type Agents,
   clearOf,
+  dyesOf,
   inOrder,
   place,
   type Point,
@@ -46,20 +48,20 @@ import {
   type Selection,
   StepDetails,
 } from "../panels/Inspector";
-import { Library, type LibraryEditing } from "../panels/Library";
+import { Library, type LibraryEditing, type Tab } from "../panels/Library";
+import { idFrom } from "../panels/AgentPanel";
 import { Outline } from "../panels/Outline";
 import { RunDrawer } from "../panels/RunDrawer";
 import { Shortcuts } from "../panels/Shortcuts";
 import { type StepEditing, StepEditor } from "../panels/StepEditor";
 import { TopBar, type View } from "../panels/TopBar";
 import { Wizard } from "../panels/Wizard";
-import { GAP, GRID } from "../theme/tokens";
+import { freeColour, GAP, GRID } from "../theme/tokens";
 import { Button, Field, ICON, IconButton, Notice, Problem } from "../ui";
 import type { Choices } from "../ui/SchemaForm";
 
 /** Wide enough for the library, the canvas and the inspector side by side. */
 const ROOMY = window.matchMedia("(min-width: 1200px)");
-const NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 
 export function Editor() {
   /** The workflow in the address; the project decides which one really opens. */
@@ -67,6 +69,7 @@ export function Editor() {
   const [view, setView] = useState<View>("canvas");
   const [selection, setSelection] = useState<Selection>(null);
   const [library, setLibrary] = useState(ROOMY.matches);
+  const [tab, setTab] = useState<Tab>("agents");
   // The canvas gets the room: details open when something is chosen, and on a small window the
   // library opens when it is asked for.
   const [inspector, setInspector] = useState(false);
@@ -113,7 +116,7 @@ export function Editor() {
   useEffect(() => {
     toRun.current = run.onEvent;
   }, [run.onEvent]);
-  const noAgents = useMemo(() => new Map(), []);
+  const noAgents: Agents = useMemo(() => new Map(), []);
   const draft = useDraft(onDisk, state?.agents ?? noAgents);
   const flow = draft.flow;
   const schemas = useSchemas();
@@ -125,6 +128,7 @@ export function Editor() {
       agents: [...(state?.agents.values() ?? [])].map((a) => ({
         id: a.id,
         name: a.spec?.name ?? a.id,
+        face: a.spec ? { color: "indigo", ...a.spec } : { name: a.id },
       })),
     }),
     [state],
@@ -270,6 +274,14 @@ export function Editor() {
       setChoosing(withWizard);
     }
   };
+  /** From the empty canvas to the steps it can start with. */
+  const pickStep = () => {
+    flushSync(() => {
+      setLibrary(true);
+      setTab("steps");
+    });
+    bench.current?.querySelector<HTMLElement>(".kind .button-icon")?.focus();
+  };
   const showProblems = () => {
     flushSync(() => {
       setSelection(null);
@@ -287,6 +299,15 @@ export function Editor() {
     models: choices.models,
     tools: choices.tools,
     agents: choices.agents.map(({ id }) => id),
+  };
+
+  /** For a new agent: the colour fewest others have, in the library or in this workflow. */
+  const newColour = () => {
+    const oneOffs = Object.values(spec?.nodes ?? {}).filter(({ agent }) => typeof agent === "object");
+    return freeColour([
+      ...[...agents.values()].map((agent) => agent.spec?.color ?? "indigo"),
+      ...oneOffs.flatMap((node) => dyesOf(node, agents)).filter((color) => color !== undefined),
+    ]);
   };
 
   /** Where a new step goes when it is not dropped somewhere: right of the others. */
@@ -315,7 +336,7 @@ export function Editor() {
       const model = stock.models[0];
       return model === undefined
         ? null
-        : { id: freshId(taken, "new_agent"), node: oneOffAgent(model) };
+        : { id: freshId(taken, "new_agent"), node: oneOffAgent(model, newColour()) };
     }
     const made = STARTERS[kind].make(stock);
     return typeof made === "string" ? null : { id: freshId(taken, STARTERS[kind].id), node: made };
@@ -487,6 +508,8 @@ export function Editor() {
   const step = selection?.kind === "step" ? selection.id : null;
   /** The run on screen, while it can be stopped from here. */
   const live = run.run?.status === "running" && run.run.active && !run.busy ? run.run : null;
+  /** No workflow, or one that cannot be read: the page itself says what to do. */
+  const nothingToInspect = selection === null && spec === null;
   let middle: ReactNode = null;
   if (connected && (problem ?? addProblem)) {
     middle = (
@@ -543,6 +566,8 @@ export function Editor() {
           agent={selection?.kind === "agent" ? selection.id : null}
           selected={step?.split(".")[0] ?? null}
           onOpen={openStep}
+          onPick={pickStep}
+          troubled={inspector && selection === null ? firstTroubled(flow) : null}
           editing={canvasEditing}
           {...shared}
         />
@@ -586,11 +611,13 @@ export function Editor() {
         view={view}
         onView={showView}
         diagnostics={flow?.diagnostics ?? null}
+        checking={draft.checking}
         onProblems={showProblems}
         viewable={Boolean(flow?.spec) && !creating && !choosing}
         running={run.run?.status === "running"}
         onStop={live && (() => void run.stop(live.run_id))}
         quiet={drawer || run.run?.status === "paused"}
+        empty={Object.values(spec?.nodes ?? {}).every((node) => node.type === "input")}
         onRun={pressRun}
         dirty={draft.dirty}
         saving={draft.saving}
@@ -616,7 +643,8 @@ export function Editor() {
               select({ kind: "agent", id });
             }}
             onNewAgent={() => {
-              select({ kind: "new-agent" });
+              const color = newColour();
+              select({ kind: "new-agent", start: color === "indigo" ? {} : { color } });
             }}
             onAddTemplate={(template) => void addTemplate(template)}
             onWizard={() => {
@@ -627,6 +655,8 @@ export function Editor() {
               toggle("library", false);
             }}
             editing={libraryEditing}
+            tab={tab}
+            onTab={setTab}
           />
         )}
         <div className="middle">
@@ -643,7 +673,7 @@ export function Editor() {
               <PanelLeftOpen size={ICON} aria-hidden />
             </IconButton>
           )}
-          {!inspector && !creating && !choosing && (
+          {!inspector && !creating && !choosing && !nothingToInspect && (
             <IconButton
               label="Show inspector"
               className="button-icon reopen reopen-inspector"
@@ -698,7 +728,7 @@ export function Editor() {
             {problemsNow(flow, draft.dirty)}
           </p>
         </div>
-        {inspector && state && (
+        {inspector && state && !nothingToInspect && (
           <Inspector
             flow={flow}
             agents={state.agents}
@@ -743,6 +773,11 @@ export function Editor() {
       )}
     </div>
   );
+}
+
+/** The first step on the canvas that has a problem. */
+function firstTroubled(flow: Flow): string | null {
+  return flow.diagnostics.find(({ node }) => node !== null)?.node?.split(".")[0] ?? null;
 }
 
 /** Errors that appear or go away while editing, for screen readers (the top bar shows them). */
@@ -820,11 +855,13 @@ function EditNotices(props: EditNoticesProps) {
           fix="Saving would replace that change, so it is refused. Load the file's version to continue; your changes here are dropped."
         >
           <span className="actions">
-            <Button onClick={props.onDiscard}>Load the file's version</Button>
+            <Button kind="primary" onClick={props.onDiscard}>
+              Load the file's version
+            </Button>
           </span>
         </Notice>
       )}
-      {refused && (
+      {refused && !outdated && (
         <Notice kind="error" title={refused.title} fix={refused.fix}>
           <span className="actions">
             <Button onClick={props.onDismiss}>
@@ -854,22 +891,18 @@ interface WelcomeProps {
 }
 
 function Welcome({ state, adding, onAdd, onWizard, onCreate, onCancel }: WelcomeProps) {
-  const [name, setName] = useState("");
+  const [title, setTitle] = useState("");
+  const blankForm = useRef<HTMLFormElement>(null);
+  const name = title.trim() === "" ? "" : idFrom(title, "workflow");
   const [problem, setProblem] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const taken = state.flows.some((f) => f.name.toLowerCase() === name.toLowerCase());
-  const wrong =
-    name === ""
-      ? undefined
-      : !NAME.test(name)
-        ? "Start with a letter; use letters, digits and _."
-        : taken
-          ? "There is already a workflow with this name."
-          : undefined;
+  const wrong = taken ? "There is already a workflow with this name." : undefined;
   const first = state.flows.length === 0;
   const blank = (
       <form
         className="stack"
+        ref={blankForm}
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
@@ -893,10 +926,10 @@ function Welcome({ state, adding, onAdd, onWizard, onCreate, onCancel }: Welcome
           {(ids) => (
             <input
               {...ids}
-              className="input mono"
-              value={name}
+              className="input"
+              value={title}
               onChange={(event) => {
-                setName(event.target.value);
+                setTitle(event.target.value);
               }}
             />
           )}
@@ -916,13 +949,23 @@ function Welcome({ state, adding, onAdd, onWizard, onCreate, onCancel }: Welcome
         <div>
           <h3>Start from a template</h3>
           <p className="muted">
-            Adds a workflow with its agents and prompts to{" "}
-            <strong>{state.project.folder}</strong>, as files you can change.
+            Adds a workflow with its agents and prompts to <strong>{state.project.folder}</strong>.
           </p>
         </div>
-        <Button kind={first ? "primary" : "plain"} onClick={onWizard}>
-          Help me choose
-        </Button>
+        <span className="actions">
+          <Button kind={first ? "primary" : "plain"} onClick={onWizard}>
+            Help me choose
+          </Button>
+          {first && (
+            <Button
+              onClick={() => {
+                blankForm.current?.querySelector("input")?.focus();
+              }}
+            >
+              Start blank
+            </Button>
+          )}
+        </span>
       </div>
       <ul className="welcome-templates">
         {state.templates.map((template) => (

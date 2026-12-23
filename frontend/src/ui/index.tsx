@@ -62,20 +62,21 @@ interface SegmentsProps<T extends string> {
   onChange: (value: T) => void;
   /** Show icons alone; the labels stay for screen readers and as tooltips. */
   iconsOnly?: boolean;
+  disabled?: boolean;
 }
 
 /** One choice out of a few. Built on radio buttons, so arrow keys work without extra code. */
 export function Segments<T extends string>(props: SegmentsProps<T>) {
-  const { label, options, value, onChange, iconsOnly = false } = props;
+  const { label, options, value, onChange, iconsOnly = false, disabled = false } = props;
   const name = useId();
   return (
-    <fieldset className="segments">
+    <fieldset className="segments" disabled={disabled}>
       <legend className="hidden-text">{label}</legend>
       {options.map((option) => (
         <label
           key={option.value}
           className={iconsOnly ? "segment segment-icon" : "segment"}
-          title={iconsOnly ? option.label : undefined}
+          title={option.icon ? option.label : undefined}
         >
           <input
             type="radio"
@@ -86,7 +87,7 @@ export function Segments<T extends string>(props: SegmentsProps<T>) {
             }}
           />
           {option.icon}
-          <span className={iconsOnly ? "hidden-text" : undefined}>{option.label}</span>
+          <span className={iconsOnly ? "hidden-text" : "roomy"}>{option.label}</span>
         </label>
       ))}
     </fieldset>
@@ -340,9 +341,11 @@ export function Facts({ children }: { children: ReactNode }) {
   return <dl className="facts">{children}</dl>;
 }
 
-export function Fact({ label, children }: { label: string; children: ReactNode }) {
+/** `wide` for a value that needs the whole width, below its label. */
+export function Fact(props: { label: string; wide?: boolean; children: ReactNode }) {
+  const { label, wide = false, children } = props;
   return (
-    <div>
+    <div className={wide ? "fact-wide" : undefined}>
       <dt>{label}</dt>
       <dd>{children}</dd>
     </div>

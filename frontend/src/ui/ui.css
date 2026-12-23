@@ -29,13 +29,13 @@
 }
 
 .button-primary {
-  border-color: var(--indigo);
-  background: var(--indigo);
-  color: var(--on-indigo);
+  border-color: var(--action);
+  background: var(--action);
+  color: var(--on-action);
 }
 
 .button-primary:hover:not(:disabled) {
-  background: var(--indigo-strong);
+  background: var(--action-strong);
 }
 
 .button-primary:disabled {
@@ -107,6 +107,14 @@
 
 .segment:hover {
   color: var(--ink);
+}
+
+.segments:disabled .segment,
+.segments:disabled .segment input {
+  background: none;
+  box-shadow: none;
+  color: var(--ink-muted);
+  cursor: not-allowed;
 }
 
 .segment input {
@@ -255,8 +263,8 @@ input[type="radio"].radio {
 
 input[type="checkbox"]:checked,
 input[type="radio"].radio:checked {
-  border-color: var(--indigo);
-  background: var(--indigo);
+  border-color: var(--action);
+  background: var(--action);
 }
 
 input[type="checkbox"]:checked::before {
@@ -265,7 +273,7 @@ input[type="checkbox"]:checked::before {
   left: 4px;
   width: 6px;
   height: 10px;
-  border: solid var(--on-indigo);
+  border: solid var(--on-action);
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
   content: "";
@@ -275,7 +283,7 @@ input[type="radio"].radio:checked::before {
   position: absolute;
   inset: 4px;
   border-radius: var(--radius-round);
-  background: var(--on-indigo);
+  background: var(--on-action);
   content: "";
 }
 
@@ -482,6 +490,11 @@ input[type="checkbox"]:disabled {
   border-top: 1px solid var(--line);
 }
 
+.facts > .fact-wide {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
 .facts dt {
   color: var(--ink-muted);
 }
@@ -501,7 +514,7 @@ input[type="checkbox"]:disabled {
   max-height: 240px;
   padding: var(--space-2) var(--space-3);
   overflow: auto;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-node);
   background: var(--surface-quiet);
   font-family: var(--font-mono);
   font-size: var(--text-12);
@@ -595,6 +608,9 @@ input[type="checkbox"]:disabled {
 }
 
 .more > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
   width: fit-content;
   border-radius: var(--radius-chip);
   color: var(--indigo);
@@ -602,8 +618,21 @@ input[type="checkbox"]:disabled {
   cursor: pointer;
 }
 
+.more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.more > summary > svg {
+  margin-left: -4px;
+  transition: rotate var(--quick) var(--ease);
+}
+
 .more[open] > summary {
   margin-bottom: var(--space-3);
+}
+
+.more[open] > summary > svg {
+  rotate: 90deg;
 }
 
 /* ------------------------------------------------------------- determinism */
@@ -625,24 +654,24 @@ input[type="checkbox"]:disabled {
 
 .meter {
   display: flex;
-  gap: 2px;
-  height: 6px;
+  gap: 3px;
+  height: 8px;
 }
 
 .meter > span {
-  flex-basis: 0;
+  flex: 1;
   border-radius: var(--radius-round);
 }
 
-/* As on the discs: the more dye, the more is left to a model. */
+/* The colours of the steps' own tiles. */
 .meter-fixed {
-  background: var(--thread-undyed);
+  background: var(--line-mid);
 }
 
 .meter-bounded {
-  background: var(--indigo-mid);
+  background: var(--dab-model);
 }
 
 .meter-agentic {
-  background: var(--indigo);
+  background: var(--dye, var(--tile-router));
 }

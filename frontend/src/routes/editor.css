@@ -109,6 +109,11 @@
   font-size: var(--text-28);
 }
 
+.welcome-choose > .actions {
+  flex: none;
+  flex-wrap: nowrap;
+}
+
 .welcome-choose {
   display: flex;
   align-items: flex-end;

@@ -7,4 +7,4 @@ instructions: prompts/review.md
 model: smart
 output_schema:
   findings: {type: array, items: {type: string}}
-color: weld
+color: moss

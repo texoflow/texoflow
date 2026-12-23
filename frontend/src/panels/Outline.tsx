@@ -15,7 +15,7 @@ import {
 import { insideOf, pathOf } from "../lib/scope";
 import type { FlowSpec, NodeSpec, Run } from "../lib/types";
 import { detail, StepMark } from "../nodes/StepCard";
-import { ICON, Status } from "../ui";
+import { Chip, ICON, Status } from "../ui";
 import { AddStep } from "./AddStep";
 
 interface OutlineProps {
@@ -153,11 +153,17 @@ function Row(props: StepsProps & { id: string; node: NodeSpec; number: string })
           }}
         >
           <span className="row-number">{number}</span>
-          <StepMark node={node} agents={agents} />
+          <StepMark
+            node={node}
+            agents={agents}
+            working={status === "running" || status === "pending"}
+          />
           <span>
-            <span className="row-title">{title}</span>
+            <span className="row-title">
+              {title} <Chip>{kindOf(node, agents)}</Chip>
+            </span>
             <span className="entry-about">
-              {repeated ? `${detail(node)}. Once for every item` : waitsFor(id, node, scope, agents)}
+              {repeated ? "Once for every item" : waitsFor(id, scope, agents)}
             </span>
           </span>
           {status && <Status value={status} />}
@@ -185,15 +191,18 @@ function Row(props: StepsProps & { id: string; node: NodeSpec; number: string })
   );
 }
 
-/** The kind of step, and what it follows: in words, what the threads show. */
-function waitsFor(id: string, node: NodeSpec, spec: FlowSpec, agents: Agents): string {
+function kindOf(node: NodeSpec, agents: Agents): string {
+  const model = node.type === "agent" ? agentOf(node, agents).model : undefined;
+  return model ? `${detail(node)}, ${model}` : detail(node);
+}
+
+/** What a step follows: in words, what the threads show. */
+function waitsFor(id: string, spec: FlowSpec, agents: Agents): string {
   const before = (spec.edges ?? [])
     .filter(([, target]) => target === id)
     .map(([source]) => {
       const step = spec.nodes[source];
       return step ? titleOf(source, step, agents) : readable(source);
     });
-  const when = before.length === 0 ? "Starts first" : `After ${before.join(", ")}`;
-  const model = node.type === "agent" ? agentOf(node, agents).model : undefined;
-  return `${detail(node)}${model ? `, ${model}` : ""}. ${when}`;
+  return before.length === 0 ? "Starts first" : `After ${before.join(", ")}`;
 }

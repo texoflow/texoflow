@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
-import type { Ref } from "react";
+import type { ReactNode, Ref } from "react";
 
 import { dollars, plural, seconds, shown, textOf, visible } from "../lib/format";
 import { type Agents, inOrder, readable, stepStatus, titleOf } from "../lib/graph";
@@ -44,8 +44,8 @@ export function RunDrawer(props: RunDrawerProps) {
           {run ? (
             <>
               <Status value={run.status} word={RUN_WORDS[run.status]} />
-              <span className="mono">{dollars(run.cost_usd)}</span>
-              <span className="mono">{seconds(Math.max(0, run.updated - run.started))}</span>
+              <span>{dollars(run.cost_usd)}</span>
+              <span>{seconds(Math.max(0, run.updated - run.started))}</span>
             </>
           ) : (
             <span>
@@ -88,7 +88,7 @@ export function RunDrawer(props: RunDrawerProps) {
           </section>
           <section aria-label="Result">
             {state.problem && <Problem error={state.problem} />}
-            <Result spec={spec} agents={agents} state={state} step={step} />
+            <Result spec={spec} agents={agents} state={state} step={step} onStep={onStep} />
           </section>
         </div>
       )}
@@ -113,6 +113,7 @@ function Steps({ spec, agents, run, step, onStep }: StepsProps) {
       {inOrder(spec.nodes, spec.edges).map((id) => {
         const result = run.nodes[id];
         const node = spec.nodes[id];
+        const status = stepStatus(id, run);
         return (
           <li key={id}>
             <button
@@ -122,16 +123,22 @@ function Steps({ spec, agents, run, step, onStep }: StepsProps) {
                 onStep(id);
               }}
             >
-              {node && <StepMark node={node} agents={agents} size={24} />}
+              {node && (
+                <StepMark
+                  node={node}
+                  agents={agents}
+                  size={24}
+                  working={status === "running" || status === "pending"}
+                />
+              )}
               <span>{nameOf(id, spec, agents)}</span>
-              <span className="steps-cost mono">
-                {result?.status === "completed" && (
-                  <>
-                    {seconds(result.duration_s)}, {dollars(result.cost_usd)}
-                  </>
-                )}
+              <span className="steps-cost">
+                {result?.status === "completed" &&
+                  [seconds(result.duration_s), result.cost_usd > 0 && dollars(result.cost_usd)]
+                    .filter(Boolean)
+                    .join(", ")}
               </span>
-              <Status value={stepStatus(id, run)} />
+              <Status value={status} />
             </button>
           </li>
         );
@@ -145,9 +152,9 @@ function nameOf(id: string, spec: FlowSpec, agents: Agents): string {
   return node ? titleOf(id, node, agents) : readable(id);
 }
 
-type ResultProps = Pick<RunDrawerProps, "spec" | "agents" | "state" | "step">;
+type ResultProps = Pick<RunDrawerProps, "spec" | "agents" | "state" | "step" | "onStep">;
 
-function Result({ spec, agents, state, step }: ResultProps) {
+function Result({ spec, agents, state, step, onStep }: ResultProps) {
   const { run } = state;
   if (!run) {
     return state.problem ? null : (
@@ -176,7 +183,21 @@ function Result({ spec, agents, state, step }: ResultProps) {
   return (
     <>
       <h3>{failed ? `${nameOf(failed.node_id, spec, agents)} failed` : "Result"}</h3>
-      {run.error && <Failure text={run.error} />}
+      {run.error && (
+        <Failure text={run.error}>
+          {failed && (
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                onStep(failed.node_id);
+              }}
+            >
+              Show {nameOf(failed.node_id, spec, agents)}
+            </button>
+          )}
+        </Failure>
+      )}
       {Object.entries(run.outputs).map(([name, value]) => (
         <div key={name} className="field">
           <span className="field-label">{readable(name)}</span>
@@ -201,9 +222,13 @@ function Output({ value, exact = false }: { value: Json; exact?: boolean }) {
 }
 
 /** A run error is plain text: "error: node 'x': what happened", then "Fix: how to solve it". */
-function Failure({ text }: { text: string }) {
+function Failure({ text, children }: { text: string; children?: ReactNode }) {
   const { message, fix } = readError(text);
-  return <Notice title={message} fix={fix} />;
+  return (
+    <Notice title={message} fix={fix}>
+      {children}
+    </Notice>
+  );
 }
 
 function readError(text: string): { message: string; fix: string | undefined } {

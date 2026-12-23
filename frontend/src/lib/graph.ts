@@ -164,8 +164,10 @@ export function areaOf(spec: FlowSpec, placed: Map<string, Point>): Area | null 
   };
 }
 
-/** Below this, 14 px text on a step is too small to read. */
+/** Below this, the text on a step is too small to read. */
 const READABLE = 0.82;
+/** Below this, cards say less in larger letters (`.canvas-far`). */
+export const FAR = 0.9;
 /** Room kept between the steps and the edge of the canvas. */
 const EDGE = 24;
 
@@ -176,15 +178,24 @@ export function frame(
   screen: { width: number; height: number },
   whole: boolean,
 ): Point & { zoom: number } {
-  const area = areaOf(spec, placed) ?? { x: 0, y: 0, width: 1, height: 1 };
-  const { width, height } = area;
+  const { width, height } = areaOf(spec, placed) ?? { width: 1, height: 1 };
   const fit = Math.min((screen.width - 2 * EDGE) / width, (screen.height - 2 * EDGE) / height, 1);
   const zoom = Math.max(fit, whole ? 0.25 : READABLE);
-  const centred = (room: number, size: number) => Math.max(EDGE, (room - size * zoom) / 2);
+  return { ...centre(spec, placed, screen, zoom), zoom };
+}
+
+/** The steps in the middle, or from the first one on when there is no room for all of them. */
+export function centre(
+  spec: FlowSpec,
+  placed: Map<string, Point>,
+  screen: { width: number; height: number },
+  zoom: number,
+): Point {
+  const area = areaOf(spec, placed) ?? { x: 0, y: 0, width: 1, height: 1 };
+  const middle = (room: number, size: number) => Math.max(EDGE, (room - size * zoom) / 2);
   return {
-    x: centred(screen.width, width) - area.x * zoom,
-    y: centred(screen.height, height) - area.y * zoom,
-    zoom,
+    x: middle(screen.width, area.width) - area.x * zoom,
+    y: middle(screen.height, area.height) - area.y * zoom,
   };
 }
 

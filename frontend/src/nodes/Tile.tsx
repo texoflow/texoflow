@@ -34,6 +34,9 @@ export function AgentTile({ agent, size = 32, working = false }: AgentTileProps)
   );
 }
 
+/** Any agent, when it is about the kind of step and not about one of them. */
+const SOMEBODY = { name: "Agent", icon: "spool", color: "indigo" };
+
 interface KindIconProps {
   type: NodeType;
   size?: Size;
@@ -42,9 +45,13 @@ interface KindIconProps {
 
 /**
  * A step's icon. The stronger the tile, the more a model decides: grey for fixed steps, light
- * blue for one model call, solid for agents and routers. A person's step is amber.
+ * blue for one model call, a colour of its own for an agent and black for a router, which picks
+ * among them. A person's step is amber.
  */
 export function KindIcon({ type, size = 32, working = false }: KindIconProps) {
+  if (type === "agent") {
+    return <AgentTile agent={SOMEBODY} size={size} working={working} />;
+  }
   const { family } = KINDS[type];
   const look = family === "agent" ? "solid" : family;
   return (

@@ -11,7 +11,7 @@ import { dyed } from "../theme/tokens";
 const FRAME = { width: 216, height: 112 };
 /** Room round the steps, and how much a small workflow is enlarged. */
 const MARGIN = 10;
-const LARGEST = 1.4;
+const LARGEST = 1.2;
 const TILE = 28;
 const GAP = { x: 24, y: 6 };
 /** Between the steps in a loop, and how far apart a router and its agents lie. */
@@ -20,6 +20,8 @@ const FANNED = 17;
 /** How far below the steps of a loop the thread runs back to the first one. */
 const BACK = 16;
 const DOTS = 12;
+/** The end of the threads into one step, where they lie on top of each other. */
+const SHARED = 6;
 
 /** How each agent looks, by its name in the files. */
 type Looks = ReadonlyMap<string, { spec: { color: string; icon: string | undefined } }>;
@@ -82,6 +84,19 @@ export function Sketch({ template }: { template: Template }) {
               className="thread"
               style={dyed(from.color)}
               d={line({ x: from.x + from.width, y: from.y }, to)}
+            />
+          )
+        );
+      })}
+      {[...at].map(([step, { x: end, y: height }]) => {
+        const into = template.edges.filter(([, target]) => target === step);
+        const colours = new Set(into.map(([source]) => at.get(source)?.color));
+        return (
+          colours.size > 1 && (
+            <path
+              key={step}
+              className="thread-shared"
+              d={`M${String(end - SHARED)} ${String(height)}H${String(end)}`}
             />
           )
         );

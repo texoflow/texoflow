@@ -113,7 +113,7 @@ export function whyNot(kind: NodeType, stock: Stock, nested = false): string | n
 }
 
 /** A one-off agent written in the step itself, ready to be described. */
-export function oneOffAgent(model: string): NodeSpec {
+export function oneOffAgent(model: string, color?: string): NodeSpec {
   return {
     type: "agent",
     agent: {
@@ -121,6 +121,7 @@ export function oneOffAgent(model: string): NodeSpec {
       description: "Describe what this agent does in one sentence.",
       task: "Describe what it must produce each time it runs.",
       model,
+      ...(color === undefined || color === "indigo" ? {} : { color }),
     },
   };
 }

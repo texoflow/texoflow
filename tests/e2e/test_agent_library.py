@@ -8,7 +8,7 @@ from pathlib import Path
 
 from playwright.sync_api import Locator, Page, expect
 
-from tests.e2e.conftest import Open, PacedProvider
+from tests.e2e.conftest import Open, PacedProvider, step
 from texoflow.spec.yamlio import load_agent, load_flow
 
 
@@ -84,6 +84,8 @@ def test_draft_from_description_fills_the_form(open_studio: Open, studio_root: P
     status = form.get_by_role("status")
     expect(status).to_contain_text("Check every field before you create it.")
     expect(status).to_contain_text("Left out tools this project does not have: price_feed.")
+    # Not the drafted colour: the first one that no agent in this project has.
+    expect(form.get_by_role("radio", name="Slate")).to_be_checked()
     # A draft is only a draft: nothing is written until the person creates the agent.
     assert not (studio_root / "agents" / "price_watcher.agent.yaml").exists()
 
@@ -98,6 +100,15 @@ def test_try_it_shows_the_answer(open_studio: Open, studio_root: Path) -> None:
     expect(trial.get_by_role("heading", name="Answer")).to_be_visible()
     expect(trial).to_contain_text("Slow delivery, missing parts, rude support.")
     assert "Reviews of the corner shop" in provider.calls[0].messages[-1].content
+
+
+def test_two_steps_with_one_agent_can_be_told_apart(open_studio: Open, studio_root: Path) -> None:
+    page = open_studio(studio_root, path="/?flow=weekly_brief")
+    expect(page.locator(".step-id")).to_have_count(0)
+    library(page).get_by_role("button", name="Add Brief writer to the workflow").click()
+    # Both say what they are called in the file.
+    expect(step(page, "Brief writer, Agent, brief_writer")).to_contain_text("brief_writer")
+    expect(step(page, "Brief writer, Agent, write")).to_contain_text("write")
 
 
 def test_a_one_off_agent_goes_to_the_library(open_studio: Open, studio_root: Path) -> None:

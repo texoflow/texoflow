@@ -36,8 +36,8 @@ TEXT = [
         for paper in ("surface", "surface-quiet", *(f"wash-{name}" for name in DYES))
     ),
     ("indigo", "surface"),
-    ("on-indigo", "indigo"),
-    ("on-indigo", "indigo-strong"),
+    ("on-action", "action"),
+    ("on-action", "action-strong"),
     ("on-run", "run"),
     ("on-run", "run-strong"),
 ]
@@ -55,6 +55,9 @@ GRAPHICS = [
     # The bright thread on the darker one it runs along.
     ("live", "live-deep"),
     ("live-deep", "canvas"),
+    # Round the agent at work, and round its card.
+    *(("live-line", paper) for paper in ("canvas", "surface")),
+    *(("action", paper) for paper in ("canvas", "surface")),
 ]
 
 

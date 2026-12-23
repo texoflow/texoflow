@@ -6,19 +6,20 @@ import { plural, price, seconds } from "../lib/format";
 import { readable } from "../lib/graph";
 import type { Schema } from "../lib/schema";
 import type { Agent, AgentDraft, Json, Trial } from "../lib/types";
+import { AgentTile } from "../nodes/Tile";
 import { Button, Field, ICON, Notice, Problem } from "../ui";
 import { type Choices, SchemaForm } from "../ui/SchemaForm";
 
 type Values = Record<string, Json>;
 
 /** `Refund checker` becomes `refund_checker`, a name the file format accepts. */
-export function idFrom(name: string): string {
+export function idFrom(name: string, what = "agent"): string {
   const words = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "");
-  const start = /^[a-z]/.test(words) ? words : `agent_${words}`;
-  return start.slice(0, 64).replace(/_+$/, "") || "agent";
+  const start = /^[a-z]/.test(words) ? words : `${what}_${words}`;
+  return start.slice(0, 64).replace(/_+$/, "");
 }
 
 const ID = /^[A-Za-z][A-Za-z0-9_]*$/;
@@ -46,13 +47,14 @@ export function AgentEditor({ agent, schema, choices, start, onSaved, onCancel }
       delete rest.version;
       return rest;
     }
-    return start ?? { name: "", description: "", task: "", model: choices.models[0] ?? "" };
+    return { name: "", description: "", task: "", model: choices.models[0] ?? "", ...start };
   });
   const [id, setId] = useState<string | null>(null); // null: follows the name
   const [problem, setProblem] = useState<ApiError | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
-  const name = typeof values.name === "string" ? values.name : "";
+  const word = (key: string) => (typeof values[key] === "string" ? values[key] : "");
+  const name = word("name");
   const fileId = creating ? (id ?? idFrom(name)) : (agent.id);
   const idProblem = ID.test(fileId) ? undefined : "Start with a letter; use letters, digits and _.";
   const usedIn = agent?.used_in ?? [];
@@ -88,10 +90,28 @@ export function AgentEditor({ agent, schema, choices, start, onSaved, onCancel }
         void save();
       }}
     >
+      {/* What is being made, as it will look everywhere. The fields below say the same. */}
+      <div className="inspector-head" aria-hidden>
+        <AgentTile
+          agent={{
+            name,
+            description: word("description"),
+            icon: word("icon"),
+            color: word("color") || "indigo",
+          }}
+          size={48}
+        />
+        <div>
+          <p className="face-name">{name || "Not named yet"}</p>
+          <p className="muted">{word("description") || "Its icon follows its name and its work."}</p>
+        </div>
+      </div>
       {creating && choices.models.length > 0 && (
         <DraftFromDescription
           onDraft={(drafted) => {
-            setValues({ ...values, ...(drafted as unknown as Values) });
+            // It keeps the colour it has here, which no other agent has yet.
+            const { color } = values;
+            setValues({ ...values, ...(drafted as unknown as Values), ...(color ? { color } : {}) });
           }}
         />
       )}
@@ -102,6 +122,7 @@ export function AgentEditor({ agent, schema, choices, start, onSaved, onCancel }
         onChange={setValues}
         choices={choices}
         omit={new Set(["version", "id"])}
+        first={["name", "description", "color", "icon"]}
         more={MORE}
       />
       {creating && (
@@ -138,7 +159,11 @@ export function AgentEditor({ agent, schema, choices, start, onSaved, onCancel }
           </div>
         )}
         <Button type="submit" kind="primary" disabled={saving || idProblem !== undefined}>
-          {saving ? <LoaderCircle size={ICON} aria-hidden /> : <Save size={ICON} aria-hidden />}
+          {saving ? (
+            <LoaderCircle size={ICON} aria-hidden />
+          ) : (
+            !confirming && <Save size={ICON} aria-hidden />
+          )}
           {confirming
             ? `Save in ${plural(usedIn.length, "workflow")}`
             : creating
@@ -169,7 +194,7 @@ function DraftFromDescription({ onDraft }: { onDraft: (draft: AgentDraft["draft"
   const [note, setNote] = useState<string | null>(null);
   return (
     <fieldset className="group draft">
-      <legend>Draft from description</legend>
+      <legend className="hidden-text">Draft from description</legend>
       <Field
         label="What should the agent do?"
         hint="A model fills in the form below for you to check. Nothing is saved until you do."

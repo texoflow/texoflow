@@ -32,6 +32,12 @@ export function dyed(thread: string | undefined): CSSProperties {
   } as CSSProperties;
 }
 
+/** The colour that fewest of `used` have, so a new agent can be told from the others. */
+export function freeColour(used: string[]): string {
+  const times = (thread: string) => used.filter((color) => color === thread).length;
+  return THREADS.reduce((best, thread) => (times(thread) < times(best) ? thread : best));
+}
+
 /** Canvas geometry in pixels. Positions snap to the grid. */
 export const GRID = 24;
 export const CARD = { width: 216, height: 140 } as const;

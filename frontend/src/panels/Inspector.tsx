@@ -1,14 +1,24 @@
 import { PanelRightClose } from "lucide-react";
-import { type ReactNode, type Ref, useState } from "react";
+import { Fragment, type ReactNode, type Ref, useState } from "react";
 
 import { plural, price } from "../lib/format";
-import { agentOf, type Agents, isRecord, names, readable, text, titleOf } from "../lib/graph";
-import { leaf, stepAt } from "../lib/scope";
+import {
+  agentOf,
+  type Agents,
+  dyesOf,
+  isRecord,
+  names,
+  readable,
+  text,
+  titleOf,
+} from "../lib/graph";
+import { insideOf, leaf, stepAt } from "../lib/scope";
 import type {
   Agent,
   Diagnostic,
   FieldSpec,
   Flow,
+  FlowSpec,
   Json,
   Limits,
   NodeSpec,
@@ -17,6 +27,7 @@ import type {
 import type { Schema } from "../lib/schema";
 import { AgentTile, KindIcon } from "../nodes/Tile";
 import { KINDS } from "../nodes/kinds";
+import { dyed } from "../theme/tokens";
 import { Chip, Empty, Fact, Facts, FilePath, ICON, IconButton, Notice } from "../ui";
 import { type Choices, SchemaForm } from "../ui/SchemaForm";
 import { AgentEditor, EditAgentButton, TryPanel } from "./AgentPanel";
@@ -206,7 +217,7 @@ function FlowDetails({
           })}
         </ul>
       )}
-      {determinism && <Predictable determinism={determinism} />}
+      {determinism && <Predictable determinism={determinism} spec={spec} agents={agents} />}
       {settings ?? (
       <Facts>
         <Fact label="Description">{spec.description ?? "None"}</Fact>
@@ -220,14 +231,14 @@ function FlowDetails({
         <Fact label="May reach">
           <Reach permissions={spec.permissions} />
         </Fact>
-        <Fact label="File">
+        <Fact label="File" wide>
           <FilePath path={flow.file} />
         </Fact>
       </Facts>
       )}
       {settings && (
         <Facts>
-          <Fact label="File">
+          <Fact label="File" wide>
             <FilePath path={flow.file} />
           </Fact>
         </Facts>
@@ -236,9 +247,30 @@ function FlowDetails({
   );
 }
 
+/** The colour of every agent step, those inside other steps too. A router has none. */
+function agentColours(nodes: Record<string, NodeSpec>, agents: Agents): (string | undefined)[] {
+  return Object.values(nodes).flatMap((node) => [
+    ...(node.type === "agent" ? dyesOf(node, agents) : []),
+    ...agentColours(insideOf(node)?.nodes ?? {}, agents),
+  ]);
+}
+
 /** The determinism score, with what it is made of (SPEC "Reliability"). */
-function Predictable({ determinism }: { determinism: NonNullable<Flow["determinism"]> }) {
-  const { score, fixed, bounded, agentic } = determinism;
+function Predictable(props: {
+  determinism: NonNullable<Flow["determinism"]>;
+  spec: FlowSpec;
+  agents: Agents;
+}) {
+  const { score, fixed, bounded, agentic } = props.determinism;
+  // One piece for every step, an agent's in its own colour.
+  const colours = agentColours(props.spec.nodes, props.agents);
+  const pieces = [
+    ...Array.from({ length: fixed }, () => <span className="meter-fixed" />),
+    ...Array.from({ length: bounded }, () => <span className="meter-bounded" />),
+    ...Array.from({ length: agentic }, (_, at) => (
+      <span className="meter-agentic" style={colours[at] ? dyed(colours[at]) : undefined} />
+    )),
+  ];
   return (
     <div className="predictable">
       <div className="predictable-head">
@@ -246,9 +278,9 @@ function Predictable({ determinism }: { determinism: NonNullable<Flow["determini
         <span>predictable</span>
       </div>
       <div className="meter" aria-hidden>
-        <span className="meter-fixed" style={{ flexGrow: fixed }} />
-        <span className="meter-bounded" style={{ flexGrow: bounded }} />
-        <span className="meter-agentic" style={{ flexGrow: agentic }} />
+        {pieces.map((piece, index) => (
+          <Fragment key={index}>{piece}</Fragment>
+        ))}
       </div>
       <p className="muted">
         {plural(fixed, "fixed step")}, {plural(bounded, "model call")} and{" "}
@@ -464,7 +496,7 @@ function AgentDetails({ agent }: { agent: Agent }) {
             ? "No workflow yet"
             : `${plural(usedIn.length, "workflow")}: ${usedIn.map(readable).join(", ")}`}
         </Fact>
-        <Fact label="File">
+        <Fact label="File" wide>
           <FilePath path={agent.file} />
         </Fact>
       </Facts>

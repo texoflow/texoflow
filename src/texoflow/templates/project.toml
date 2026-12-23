@@ -1,5 +1,5 @@
 # Texo Flow project settings: model aliases, providers and limits.
-# Docs: https://github.com/texoflow/texoflow
+# Guide: https://github.com/texoflow/texoflow/blob/main/guide/getting-started.md
 
 [project]
 name = "{name}"

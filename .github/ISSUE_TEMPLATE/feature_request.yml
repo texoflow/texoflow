@@ -1,0 +1,19 @@
+name: An idea
+description: Something Texo Flow should do, or do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Tell us about the task first. There may be more than one way to help.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+  - type: textarea
+    id: now
+    attributes:
+      label: How do you do it today?

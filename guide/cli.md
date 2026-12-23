@@ -1,0 +1,192 @@
+<!-- Written by scripts/make_reference.py. Change the code or that script, not this page. -->
+
+# Command line reference
+
+Commands look for `texo.toml` in the current folder and the folders above it. `texo --version` shows the version, and `--help` works on every command.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Done |
+| 1 | It failed, was rejected, or found problems |
+| 2 | The command was typed wrong |
+| 3 | The run is paused and waits for an approval |
+
+Output is plain text when it is piped or when `NO_COLOR` is set.
+
+## texo init
+
+Set up Texo Flow in a project folder. Never overwrites existing files.
+
+```
+texo init [folder] [options]
+```
+
+| | |
+| --- | --- |
+| `folder` | The project folder (default: here). |
+| `--template`, `-t` | Starter workflow to add (see 'texo templates'). |
+| `--bare` | Only texo.toml and folders, no template. |
+| `--wizard` | Answer three questions to find the right template (offline). |
+
+## texo studio
+
+Open the visual editor in your browser. Only this computer can reach it.
+
+```
+texo studio [options]
+```
+
+| | |
+| --- | --- |
+| `--port` | The port to use (default: 4747, or a free one). |
+| `--open`, `--no-open` | Open the browser, or only print the link. |
+
+## texo run
+
+Run a workflow. Exit codes: 0 completed, 1 failed or rejected, 3 paused for approval.
+
+```
+texo run [flow] [options]
+```
+
+| | |
+| --- | --- |
+| `flow` | Workflow name (from workflows/) or path. With --demo: a template name. |
+| `--input`, `-i` | An input as name=value (repeat). Non-text inputs are JSON. |
+| `--input-file` | A JSON file with the inputs. |
+| `--demo` | Run a template on recorded answers: no API key, no cost. |
+| `--approve`, `--reject` | With --resume: answer the approval the run is waiting at. (In a terminal you are asked instead.) |
+| `--resume` | Continue a paused or failed run by id. |
+| `--seal` | With --approve or --reject: the code shown with the value, so the answer counts for that value only. |
+| `--note` | A note to keep with your approval. |
+| `--record` | Save the model answers to a recording (for texo test). Recordings hold the answers in full: check them before you commit them. |
+| `--replay` | Answer from a recording instead of calling models. |
+| `--json` | Print the result as JSON. |
+
+## texo lint
+
+Check workflows for errors and security risks before running them.
+
+```
+texo lint [flows...]
+```
+
+| | |
+| --- | --- |
+| `flows` | Workflows to check (default: all). |
+
+## texo test
+
+Run workflows/<flow>.test.yaml cases on recorded model answers.
+
+```
+texo test [flows...]
+```
+
+| | |
+| --- | --- |
+| `flows` | Workflows to test (default: all). |
+
+## texo doctor
+
+Check your setup and scan the project for leaked API keys.
+
+```
+texo doctor [path]
+```
+
+| | |
+| --- | --- |
+| `path` | Folder to check (default: here). |
+
+## texo templates
+
+List starter workflows.
+
+```
+texo templates
+```
+
+## texo agents new
+
+Create agents/<id>.agent.yaml.
+
+```
+texo agents new <agent_id> [options]
+```
+
+| | |
+| --- | --- |
+| `agent_id` | The agent's id, like reviewer or billing_agent. |
+| `--description`, `-d` | What the agent is good at. |
+| `--task` | The job it does each time. |
+| `--model`, `-m` | A model alias from texo.toml. |
+
+## texo agents list
+
+List the agents in this project.
+
+```
+texo agents list
+```
+
+## texo agents try
+
+Send one test input to an agent.
+
+```
+texo agents try <agent_id> <text> [options]
+```
+
+| | |
+| --- | --- |
+| `agent_id` | The agent's id. |
+| `text` | What to send it. |
+| `--replay` | Answer from a recording. |
+| `--record` | Save the model answers to a recording. |
+
+## texo secrets set
+
+Store a key in the OS keychain. The value is typed at a hidden prompt, never echoed.
+
+```
+texo secrets set <name> [options]
+```
+
+| | |
+| --- | --- |
+| `name` | The secret's name, as texo.toml refers to it (e.g. openai). |
+| `--host` | Another server this key may be sent to (repeat for more). The provider's own server, and servers on this computer, are always allowed. |
+
+## texo secrets list
+
+List stored key names (never their values).
+
+```
+texo secrets list
+```
+
+## texo secrets allow
+
+Let a stored key be sent to one more server.
+
+```
+texo secrets allow <name> <host>
+```
+
+| | |
+| --- | --- |
+| `name` | The secret's name. |
+| `host` | The server it may also be sent to, like api.groq.com. |
+
+## texo secrets rm
+
+Remove a key from the OS keychain.
+
+```
+texo secrets rm <name>
+```
+
+| | |
+| --- | --- |
+| `name` | The secret's name. |

@@ -121,6 +121,9 @@ def test_problems(open_studio: Open, studio_root: Path, scheme: str) -> None:
     page = open_studio(studio_root, path="/?flow=weekly_brief", scheme=scheme)
     expect(page.get_by_role("button", name="2 errors")).to_be_visible()
     shoot(page, "10-problems", scheme)
+    page.set_viewport_size({"width": 1024, "height": 768})  # far away, a card leaves things out
+    expect(page.get_by_text("This agent is not in the library.")).to_be_visible()
+    page.set_viewport_size({"width": 1440, "height": 900})
     page.get_by_role("button", name="2 errors").click()
     expect(page.get_by_role("button", name="Show Brief writr")).to_be_visible()
     shoot(page, "13-problem-list", scheme, both=False)
@@ -174,7 +177,9 @@ def test_editing(open_studio: Open, studio_root: Path, scheme: str) -> None:
     expect(page.get_by_role("button", name="Save", exact=True)).to_be_enabled()
     shoot(page, "17-editing", scheme, both=False)
     join(page, "approve", "write")
-    expect(page.get_by_role("alert").filter(has_text="Could not join")).to_be_visible()
+    # Two steps have this title: the name in the file says which one was refused.
+    refusal = "Could not join Approve and Brief writer (write)."
+    expect(page.get_by_role("alert").filter(has_text=refusal)).to_be_visible()
     shoot(page, "18-refused", scheme, both=False)
     path = studio_root / "workflows" / "weekly_brief.flow.yaml"
     path.write_text(path.read_text("utf-8").replace("Send this", "Mail this"), "utf-8")
@@ -246,6 +251,57 @@ def test_keyboard_help_and_zoom(open_studio: Open, studio_root: Path, scheme: st
     page.get_by_role("radio", name="Outline").check(force=True)
     page.get_by_role("button", name="Plan Model call").click()
     page.screenshot(path=SCREENS / f"32-zoom-outline-{scheme}-720.png")
+
+
+def picture(page: Page, name: str) -> None:
+    """A picture for guide/images. Small window, double resolution: GitHub shows 840 px.
+
+    After a visible change to the Studio, copy .texo/screens/guide/*.png to guide/images/.
+    """
+    folder = SCREENS / "guide"
+    folder.mkdir(parents=True, exist_ok=True)
+    page.set_viewport_size({"width": 1024, "height": 768})
+    show_all = page.get_by_role("button", name="Show the whole workflow")
+    if show_all.is_visible():
+        show_all.click()
+    page.mouse.move(0, 0)
+    page.wait_for_timeout(400)
+    page.screenshot(path=folder / f"{name}.png")
+
+
+def test_guide_approval(open_studio: Open, studio_root: Path) -> None:
+    page = open_studio(studio_root, PacedProvider(ANSWERS), path="/?flow=weekly_brief", scale=2)
+    start_run(page)
+    expect(page.get_by_role("button", name="Approve", exact=True)).to_be_enabled()
+    picture(page, "approval-light")
+
+
+def test_guide_running(open_studio: Open, studio_root: Path) -> None:
+    provider = PacedProvider(ANSWERS)
+    provider.hold_at = 3
+    page = open_studio(studio_root, provider, path="/?flow=weekly_brief", scheme="dark", scale=2)
+    start_run(page)
+    expect(step(page, "Brief writer, Agent, running")).to_be_visible()
+    picture(page, "running-dark")
+
+
+def test_guide_editing(open_studio: Open, studio_root: Path) -> None:
+    provider = PacedProvider([DRAFT])
+    page = open_studio(studio_root, provider, path="/?flow=weekly_brief", scale=2)
+    page.get_by_role("radio", name="Outline").check(force=True)
+    picture(page, "outline-light")
+    page.get_by_role("radio", name="Canvas").check(force=True)
+    page.get_by_role("button", name="Show library").click()
+    page.get_by_role("button", name="New agent").click()
+    form = page.get_by_role("form", name="New agent")
+    form.get_by_label("What should the agent do?").fill("Watch the prices of our products.")
+    form.get_by_role("button", name="Draft", exact=True).click()
+    expect(form.get_by_label("Name", exact=True)).to_have_value("Price watcher")
+    page.get_by_role("button", name="Hide library").click()
+    picture(page, "new-agent-light")
+    form.get_by_role("button", name="Cancel").click()
+    step(page, "Plan").click()
+    picture(page, "step-light")
 
 
 def test_styleguide(open_studio: Open, studio_root: Path) -> None:

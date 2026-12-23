@@ -69,7 +69,7 @@ def test_a_change_on_disk_while_editing_is_not_overwritten(
     page.keyboard.press("Control+s")
     assert "Theirs" in path.read_text("utf-8")
 
-    page.get_by_role("button", name="Load the file's version").click()
+    page.get_by_role("button", name="Drop my changes and load the file").click()
     expect(notice).to_have_count(0)
     expect(step(page, "Approve")).to_contain_text("Theirs")
     expect(page.get_by_role("button", name="Saved")).to_be_visible()

@@ -1,0 +1,30 @@
+# Changelog
+
+What changes for people who use Texo Flow. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/). Before 1.0, a new minor version may change the file format; it
+will say so here.
+
+## [Unreleased]
+
+The first version.
+
+### Added
+
+- Workflows as YAML files, with fourteen kinds of step: agents, model calls, routers, tools, web APIs,
+  branches, loops, parallel steps, approvals and more.
+- Agents as files, with tools, typed answers, limits, and other agents to hand work to.
+- `load()`, `run()`, `resume()` and `Agent` for Python programs, with async forms.
+- The `texo` command: `init`, `run`, `lint`, `test`, `studio`, `doctor`, `agents`, `secrets`, `templates`.
+- The Studio, a visual editor in the browser, with a canvas, an outline and a light and a dark theme.
+- OpenAI, Anthropic, Gemini, and any server that speaks OpenAI's API, such as Ollama.
+- Permissions for hosts, files and secrets, checked at every call.
+- A check that refuses workflows where untrusted text, private data and a way out meet.
+- Approvals that count for one exact value.
+- API keys in the operating system's keychain, each sent only to the servers it was stored for.
+- Spending limits for each run and each day.
+- Saved runs that go on after the last finished step.
+- Tests on recorded answers, without a model.
+- Six templates, each with a demo that needs no API key.
+
+[Unreleased]: https://github.com/texoflow/texoflow/commits/main

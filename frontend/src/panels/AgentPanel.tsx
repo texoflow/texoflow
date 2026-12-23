@@ -224,7 +224,7 @@ function DraftFromDescription({ onDraft }: { onDraft: (draft: AgentDraft["draft"
               (answer) => {
                 onDraft(answer.draft);
                 const parts = [
-                  `Drafted for ${price(answer.cost_usd)}. Check every field before you create it.`,
+                  `Drafted ${answer.cost_usd > 0 ? `for ${price(answer.cost_usd)}` : "at no cost"}. Check every field before you create it.`,
                   answer.left_out.length > 0 &&
                     `Left out tools this project does not have: ${answer.left_out.join(", ")}.`,
                 ];

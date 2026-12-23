@@ -32,7 +32,7 @@
   --indigo: light-dark(#1d4fe0, #8fabff);
   --indigo-strong: light-dark(#163db3, #b0c4ff);
   --indigo-soft: light-dark(#e5ecff, #1c2a52);
-  --indigo-mid: light-dark(#86a3f5, #4d69c4);
+  --indigo-mid: light-dark(#5f82ee, #4d69c4);
   /* A filled button, or a box that is ticked. */
   --action: light-dark(#1d4fe0, #3b6cf5);
   --action-strong: light-dark(#163db3, #2f5fe6);

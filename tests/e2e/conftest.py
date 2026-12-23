@@ -109,15 +109,20 @@ class Open:
         path: str = "/",
         width: int = 1440,
         scheme: Any = "light",
+        scale: int = 1,
     ) -> Page:
         load_options = {"provider": provider or FakeProvider(), "resolver": public_resolver}
         base = self.server.enter_context(serving(root, load_options=load_options))
-        return self.visit(base + path, width=width, scheme=scheme)
+        return self.visit(base + path, width=width, scheme=scheme, scale=scale)
 
-    def visit(self, address: str, *, width: int = 1440, scheme: Any = "light") -> Page:
+    def visit(
+        self, address: str, *, width: int = 1440, scheme: Any = "light", scale: int = 1
+    ) -> Page:
         """Open a session address, wherever the Studio behind it was started."""
         context = self.browser.new_context(
-            viewport={"width": width, "height": 900}, color_scheme=scheme
+            viewport={"width": width, "height": 900},
+            color_scheme=scheme,
+            device_scale_factor=scale,
         )
         self.cleanup.callback(context.close)
         page = context.new_page()

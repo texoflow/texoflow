@@ -43,6 +43,7 @@ export function agentOf(node: NodeSpec, agents: Agents) {
     return {
       name: spec?.name ?? readable(value),
       description: spec?.description ?? "This agent is not in the library.",
+      missing: !spec,
       model: spec?.model,
       tools: node.tools === undefined ? (spec?.tools ?? []) : names(node.tools),
       icon: spec?.icon,
@@ -53,6 +54,7 @@ export function agentOf(node: NodeSpec, agents: Agents) {
   return {
     name: text(inline.name) || "Agent",
     description: text(inline.description),
+    missing: false,
     model: text(inline.model),
     tools: names(node.tools ?? inline.tools),
     icon: text(inline.icon),

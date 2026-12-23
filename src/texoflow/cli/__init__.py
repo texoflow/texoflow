@@ -217,9 +217,14 @@ def templates() -> None:
 def agents_new(
     agent_id: str = typer.Argument(help="The agent's id, like reviewer or billing_agent."),
     description: str = typer.Option(
-        "Describe what this agent is good at; routers read it.", "--description", "-d"
+        "Describe what this agent is good at; routers read it.",
+        "--description",
+        "-d",
+        help="What the agent is good at.",
     ),
-    task: str = typer.Option("Describe the job this agent does.", "--task"),
+    task: str = typer.Option(
+        "Describe the job this agent does.", "--task", help="The job it does each time."
+    ),
     model: str = typer.Option("fast", "--model", "-m", help="A model alias from texo.toml."),
 ) -> None:
     """Create agents/<id>.agent.yaml."""

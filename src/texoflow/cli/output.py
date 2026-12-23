@@ -85,7 +85,8 @@ def framed(value: str) -> str:
         for line in _printable(_exact(value)).expandtabs(4).split("\n")
         for part in _broken(line, width)
     ]
-    size = f"{value.count(chr(10)) + 1:,} lines, {len(value):,} characters"
+    count = value.count("\n") + 1
+    size = f"{count:,} {'line' if count == 1 else 'lines'}, {len(value):,} characters"
     return "\n".join([*lines, f"[muted]end of the value: {size}[/muted]"])
 
 

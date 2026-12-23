@@ -1,0 +1,103 @@
+# Security
+
+Models can be fooled. A web page, an email or a ticket can contain text that tells the model to do
+something else, and no prompt reliably prevents that. Texo Flow assumes it will happen, and limits what
+a fooled model can do.
+
+## Permissions
+
+A workflow lists what its steps may reach. Everything else is blocked when the step runs, and the attempt
+is logged:
+
+```yaml
+permissions:
+  network: [api.example.com]
+  files: {read: [notes], write: [out]}
+  secrets: [openai]
+```
+
+An agent has its own list, and both have to allow it. Some things are never allowed:
+
+- reading `.env` files, private keys, `.git` or `.texo`
+- writing code, settings, prompts, workflows, or anything else that is run or obeyed later
+- reaching a cloud's metadata address, which hands out credentials
+- reaching private or local addresses, unless `private_network: true` is set
+
+## The dangerous mix
+
+Three things together make a leak possible:
+
+1. text from somebody you do not trust,
+2. private data,
+3. a way to send something out.
+
+Texo Flow follows values through the workflow and refuses to load one where they meet. It can only follow
+what is labelled:
+
+- inputs: `trust: untrusted` and `sensitivity: private`
+- tools: `output_trust`, `reads_private` and `outbound`, see [Agents](agents.md#tools)
+
+`http` steps and the ready-made tools are labelled already.
+
+**What to do about it:** put a `human_approval` step before the value goes out, or split the work so that
+the agent that reads the untrusted text has no access to private data. If the risk is acceptable, write
+down why:
+
+```yaml
+accept_risk:
+  trifecta: The tickets come from our own staff, who can read the customer data anyway.
+```
+
+It becomes a warning, and the reason stays in the file for the next reader.
+
+Untrusted text is also marked as such when it is shown to a model. That helps, but it is not a protection
+to rely on.
+
+## Approvals
+
+The person sees the whole value. Characters that would be invisible, or that change the order of the
+text, are shown as codes. The answer carries a seal, a code made from that exact value, so it cannot be
+used for another one. Nothing approves itself: without an answer, the run stays paused.
+
+## Secrets
+
+- Keys are in the keychain of your operating system. A file only has their names.
+- A key goes only to its provider's own server, to your own computer, or to hosts you allowed with
+  `texo secrets allow`. Changing a workflow or `texo.toml` is not enough to send it elsewhere. This does
+  not hold for keys [your program or CI passes in](python.md#secrets-on-a-server).
+- A model provider's key is never given to a tool or an `http` step.
+- Values are masked in errors, logs, saved runs and results.
+
+## The Studio
+
+It listens on `127.0.0.1` only. Each session has its own secret address, and requests from other websites
+are refused. It loads nothing from the internet and sends no usage data.
+
+## What it does not protect you from
+
+- **Your own Python tools.** They run in your program with all its rights. Labels describe what they do;
+  nothing enforces it for code that does not use the `texo` parameter.
+- **Wrong labels.** A tool that sends data but does not say `outbound = true` hides a way out.
+- **Wrong answers.** A schema checks the form of an answer, not whether it is true.
+- **Model providers.** They see what you send them. Use a local model for data that must not leave.
+- **Somebody who can change your project.** Whoever can edit your code does not need Texo Flow to do
+  harm. Review changes to workflows and agents as you review code.
+- **Other programs under your user account.** They can read your files, and may be able to read your
+  keychain. `.texo/` is not encrypted.
+
+## Threats and answers
+
+| Threat | Answer |
+| --- | --- |
+| A page or email tells an agent to send data away | Hosts are allowed one by one; the dangerous mix is refused |
+| A workflow file from somebody else | It cannot run code of its own, reach what it does not list, or use a key at a new host |
+| A redirect or a changed DNS answer leads to an internal server | Redirects are not followed; the address is checked, and the checked address is used |
+| A value looks harmless in the approval and is not | Hidden characters are shown; the answer is sealed to the value |
+| A key ends up in Git | Files that hold one are refused; `texo doctor` searches for them |
+| A loop or a long answer costs a fortune | Limits for each step, agent, run and day, checked before each call |
+| A website you visit talks to the Studio | It is refused: wrong origin, and no session address |
+| A broken or huge file, answer or template | Everything has a size limit, and nothing is ever run as code |
+
+## Reporting a problem
+
+Please report it privately, as described in [SECURITY.md](../SECURITY.md).

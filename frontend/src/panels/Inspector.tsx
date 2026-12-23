@@ -271,7 +271,10 @@ function Predictable(props: {
     ...Array.from({ length: fixed }, () => <span className="meter-fixed" />),
     ...Array.from({ length: bounded }, () => <span className="meter-bounded" />),
     ...Array.from({ length: agentic }, (_, at) => (
-      <span className="meter-agentic" style={colours[at] ? dyed(colours[at]) : undefined} />
+      <span
+        className={at < colours.length && !colours[at] ? "meter-undyed" : "meter-agentic"}
+        style={colours[at] ? dyed(colours[at]) : undefined}
+      />
     )),
   ];
   return (

@@ -197,7 +197,7 @@ def _check_inputs(spec: FlowSpec, given: Mapping[str, Any]) -> dict[str, Any]:
         elif field_spec.required:
             raise RunError(
                 f"Missing input '{name}' ({field_spec.kind}).",
-                f"Pass {name}=... to run().",
+                f"Pass {name}=... to run(), or -i {name}=... to texo run.",
                 code="missing_input",
             )
         else:

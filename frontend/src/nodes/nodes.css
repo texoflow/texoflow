@@ -422,11 +422,16 @@
 }
 
 /* Far away, a card says less in larger letters. */
-.canvas-far .card-about {
+.canvas-far .card-about:not(.card-wrong) {
   display: none;
 }
 
-.canvas-far .card > .step-head {
+/* What is wrong is said at any distance. */
+.canvas-far .card-wrong {
+  font-size: var(--text-14);
+}
+
+.canvas-far .card:not(:has(.card-wrong)) > .step-head {
   margin-block: auto;
 }
 

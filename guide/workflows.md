@@ -1,0 +1,260 @@
+# Workflows
+
+A workflow is a file with steps and the order they run in:
+
+```yaml
+# workflows/feedback.flow.yaml
+version: 1
+name: feedback
+description: Sort customer feedback and draft an answer to complaints.
+inputs:
+  message: {type: string, trust: untrusted}
+outputs:
+  kind: {type: string, from: $sort.kind}
+  reply: {type: string, from: $draft.text}
+nodes:
+  sort:
+    type: llm
+    model: fast
+    prompt: Is this feedback praise, a complaint or a question?
+    input: $inputs.message
+    output_schema:
+      kind: {enum: [praise, complaint, question]}
+  choose:
+    type: branch
+    cases:
+      - {when: $sort.kind == "complaint", goto: draft}
+    default: done
+  draft:
+    type: llm
+    model: smart
+    prompt: Draft a short, honest reply to this complaint.
+    input: $inputs.message
+  done:
+    type: transform
+    set: {note: No reply needed}
+edges:
+  - [sort, choose]
+  - [choose, draft]
+  - [choose, done]
+limits: {max_cost_usd: 0.05, timeout_s: 60}
+```
+
+```bash
+texo lint feedback
+texo run feedback -i message="My kit came without needles."
+```
+
+- **`inputs`** and **`outputs`** are typed. `trust: untrusted` says that somebody else wrote the text.
+- **`nodes`** are the steps. A step reads values from earlier ones with `$step.field`.
+- **`edges`** give the order. Steps that do not wait for each other run at the same time.
+- A step that is not reached is skipped, and an output that depends on it is empty.
+
+`texo lint` finds mistakes before anything runs: a misspelled field, a value of the wrong type, a step
+that nothing leads to, a missing permission.
+
+## Kinds of step
+
+| Step | What it does |
+| --- | --- |
+| `agent` | An agent does its task, with tools if it has any |
+| `llm` | One model call, with typed answers if you want |
+| `router` | Chooses one agent, by rules or by asking a model |
+| `parallel`, `merge` | Starts several steps at once, and collects their results |
+| `loop` | Repeats steps until a condition is true |
+| `map` | Runs one step for each item of a list |
+| `branch` | Goes one way or another |
+| `transform` | Fills in a text or rearranges values |
+| `tool` | Calls a Python function |
+| `http` | Calls a web API |
+| `human_approval` | Waits for a person |
+| `input`, `output` | The workflow's inputs and outputs, drawn as steps |
+
+All fields are in the [file format reference](file-format.md#steps). Use plain steps where you can and
+agents where you must: a `transform` gives the same result every time. The Studio shows how much of a
+workflow is predictable.
+
+## Several agents at once
+
+```yaml
+# workflows/contract.flow.yaml
+version: 1
+name: contract
+inputs:
+  contract: {type: string}
+outputs:
+  summary: {type: string, from: $sum_up.text}
+nodes:
+  start: {type: parallel, input: $inputs.contract}
+  risks: {type: llm, model: smart, prompt: List the legal risks., input: $start}
+  costs: {type: llm, model: smart, prompt: List the costs., input: $start}
+  together: {type: merge}
+  sum_up: {type: llm, model: smart, prompt: Sum up these findings., input: $together}
+edges:
+  - [start, risks]
+  - [start, costs]
+  - [risks, together]
+  - [costs, together]
+  - [together, sum_up]
+```
+
+## Write, check, write again
+
+```yaml
+# workflows/review.flow.yaml
+version: 1
+name: review
+inputs:
+  brief: {type: string}
+outputs:
+  text: {type: string, from: $rounds.write.text}
+nodes:
+  rounds:
+    type: loop
+    input: {brief: $inputs.brief}
+    max_rounds: 3
+    until: $check.good
+    nodes:
+      write:
+        type: llm
+        model: smart
+        prompt: Write the text. Use the advice, if there is any.
+        input: {brief: $loop.input.brief, advice: $loop.last.check.advice}
+      check:
+        type: llm
+        model: smart
+        prompt: Is the text good enough to publish? If not, say what to change.
+        input: $write.text
+        output_schema:
+          good: {type: boolean}
+          advice: {type: string}
+    edges:
+      - [write, check]
+```
+
+## One step for each item
+
+```yaml
+# workflows/titles.flow.yaml
+version: 1
+name: titles
+inputs:
+  articles: {type: array, items: {type: string}}
+outputs:
+  titles: {type: array, from: $each}
+nodes:
+  each:
+    type: map
+    over: $inputs.articles
+    concurrency: 4
+    node: {type: llm, model: fast, prompt: Give this article a title., input: $item}
+```
+
+```bash
+texo run titles -i articles='["First text", "Second text"]'
+```
+
+## Calling a web API
+
+```yaml
+# workflows/publish.flow.yaml
+version: 1
+name: publish
+inputs:
+  title: {type: string}
+nodes:
+  ask: {type: human_approval, input: $inputs.title, message: Publish this title?}
+  post:
+    type: http
+    method: POST
+    url: https://api.example.com/posts
+    auth: {secret: blog}
+    body: {title: $ask.value}
+edges:
+  - [ask, post]
+permissions:
+  network: [api.example.com]
+  secrets: [blog]
+```
+
+```bash
+texo secrets set blog --host api.example.com
+```
+
+The address is fixed and never comes from a model. Redirects are not followed.
+
+## Approvals
+
+`human_approval` shows a value to a person and waits. In a terminal you are asked. In the Studio there
+are two buttons. In your program, see [Texo Flow in your program](python.md#approvals).
+
+On "no", the run ends as `rejected`. With `on_reject: continue` it goes on, and the next step can look at
+`$ask.approved`. An approval cannot be inside a `loop` or a `map`.
+
+## When something fails
+
+```yaml
+# workflows/sturdy.flow.yaml
+version: 1
+name: sturdy
+inputs:
+  text: {type: string}
+outputs:
+  summary: {type: string, from: $sum_up.text}
+nodes:
+  sum_up:
+    type: llm
+    model: smart
+    prompt: Sum up this text.
+    input: $inputs.text
+    retry: {attempts: 3, backoff_s: 2}
+    timeout_s: 30
+    fallback_model: fast
+```
+
+- **`retry`** is for failures that may pass, such as a busy server.
+- **`fallback_model`** is used when the first model keeps failing.
+- Each finished step is saved in `.texo/runs.sqlite`. `texo run sturdy --resume <run id>` goes on after
+  the last one, so nothing is paid for twice.
+- A run cannot be resumed after its workflow, agents, prompts or tools changed. Start a new one.
+
+`.texo/` holds the inputs and results of your runs. It is kept out of Git. Delete it to forget them.
+
+## Prompts
+
+A prompt is text, or a file such as `prompts/reply.md`. The input is added after it. To decide where
+things go, use double braces with the names of the input's fields:
+
+```yaml
+prompt: "Write to {{ name }} about: {{ topic }}"
+input: {name: $inputs.name, topic: $plan.topic}
+```
+
+Prompts and templates use a safe part of Jinja2, with loops and conditions but no way to run code.
+
+## Tests
+
+Record real answers once, and test with them for free from then on:
+
+```bash
+texo run feedback -i message="My kit came without needles." --record workflows/feedback.recording.json
+```
+
+```yaml
+# workflows/feedback.test.yaml
+version: 1
+cases:
+  - name: a complaint gets a reply
+    inputs: {message: My kit came without needles.}
+    expect:
+      outputs:
+        kind: complaint
+        reply: {contains: needles}
+```
+
+```bash
+texo test
+```
+
+A recording holds the model's answers in full, so read it before you commit it. When a prompt changes,
+record again: a test never quietly uses an old answer.

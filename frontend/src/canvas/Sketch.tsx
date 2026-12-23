@@ -68,11 +68,20 @@ export function Sketch({ template }: { template: Template }) {
   });
 
   return (
-    <svg className="sketch" aria-hidden {...FRAME}>
+    <svg
+      className="sketch"
+      aria-hidden
+      viewBox={`0 0 ${String(FRAME.width)} ${String(FRAME.height)}`}
+      {...FRAME}
+    >
       <pattern id={id} x="6" y="4" width={DOTS} height={DOTS} patternUnits="userSpaceOnUse">
         <circle className="grid-dot" cx="1" cy="1" r="0.75" />
       </pattern>
-      <path d={`M0 0H${String(FRAME.width)}V${String(FRAME.height)}H0z`} fill={`url(#${id})`} />
+      {/* Wider than the drawing, which is centred where the list is wider. */}
+      <path
+        d={`M${String(-FRAME.width)} 0H${String(2 * FRAME.width)}V${String(FRAME.height)}H${String(-FRAME.width)}z`}
+        fill={`url(#${id})`}
+      />
       <g transform={`translate(${String(FRAME.width / 2)} ${String(middle)}) scale(${String(scale)}) translate(${String(-FRAME.width / 2)} ${String(-middle)})`}>
       {template.edges.map(([source, target]) => {
         const [from, to] = [at.get(source), at.get(target)];

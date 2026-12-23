@@ -110,7 +110,7 @@ function AgentCard(props: StepProps) {
           {props.twin && <span className="step-id mono">{props.id}</span>}
         </span>
       </div>
-      <p className="card-about">{agent.description}</p>
+      <p className={agent.missing ? "card-about card-wrong" : "card-about"}>{agent.description}</p>
       <div className="step-foot">
         {agent.model && <Detail icon={<Cpu size={13} aria-hidden />}>{agent.model}</Detail>}
         {agent.tools.length > 0 && (

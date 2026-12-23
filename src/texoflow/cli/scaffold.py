@@ -40,10 +40,18 @@ def _root() -> Traversable:
     return resources.files("texoflow.templates")
 
 
+# The easiest first; a template that is not named here comes after these.
+_ORDER = ("hello", "support_triage", "research_write", "review_loop", "folder_qa")
+
+
+def _place(name: str) -> tuple[int, str]:
+    return (_ORDER.index(name) if name in _ORDER else len(_ORDER), name)
+
+
 def templates() -> dict[str, Template]:
-    """Every bundled template, by name."""
+    """Every bundled template, by name, the easiest first."""
     found: dict[str, Template] = {}
-    for item in sorted(_root().iterdir(), key=lambda t: t.name):
+    for item in sorted(_root().iterdir(), key=lambda t: _place(t.name)):
         meta = item.joinpath(_META)
         if not item.is_dir() or not meta.is_file():
             continue

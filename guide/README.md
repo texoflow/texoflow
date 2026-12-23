@@ -1,0 +1,13 @@
+# Texo Flow guide
+
+1. [Getting started](getting-started.md): install, first run, your own model
+2. [Agents](agents.md): workers with one task, a model and tools
+3. [Workflows](workflows.md): steps, conditions, loops, approvals and tests
+4. [The Studio](studio.md): the same files on a canvas
+5. [Texo Flow in your program](python.md): web apps, approvals, tests
+6. [Security](security.md): what is checked, and what is not
+
+To look something up:
+
+- [Command line reference](cli.md)
+- [File format reference](file-format.md)

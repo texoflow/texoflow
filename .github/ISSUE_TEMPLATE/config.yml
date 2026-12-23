@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A security problem
+    url: https://github.com/texoflow/texoflow/security/advisories/new
+    about: Please report it privately.
+  - name: The guide
+    url: https://github.com/texoflow/texoflow/blob/main/guide/README.md
+    about: How things work, with examples.

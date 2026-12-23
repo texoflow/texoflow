@@ -1,0 +1,55 @@
+# The Studio
+
+```bash
+texo studio
+```
+
+opens the editor for the project you are in, and prints the link. Stop it with Ctrl+C. It needs the
+`studio` extra.
+
+Only your computer can reach it, and the link works for this session only. It loads nothing from the
+internet, so it also works offline.
+
+![A step is selected, and the panel on the right shows its settings.](images/step-light.png)
+
+## Build a workflow
+
+1. Press the plus sign next to the workflow's name, and start from a template or from nothing.
+2. Drag agents and steps from the library onto the canvas.
+3. Pull a thread from the dot on the right of one step to the dot on the left of the next. If the two do not fit, the Studio
+   says why.
+4. Click a step to change its settings.
+5. Save with Ctrl+S.
+
+"Checks passed" at the top turns into a list of problems when something is wrong. Each one says how to
+fix it.
+
+## Make an agent
+
+![The form for a new agent.](images/new-agent-light.png)
+
+Choose "New agent" in the library. With a model set up, say what the agent should do and press "Draft":
+the model fills in the form. Read it before you save it. When you save a change to an agent, the Studio
+says which workflows use it.
+
+## Run it
+
+Press Run, and fill in the inputs below the canvas. Each step shows whether it waits, works or is done.
+At an approval the run stops and shows you the value. Characters that are normally invisible are shown
+as codes.
+
+## Outline and keyboard
+
+![The outline: the same workflow as a list of steps.](images/outline-light.png)
+
+The outline is the whole workflow as a list, and it can change everything the canvas can. It works with a
+keyboard and a screen reader.
+
+On the canvas, the arrow keys follow the threads, Shift with an arrow moves a step, Enter opens its
+settings, Escape goes back and Delete removes it. Ctrl+/ lists all keys.
+
+## Files
+
+The Studio edits the same files as you do. It keeps your comments and changes only the lines it has to.
+If a file changes on disk while it is open, the Studio notices and never overwrites it silently.
+Positions on the canvas are in a separate file, `workflows/<name>.layout.json`.

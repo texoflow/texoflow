@@ -506,6 +506,12 @@ button.entry:hover .chip,
   flex-basis: 100%;
 }
 
+/* The run drawer's inputs have no padding below for it to cover. */
+.drawer-body .form-actions {
+  bottom: 0;
+  margin-bottom: 0;
+}
+
 .drawer-head,
 .drawer-body {
   background: var(--surface);
@@ -683,6 +689,7 @@ button.entry:hover .chip,
 @media (max-width: 1199px) {
   .steps button {
     grid-template-columns: 24px minmax(0, 1fr) 80px;
+    line-height: var(--leading-tight);
   }
 
   .steps button > .tile {
@@ -717,7 +724,7 @@ button.entry:hover .chip,
 .shortcuts-body {
   display: grid;
   gap: var(--space-4);
-  padding: var(--space-2) var(--space-4) var(--space-4);
+  padding: var(--space-4);
 }
 
 .shortcuts h3 {

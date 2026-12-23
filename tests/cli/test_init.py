@@ -115,3 +115,7 @@ def test_a_template_never_follows_a_linked_folder(tmp_path: Path, folder: str) -
     with pytest.raises(TexoError, match="outside the project"):
         add_template(root, "support_triage")
     assert list(outside.iterdir()) == []
+
+
+def test_the_easiest_template_is_listed_first() -> None:
+    assert list(templates())[:2] == ["hello", "support_triage"]

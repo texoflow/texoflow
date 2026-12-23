@@ -680,3 +680,8 @@ input[type="checkbox"]:disabled {
 .meter-agentic {
   background: var(--dye, var(--tile-router));
 }
+
+/* An agent that is not in the library has no colour. */
+.meter-undyed {
+  background: var(--thread-undyed);
+}

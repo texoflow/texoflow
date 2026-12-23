@@ -433,10 +433,14 @@ export function Editor() {
   };
   const pairOf = (source: string, target: string, parent: string | null) => {
     const nodes = (spec && scopeOf(spec, parent)?.nodes) ?? {};
+    const titles = Object.entries(nodes).map(([id, node]) => titleOf(id, node, agents));
+    // As on the cards: the name in the file tells two steps with one title apart.
+    const called = (id: string, node: NodeSpec) => {
+      const title = titleOf(id, node, agents);
+      return titles.filter((other) => other === title).length > 1 ? `${title} (${id})` : title;
+    };
     const [from, to] = [nodes[source], nodes[target]];
-    return from && to
-      ? `${titleOf(source, from, agents)} and ${titleOf(target, to, agents)}`
-      : "them";
+    return from && to ? `${called(source, from)} and ${called(target, to)}` : "them";
   };
   /** A join pulled with the mouse: a refusal is shown, since the pointer gives no other sign. */
   const pullThread = async (source: string, target: string) => {
@@ -865,12 +869,10 @@ function EditNotices(props: EditNoticesProps) {
         <Notice
           kind="warning"
           title="The file changed on disk while you were editing."
-          fix="Saving would replace that change, so it is refused. Load the file's version to continue; your changes here are dropped."
+          fix="Saving would replace that change, so it is refused. To continue, load the file; your changes here are lost."
         >
           <span className="actions">
-            <Button kind="primary" onClick={props.onDiscard}>
-              Load the file's version
-            </Button>
+            <Button onClick={props.onDiscard}>Drop my changes and load the file</Button>
           </span>
         </Notice>
       )}

@@ -133,11 +133,19 @@ class Grant:
                     node,
                 )
         if not self.layers:
-            denied(f"{what} may not reach {host}.", "Declare permissions.network.", node)
+            denied(
+                f"{what} may not reach {host}: nothing here allows network access.",
+                f"Add permissions: {{network: [{host}]}} to the flow or agent file.",
+                node,
+            )
 
     def check_secret(self, name: str, *, node: str | None) -> None:
         if not self.layers:
-            denied(f"Secret '{name}' is not declared.", "Declare permissions.secrets.", node)
+            denied(
+                f"Secret '{name}' is not declared.",
+                f"Add permissions: {{secrets: [{name}]}} to the flow or agent file.",
+                node,
+            )
         for layer, label in zip(self.layers, self.labels, strict=True):
             if name not in layer.secrets:
                 denied(
@@ -200,7 +208,11 @@ class Grant:
                     node,
                 )
         if not self.layers:
-            denied(f"Files may not be {mode}: no permissions.", "Declare permissions.files.", node)
+            denied(
+                f"The file '{shown}' may not be used: nothing here allows file access.",
+                f"Add permissions: {{files: {{{mode}: ['{shown}']}}}} to the flow or agent file.",
+                node,
+            )
         return resolved
 
 

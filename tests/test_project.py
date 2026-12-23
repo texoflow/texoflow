@@ -37,7 +37,7 @@ def test_raw_api_key_is_refused(tmp_path: Path) -> None:
     with pytest.raises(SpecError) as exc:
         Project.load(root)
     assert "never hold the key" in exc.value.message
-    assert "texo secrets set" in exc.value.message
+    assert "texo secrets set" in exc.value.fix
     assert "sk-live-123" not in str(exc.value)
 
 

@@ -184,7 +184,10 @@ class TransformNode(NodeBase):
     @model_validator(mode="after")
     def _one_of(self) -> TransformNode:
         if (self.template is None) == (self.set is None):
-            raise ValueError("a transform node needs exactly one of 'template' or 'set'")
+            raise ValueError(
+                "a transform node needs exactly one of 'template' or 'set'; "
+                "use template for text, set for named values"
+            )
         return self
 
 

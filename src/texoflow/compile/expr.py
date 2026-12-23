@@ -210,10 +210,14 @@ def _get(base: Any, key: str, expr: Expr) -> Any:
         index = int(key)
         if -len(base) <= index < len(base):
             return base[index]
-        raise ExprError(f"Index {index} is out of range in {expr.source!r}.", "", code="expr_eval")
+        raise ExprError(
+            f"Index {index} is out of range in {expr.source!r}.",
+            "Check that the list has enough items before this step reads one.",
+            code="expr_eval",
+        )
     raise ExprError(
         f"Cannot read '{key}' from a {type(base).__name__} in {expr.source!r}.",
-        "",
+        "Read a field of an object, or an item of a list; check what the step before returns.",
         code="expr_eval",
     )
 
@@ -232,11 +236,15 @@ def _compare(  # noqa: PLR0911 - one return per comparison operator
     if isinstance(op, ast.In | ast.NotIn):
         if not isinstance(right, (list, str, Mapping)):
             raise ExprError(
-                f"'in' needs a list or text on the right in {expr.source!r}.", "", code="expr_eval"
+                f"'in' needs a list or text on the right in {expr.source!r}.",
+                'Write it like $classify.category in ["billing", "refund"].',
+                code="expr_eval",
             )
         if isinstance(right, str) and not isinstance(left, str):
             raise ExprError(
-                f"'in' text needs text on the left in {expr.source!r}.", "", code="expr_eval"
+                f"'in' text needs text on the left in {expr.source!r}.",
+                'Write it like "refund" in $draft.text.',
+                code="expr_eval",
             )
         try:
             found = left in right
@@ -296,7 +304,11 @@ def _eval(  # noqa: PLR0911, PLR0912 - one branch per allowed syntax element
         if isinstance(node.op, ast.Not):
             return not value
         if not _number(value):
-            raise ExprError(f"'-' needs a number in {expr.source!r}.", "", code="expr_eval")
+            raise ExprError(
+                f"'-' needs a number in {expr.source!r}.",
+                "Use it with a field of type number or integer.",
+                code="expr_eval",
+            )
         return -value
     if isinstance(node, ast.BoolOp):
         if isinstance(node.op, ast.And):

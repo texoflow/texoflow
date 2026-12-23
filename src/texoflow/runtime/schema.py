@@ -7,6 +7,8 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from texoflow.errors import RunError
+from texoflow.runtime.values import ensure_json
 from texoflow.security.redact import redact_value
 from texoflow.spec.fields import FieldSpec, object_of
 
@@ -117,9 +119,11 @@ def parse_json_reply(text: str) -> Any:
     if fenced:
         stripped = fenced.group(1).strip()
     try:
-        return json.loads(stripped)
+        return ensure_json(json.loads(stripped), "the reply", outside=True)
     except json.JSONDecodeError as exc:
         reason = f"the reply is not valid JSON ({exc.msg} at character {exc.pos})"
         raise ValueError(reason) from None
     except RecursionError:
         raise ValueError("the reply is nested too deeply to read") from None
+    except RunError as exc:
+        raise ValueError(exc.message.rstrip(".")) from None

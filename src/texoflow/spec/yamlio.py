@@ -11,18 +11,17 @@
 from __future__ import annotations
 
 import datetime as dt
-import difflib
 import io
 import json
 import os
+import re
 import tempfile
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Generic, TypeVar
 
 from pydantic import BaseModel, ValidationError
-from pydantic_core import ErrorDetails
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.error import MarkedYAMLError, YAMLError
@@ -33,9 +32,11 @@ from ruamel.yaml.events import (
     NodeEvent,
     ScalarEvent,
 )
+from ruamel.yaml.scalarstring import DoubleQuotedScalarString
 
 from texoflow.errors import Diagnostic, SpecError
 from texoflow.spec.agent import AgentSpec
+from texoflow.spec.explain import diagnose
 from texoflow.spec.flow import FlowSpec
 from texoflow.spec.layout import Layout
 from texoflow.spec.nodes import NODE_CLASSES
@@ -49,6 +50,7 @@ LAYOUT_SUFFIX = ".layout.json"
 _KEY_PRIORITY = ("version", "id", "name", "type", "description")
 _KEY_LAST = ("retry", "timeout_s", "fallback_model")
 _FLOW_STYLE_MAX_WIDTH = 72
+_LINE_BREAKS = re.compile("[\x85\u2028\u2029]")
 
 M = TypeVar("M", bound=BaseModel)
 
@@ -248,8 +250,13 @@ def _reject_unsafe_constructs(loader: YAML, text: str, file: Path | None) -> Non
             )
         elif isinstance(event, ScalarEvent | CollectionStartEvent) and event.tag is not None:
             problem = (
-                f"YAML tags such as '{event.tag}' are not supported.",
+                "YAML tags (words that start with !) are not supported.",
                 "Remove the tag; quote the value if it should be text.",
+            )
+        elif isinstance(event, ScalarEvent) and event.value == "<<" and not event.style:
+            problem = (
+                "YAML merge keys (<<) are not supported in Texo Flow files.",
+                "Write the fields out in full.",
             )
         if problem is not None:
             line = event.start_mark.line + 1 if event.start_mark else None
@@ -343,114 +350,6 @@ def _text(value: str) -> str:
 # ------------------------------------------------------------- validation
 
 
-def _vocabulary() -> list[str]:
-    """Every field name used in Texo Flow files, for "did you mean" suggestions."""
-    from texoflow.spec import agent, common, fields, flow, nodes  # noqa: PLC0415
-
-    words: set[str] = set()
-    for module in (agent, common, fields, flow, nodes):
-        for obj in vars(module).values():
-            if isinstance(obj, type) and issubclass(obj, BaseModel):
-                for name, info in obj.model_fields.items():
-                    words.add(info.alias or name)
-    return sorted(words)
-
-
-def _suggest(word: str, options: Iterable[str]) -> str:
-    match = difflib.get_close_matches(word, list(options), n=1, cutoff=0.6)
-    return f" Did you mean '{match[0]}'?" if match else ""
-
-
-def line_of(tree: Any, loc: tuple[int | str, ...]) -> tuple[int | None, list[str]]:
-    """Walk ``loc`` through the tree; return the best line and the readable path."""
-    line: int | None = None
-    path: list[str] = []
-    current = tree
-    for part in loc:
-        if isinstance(current, CommentedMap):
-            if part in current:
-                key_line = current.lc.key(part)[0] if hasattr(current, "lc") else None
-                line = key_line + 1 if key_line is not None else line
-                path.append(str(part))
-                current = current[part]
-                continue
-            if current.get("type") == part:
-                continue  # discriminator tag inserted by pydantic
-            if part == "[key]":
-                continue
-            path.append(str(part))
-            current = None
-        elif isinstance(current, CommentedSeq) and isinstance(part, int) and part < len(current):
-            line = current.lc.item(part)[0] + 1
-            path.append(str(part))
-            current = current[part]
-        else:
-            path.append(str(part))
-            current = None
-    return line, path
-
-
-def _diagnostic(err: ErrorDetails, tree: Any, file: Path | None) -> Diagnostic:
-    loc = tuple(err["loc"])
-    line, path = line_of(tree, loc)
-    where = ".".join(path) or "file"
-    node = path[1] if len(path) > 1 and path[0] == "nodes" else None
-    kind, msg = err["type"], err["msg"]
-    key = path[-1] if path else ""
-    if kind == "missing":
-        parent = ".".join(path[:-1]) or "the top level"
-        return Diagnostic(
-            f"'{key}' is required.",
-            f"Add '{key}:' under {parent}.",
-            file=file,
-            line=line,
-            node=node,
-            code="missing",
-        )
-    if kind == "extra_forbidden":
-        return Diagnostic(
-            f"Unknown field '{key}' at {where}.",
-            ("Remove it." + _suggest(key, _vocabulary())).strip(),
-            file=file,
-            line=line,
-            node=node,
-            code="unknown_field",
-        )
-    if kind == "union_tag_invalid":
-        tag = str((err.get("ctx") or {}).get("tag", ""))
-        return Diagnostic(
-            f"Unknown node type '{tag}'.",
-            f"Use one of: {', '.join(NODE_CLASSES)}.{_suggest(tag, NODE_CLASSES)}",
-            file=file,
-            line=line,
-            node=node,
-            code="unknown_node_type",
-        )
-    if kind == "union_tag_not_found":
-        return Diagnostic(
-            "Node has no 'type'.",
-            f"Add 'type:' with one of: {', '.join(NODE_CLASSES)}.",
-            file=file,
-            line=line,
-            node=node,
-            code="missing",
-        )
-    if path and path[0] == "version" and len(path) == 1:
-        return Diagnostic(
-            "Unsupported file version.", "Use 'version: 1'.", file=file, line=line, code="version"
-        )
-    if kind == "value_error":
-        msg = msg.removeprefix("Value error, ")
-    return Diagnostic(
-        f"{where}: {msg}.".replace("..", "."),
-        "Correct the value; see the file format reference.",
-        file=file,
-        line=line,
-        node=node,
-        code=kind,
-    )
-
-
 def validate(model: type[M], tree: Any, file: Path | None = None) -> M:
     """Validate a parsed tree against a file model, with plain-language errors."""
     try:
@@ -467,7 +366,7 @@ def validate(model: type[M], tree: Any, file: Path | None = None) -> M:
             ]
         ) from None
     except ValidationError as exc:
-        raise SpecError([_diagnostic(e, tree, file) for e in exc.errors()]) from None
+        raise SpecError(diagnose(exc.errors(), tree, file, model)) from None
 
 
 # ---------------------------------------------------------------- writing
@@ -520,6 +419,9 @@ def to_tree(value: Any) -> Any:
         return seq
     if isinstance(value, float) and value.is_integer() and abs(value) < 2**53:
         return int(value)
+    if isinstance(value, str) and _LINE_BREAKS.search(value):
+        # Written as they are, these would be read back as line breaks with the indent added.
+        return DoubleQuotedScalarString(value)
     return value
 
 

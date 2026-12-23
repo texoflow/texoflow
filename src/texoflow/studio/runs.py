@@ -183,7 +183,11 @@ class Runs:
             await asyncio.wait(either, return_when=asyncio.FIRST_COMPLETED)
             if not began.done():
                 await task  # raises what went wrong before the run began
-                raise RunError("The run ended before it began.", code="internal")
+                raise RunError(
+                    "The run ended before it began.",
+                    "Try again. If it happens every time, try the same run with texo run.",
+                    code="internal",
+                )
             run_id = began.result()
             if not task.done():
                 self._active[run_id] = task

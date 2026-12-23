@@ -5,9 +5,9 @@ from __future__ import annotations
 import keyword
 import re
 from dataclasses import dataclass
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field
 
 MAX_ID_LENGTH = 64
 MAX_NODES = 500
@@ -54,16 +54,26 @@ def check_identifier(value: str, what: str = "id") -> str:
     """Validate a node, agent, input or field name."""
     if not _ID_RE.match(value):
         raise ValueError(
-            f"{what} '{value}' must start with a letter and use only letters, digits and '_'"
+            f"{what} '{value}' must start with a letter and use only letters, digits and '_'; "
+            "rename it, like support_reply"
         )
     if len(value) > MAX_ID_LENGTH:
-        raise ValueError(f"{what} '{value}' is longer than {MAX_ID_LENGTH} characters")
+        raise ValueError(f"{what} '{value}' is longer than {MAX_ID_LENGTH} characters; shorten it")
     if keyword.iskeyword(value) or value.lower() in RESERVED_NAMES:
         raise ValueError(f"{what} '{value}' is a reserved word; choose another name")
     return value
 
 
 Identifier = Annotated[str, AfterValidator(check_identifier)]
+
+
+def _not_bool(value: object) -> object:
+    if isinstance(value, bool):  # true == 1 in Python
+        raise ValueError("the version is a number")  # noqa: TRY004 - pydantic reports ValueErrors
+    return value
+
+
+Version = Annotated[Literal[1], BeforeValidator(_not_bool)]
 
 
 def looks_like_key(value: str) -> bool:
@@ -121,7 +131,7 @@ def parse_ref(value: str) -> Ref | None:
     match = _REF_RE.match(value)
     if match is None:
         raise ValueError(
-            f"'{value}' is not a valid reference; use $inputs.<name> or $<node>.<field> "
+            "starts with '$' but is not a valid reference; use $inputs.<name> or $<node>.<field> "
             "(write $$ for a literal dollar sign)"
         )
     root, rest = match.group(1), match.group(2)
@@ -178,7 +188,7 @@ def check_host(value: str) -> str:
     """A ``permissions.network`` host: ``api.example.com``, ``127.0.0.1`` or ``*.example.com``."""
     if not _HOST_RE.match(value):
         raise ValueError(
-            f"'{value[:80]}' is not a host name; write it like api.example.com (no https:// "
+            "this is not a host name; write it like api.example.com (no https:// "
             "or path), or *.example.com for its subdomains"
         )
     if value.startswith("*.") and "." not in value[2:]:
@@ -202,8 +212,8 @@ def check_file_pattern(value: str) -> str:
         or ".." in clean.split("/")
     ):
         raise ValueError(
-            f"'{value[:80]}' must be a path inside the project, like data/ or reports/*.md "
-            "(no leading /, drive letter, ~ or ..)"
+            "this must be a path inside the project; write it like data/ or "
+            "reports/*.md (no leading /, drive letter, ~ or ..)"
         )
     return clean
 

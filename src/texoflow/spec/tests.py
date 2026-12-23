@@ -21,7 +21,7 @@ from typing import Any, Literal
 
 from pydantic import Field, field_validator
 
-from texoflow.spec.common import Identifier, SpecModel
+from texoflow.spec.common import Identifier, SpecModel, Version
 
 TEST_SUFFIX = ".test.yaml"
 RECORDING_SUFFIX = ".recording.json"
@@ -47,7 +47,7 @@ class TestCase(SpecModel):
 class FlowTests(SpecModel):
     __test__ = False
 
-    version: Literal[1]
+    version: Version
     flow: Identifier | None = None
     recording: str | None = None
     cases: list[TestCase] = Field(min_length=1, max_length=500)
@@ -59,7 +59,8 @@ class FlowTests(SpecModel):
             "/" in value or "\\" in value or ":" in value or value.startswith(".")
         ):
             raise ValueError(
-                "recording is a file name next to the test file, like flow.recording.json"
+                "recording is a file name next to the test file; "
+                "write only its name, like flow.recording.json"
             )
         return value
 

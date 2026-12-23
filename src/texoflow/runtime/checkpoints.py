@@ -8,6 +8,7 @@ processes such as the Studio) can share the file safely; WAL mode keeps readers 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -20,6 +21,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from texoflow.errors import RunError
+from texoflow.runtime.values import whole_text
 
 RunStatus = Literal["running", "completed", "paused", "failed", "rejected"]
 NodeStatus = Literal["completed", "skipped", "failed", "pending"]
@@ -30,6 +32,9 @@ STALE_AFTER_S = 600.0
 
 Every node result and every paid model call refreshes ``updated``, so a live run never looks
 stale unless one step runs for this long without calling a model."""
+
+LOCK_WAIT_S = 30.0
+"""How long to wait for another program that is writing to the same history."""
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -124,11 +129,16 @@ def _load(text: str | None) -> Any:
     return None if text is None else json.loads(text)
 
 
+def _error(text: str | None) -> str | None:
+    """An error may quote text that is no real text; the history must take it all the same."""
+    return None if text is None else whole_text(text)
+
+
 def check_run_id(run_id: str) -> str:
     if not isinstance(run_id, str) or not RUN_ID_RE.match(run_id):
         raise RunError(
             f"'{str(run_id)[:40]}' is not a run id.",
-            "Use the run_id from a RunResult, or list runs with 'texo run --history'.",
+            "Use the run_id of a RunResult, or the id after 'run' that texo run prints.",
             code="bad_run_id",
         )
     return run_id
@@ -145,7 +155,7 @@ class SqliteStore:
     def _connect(self) -> Iterator[sqlite3.Connection]:
         if not self._ready:
             self._create()
-        with closing(sqlite3.connect(self.path, timeout=30)) as conn:
+        with closing(sqlite3.connect(self.path, timeout=LOCK_WAIT_S)) as conn:
             conn.execute("PRAGMA foreign_keys = ON")
             with conn:  # one transaction, committed on success
                 yield conn
@@ -167,12 +177,22 @@ class SqliteStore:
         if folder.name == ".texo" and not ignore.exists() and not ignore.is_symlink():
             # Keep it out of git without touching the user's .gitignore.
             ignore.write_text("*\n", encoding="utf-8")
-        new = not self.path.exists()
-        with closing(sqlite3.connect(self.path, timeout=30)) as conn:
-            conn.execute("PRAGMA journal_mode = WAL")
-            conn.executescript(_SCHEMA)
-        if new:
-            self.path.chmod(0o600)
+        with contextlib.suppress(FileExistsError):
+            # Made here and not by SQLite, so that nobody else can read it even for a moment.
+            os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        give_up = time.monotonic() + LOCK_WAIT_S
+        while True:
+            try:
+                with closing(sqlite3.connect(self.path, timeout=LOCK_WAIT_S)) as conn:
+                    conn.execute("PRAGMA journal_mode = WAL")
+                    conn.executescript(_SCHEMA)
+                break
+            except sqlite3.OperationalError as exc:
+                # SQLite does not wait for its lock while it changes the journal mode, so another
+                # program making the same file at this moment shows up as an error here.
+                if "locked" not in str(exc) or time.monotonic() > give_up:
+                    raise
+                time.sleep(0.02)
         self._ready = True
 
     def start(self, record: RunRecord) -> None:
@@ -200,7 +220,7 @@ class SqliteStore:
                     record.status,
                     None if record.outputs is None else _dump(record.outputs),
                     record.cost_usd,
-                    record.error,
+                    _error(record.error),
                     None if record.pending is None else _dump(record.pending),
                     time.time(),
                     record.run_id,
@@ -220,7 +240,7 @@ class SqliteStore:
                     node.cost_usd,
                     node.attempts,
                     node.duration_s,
-                    node.error,
+                    _error(node.error),
                     _dump(node.meta),
                 ),
             )

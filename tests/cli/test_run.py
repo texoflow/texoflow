@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import re
 from pathlib import Path
@@ -142,6 +143,19 @@ def test_long_lines_of_a_value_keep_their_bar(monkeypatch: pytest.MonkeyPatch) -
         assert "".join(pieces) == text
         assert all(line.startswith("[muted]  | [/muted]") for line in lines)
         assert all(cell_len(piece) <= 36 for piece in pieces)
+
+
+def test_a_value_keeps_its_bar_where_the_terminal_lacks_its_letters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Letters written as codes are longer: they are replaced before the line is measured."""
+    monkeypatch.setattr(output, "plain", lambda: False)
+    monkeypatch.setenv("COLUMNS", "40")
+    monkeypatch.setattr("sys.stdout", io.TextIOWrapper(io.BytesIO(), encoding="ascii"))
+    *lines, _end = output.framed("\u6f22" * 30 + "Approved. Nothing to do.").split("\n")
+    pieces = [line.removeprefix("[muted]  | [/muted]").replace("\\[", "[") for line in lines]
+    assert "".join(pieces) == "[U+6F22]" * 30 + "Approved. Nothing to do."
+    assert all(len(piece) <= 36 for piece in pieces)
 
 
 def test_run_with_an_input_file(texo: Texo, triage: Path) -> None:

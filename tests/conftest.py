@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 import textwrap
 from collections.abc import Callable, Iterator
@@ -103,3 +104,18 @@ def make_flow(project_copy: Path) -> FlowFactory:
         return load(path, **options)
 
     return build
+
+
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
+    """On GitHub, show each failure at its line, also to people who cannot open the log."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    stats = terminalreporter.stats
+    for report in [*stats.get("failed", []), *stats.get("error", [])][:10]:  # GitHub shows ten
+        path, line, _ = report.location
+        text = f"{report.nodeid}\n{report.longreprtext[-1500:]}"
+        for sign, code in (("%", "%25"), ("\r", "%0D"), ("\n", "%0A")):
+            text = text.replace(sign, code)
+        terminalreporter.write_line(
+            f"::error file={Path(path).as_posix()},line={(line or 0) + 1}::{text}"
+        )

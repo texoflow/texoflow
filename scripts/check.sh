@@ -22,6 +22,7 @@ step() {
     results+=("pass  $name")
   else
     results+=("FAIL  $name")
+    if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::error::failed: $name"; fi
     failed=1
   fi
 }

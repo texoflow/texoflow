@@ -82,7 +82,7 @@ def framed(value: str) -> str:
     width = None if plain() else max(console().width - len(BAR), 20)
     lines = [
         f"[muted]{BAR}[/muted]{escape(part)}"
-        for line in _exact(value).expandtabs(4).split("\n")
+        for line in _printable(_exact(value)).expandtabs(4).split("\n")
         for part in _broken(line, width)
     ]
     size = f"{value.count(chr(10)) + 1:,} lines, {len(value):,} characters"
@@ -96,6 +96,16 @@ def _exact(text: str) -> str:
     from texoflow.security.hidden import exact  # noqa: PLC0415
 
     return exact(text)
+
+
+def _printable(text: str) -> str:
+    """``text`` with characters this output cannot write as codes, before widths are measured."""
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    try:
+        text.encode(encoding)
+    except UnicodeEncodeError:
+        return "".join(c if c.encode(encoding, "ignore") else f"[U+{ord(c):04X}]" for c in text)
+    return text
 
 
 def _broken(line: str, width: int | None) -> list[str]:

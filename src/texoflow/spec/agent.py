@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from texoflow.spec.common import Identifier, Limits, Permissions, SpecModel
+from texoflow.spec.common import Identifier, Limits, Permissions, SpecModel, Version
 from texoflow.spec.fields import TEXT_OUTPUT, FieldSpec, object_of
 
 THREAD_COLOURS = (
@@ -48,5 +48,5 @@ class AgentBody(SpecModel):
 class AgentSpec(AgentBody):
     """An agent file. ``id`` must match the file name: ``agents/<id>.agent.yaml``."""
 
-    version: Literal[1]
+    version: Version
     id: Identifier

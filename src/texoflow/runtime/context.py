@@ -47,7 +47,7 @@ from texoflow.runtime.budget import Budget
 from texoflow.runtime.checkpoints import MemoryStore, RunStore
 from texoflow.runtime.schema import problems
 from texoflow.runtime.templates import render as render  # noqa: PLC0414 - others import it here
-from texoflow.runtime.values import ensure_json
+from texoflow.runtime.values import ensure_json, whole_text
 from texoflow.security.net import Resolver
 from texoflow.security.permissions import Grant, always_blocked
 from texoflow.security.redact import log, redact, redact_value
@@ -672,7 +672,7 @@ class RunContext:
             self._call_ended = asyncio.Event()
             if self.on_spend is not None:
                 self.on_spend()
-        return response
+        return _plain_response(response)
 
     def _cost(
         self,
@@ -767,6 +767,19 @@ class RunContext:
                 model_message=f"Tool '{name}' failed ({type(exc).__name__}).",
             ) from None
         return ensure_json(result, f"Tool '{name}' result")
+
+
+def _plain_response(response: ChatResponse) -> ChatResponse:
+    """A model's answer as text and values that can be saved, shown and sent on."""
+    calls = tuple(
+        replace(
+            call,
+            name=whole_text(call.name),
+            arguments=ensure_json(call.arguments, "The model's tool call", outside=True),
+        )
+        for call in response.tool_calls
+    )
+    return replace(response, text=whole_text(response.text), tool_calls=calls)
 
 
 def template_variables(value: Any) -> dict[str, Any]:

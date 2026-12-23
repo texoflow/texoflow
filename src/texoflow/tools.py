@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, TypeVar
 
 from texoflow.errors import RunError, TexoError
+from texoflow.runtime.values import ensure_json
 from texoflow.security.net import DEFAULT_TIMEOUT_S, fetch
 from texoflow.security.permissions import (
     DEPENDENCY_FOLDERS,
@@ -125,7 +126,8 @@ class ToolContext:
         if "json" in got.headers.get("content-type", ""):
             with contextlib.suppress(json.JSONDecodeError, RecursionError):
                 result["json"] = json.loads(text)
-        masked: dict[str, Any] = redact_value(result)  # a server may send back the key it got
+        plain = ensure_json(result, f"The response to tool '{self.tool}'", outside=True)
+        masked: dict[str, Any] = redact_value(plain)  # a server may send back the key it got
         return masked
 
     def _check_secrets(self, host: str, local: bool) -> dict[str, str]:

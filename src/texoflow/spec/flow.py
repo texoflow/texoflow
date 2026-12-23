@@ -6,7 +6,15 @@ from typing import Literal
 
 from pydantic import Field, field_validator
 
-from texoflow.spec.common import MAX_EDGES, MAX_NODES, Identifier, Limits, Permissions, SpecModel
+from texoflow.spec.common import (
+    MAX_EDGES,
+    MAX_NODES,
+    Identifier,
+    Limits,
+    Permissions,
+    SpecModel,
+    Version,
+)
 from texoflow.spec.fields import FieldSpec, OutputSpec
 from texoflow.spec.nodes import Edge, Node
 
@@ -22,7 +30,7 @@ def is_labelled(spec: FieldSpec) -> bool:
 class FlowSpec(SpecModel):
     """A workflow: typed inputs and outputs, nodes, and the edges between them."""
 
-    version: Literal[1]
+    version: Version
     name: Identifier
     description: str | None = None
     inputs: dict[Identifier, FieldSpec] = Field(default_factory=dict)
@@ -54,6 +62,6 @@ class FlowSpec(SpecModel):
             if len(reason.strip()) < MIN_RISK_REASON:
                 raise ValueError(
                     f"accept_risk.{rule} needs a written reason of at least "
-                    f"{MIN_RISK_REASON} characters explaining why the risk is acceptable"
+                    f"{MIN_RISK_REASON} characters; explain why the risk is acceptable"
                 )
         return value

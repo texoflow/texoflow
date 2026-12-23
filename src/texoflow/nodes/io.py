@@ -95,10 +95,8 @@ async def run_http(call: NodeCall) -> Any:
                 code="http",
             ) from None
     # A server may send back the key it was given; a later step could then pass it to any host.
-    return ensure_json(
-        redact_value({"status": fetched.status, "headers": fetched.headers, "body": parsed}),
-        f"{what} response",
-    )
+    response = {"status": fetched.status, "headers": fetched.headers, "body": parsed}
+    return redact_value(ensure_json(response, f"{what} response", outside=True))
 
 
 __all__ = ["host_allowed", "run_http", "run_tool"]

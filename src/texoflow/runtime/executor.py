@@ -121,7 +121,12 @@ class Executor:
             if index + 1 < len(models) and error is not None:
                 ctx.emit("node_retry", pn.id, attempt=count, error=error.message, fallback=True)
         if error is None:  # pragma: no cover - the loop above runs at least once
-            raise RunError(f"Node '{pn.id}' did not run.", node=pn.id, code="internal")
+            raise RunError(
+                "The step did not run.",
+                "This looks like a bug in Texo Flow; please report it with the flow file.",
+                node=pn.id,
+                code="internal",
+            )
         raise error
 
     async def _once(self, call: NodeCall) -> Any:

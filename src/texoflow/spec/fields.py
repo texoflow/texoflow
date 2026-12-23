@@ -36,9 +36,11 @@ class FieldSpec(SpecModel):
     @model_validator(mode="after")
     def _consistent(self) -> FieldSpec:
         if self.items is not None and self.kind not in {"array", "any"}:
-            raise ValueError("'items' is only allowed on arrays")
+            raise ValueError("'items' is only allowed on arrays; remove it, or set type: array")
         if self.properties is not None and self.kind not in {"object", "any"}:
-            raise ValueError("'properties' is only allowed on objects")
+            raise ValueError(
+                "'properties' is only allowed on objects; remove it, or set type: object"
+            )
         return self
 
     @property

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import io
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NoReturn
@@ -324,4 +326,9 @@ def _fail(error: TexoError) -> NoReturn:
 
 def main() -> None:
     """Console-script entry point."""
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            # Piped output on Windows uses an old code page: a character it lacks is written as
+            # its code (\\u6f22) instead of ending the command with an error.
+            stream.reconfigure(errors="backslashreplace")
     app()

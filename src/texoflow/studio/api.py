@@ -20,8 +20,10 @@ from starlette.routing import Route
 from texoflow.advisor import QUESTIONS, recommend
 from texoflow.cli.scaffold import drawing, templates
 from texoflow.errors import SpecError, TexoError
+from texoflow.runtime.values import deeper_than
 from texoflow.security.redact import log
 from texoflow.spec.common import SpecModel
+from texoflow.spec.explain import explain
 from texoflow.spec.schema import SchemaKind, json_schema
 from texoflow.spec.yamlio import MAX_NESTING
 from texoflow.studio.events import Hub
@@ -301,7 +303,7 @@ async def _body(request: Request) -> dict[str, Any]:
         raise TexoError(
             "The request is not a JSON object.", "Send one JSON object.", code="bad_request"
         )
-    if _deeper_than(parsed, MAX_NESTING):
+    if deeper_than(parsed, MAX_NESTING):
         raise TexoError(
             f"The request is nested more than {MAX_NESTING} levels deep.",
             "Use a simpler structure.",
@@ -310,26 +312,10 @@ async def _body(request: Request) -> dict[str, Any]:
     return parsed
 
 
-def _deeper_than(value: Any, limit: int) -> bool:
-    level = [value]
-    for _ in range(limit):
-        level = [
-            child
-            for item in level
-            if isinstance(item, dict | list)
-            for child in (item.values() if isinstance(item, dict) else item)
-        ]
-        if not level:
-            return False
-    return True
-
-
 def _parse(model: type[B], data: Mapping[str, Any]) -> B:
     try:
         return model.model_validate(data)
     except ValidationError as exc:
         first = exc.errors(include_input=False, include_url=False)[0]
-        where = ".".join(str(p) for p in first["loc"]) or "request"
-        raise TexoError(
-            f"{where}: {first['msg']}.", "Correct the request.", code="bad_request"
-        ) from None
+        where = ".".join(str(p) for p in first["loc"]) or "The request"
+        raise TexoError(*explain(first, where), code="bad_request") from None

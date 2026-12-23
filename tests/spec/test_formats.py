@@ -149,7 +149,7 @@ def test_accept_risk_needs_a_written_reason() -> None:
 def test_bad_reference_is_explained() -> None:
     err = one_error(BASE + "nodes:\n  a:\n    type: parallel\n    input: $not-valid\n")
     assert "not a valid reference" in err.message
-    assert "$$" in err.message
+    assert "$$" in err.fix
 
 
 def test_field_items_only_on_arrays() -> None:

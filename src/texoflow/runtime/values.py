@@ -55,11 +55,19 @@ class Scope:
             return dict(self.inputs)
         if name == "item":
             if self.item is _NO_ITEM:
-                raise RunError("$item is only available inside a map node's step.", code="ref")
+                raise RunError(
+                    "$item is only available inside a map node's step.",
+                    "Use $inputs.<name> or $<node>.<field> here.",
+                    code="ref",
+                )
             return self.item
         if name == "loop":
             if self.loop is None:
-                raise RunError("$loop is only available inside a loop node.", code="ref")
+                raise RunError(
+                    "$loop is only available inside a loop node.",
+                    "Use $inputs.<name> or $<node>.<field> here.",
+                    code="ref",
+                )
             return self.loop
         scope: Scope | None = self
         while scope is not None:
@@ -154,20 +162,79 @@ class ExprScope(Mapping[str, Any]):
         return 0
 
 
-def ensure_json(value: Any, what: str) -> Any:
-    """A plain-JSON copy of ``value`` (tuples become lists), or a clear error."""
+MAX_VALUE_DEPTH = 100
+
+
+def deeper_than(value: Any, limit: int) -> bool:
+    """Whether lists and objects in ``value`` nest more than ``limit`` levels (no recursion)."""
+    level = [value] if isinstance(value, dict | list) else []
+    for _ in range(limit):
+        level = [
+            child
+            for item in level
+            for child in (item.values() if isinstance(item, dict) else item)
+            if isinstance(child, dict | list)
+        ]
+        if not level:
+            return False
+    return True
+
+
+def whole_text(text: str) -> str:
+    """``text`` with each half of a character (a lone surrogate) replaced by U+FFFD.
+
+    A model or server can send one ("\\ud83d" in JSON). It is not text: it cannot be saved or sent.
+    """
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    return text
+
+
+def ensure_json(value: Any, what: str, *, outside: bool = False) -> Any:
+    """A plain-JSON copy of ``value`` (tuples become lists), or a clear error.
+
+    With ``outside`` (content from a model or server), half characters are replaced, not refused.
+    """
     try:
         text = json.dumps(value, allow_nan=False, ensure_ascii=False)
     except (TypeError, ValueError) as exc:
         raise RunError(
             f"{what} is not plain JSON data ({exc}).",
-            "Return only dicts, lists, strings, numbers, booleans and None.",
+            "Use only dicts, lists, strings, numbers, booleans and None.",
             code="not_json",
         ) from None
-    if len(text.encode("utf-8")) > MAX_VALUE_BYTES:
+    except RecursionError:
+        raise _too_deep(what) from None
+    if outside:
+        text = whole_text(text)
+    try:
+        size = len(text.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise RunError(
+            f"{what} holds half of a character (a lone surrogate), which is not text.",
+            "Decode the text with errors='replace', or remove that character.",
+            code="not_json",
+        ) from None
+    if size > MAX_VALUE_BYTES:
         raise RunError(
             f"{what} is larger than {MAX_VALUE_BYTES // 1_000_000} MB.",
-            "Return a smaller value, or save large data to a file and return its path.",
+            "Use a smaller value, or save large data to a file and pass on its path.",
             code="too_large",
         )
-    return json.loads(text)
+    try:
+        plain = json.loads(text)
+    except RecursionError:
+        raise _too_deep(what) from None
+    if deeper_than(plain, MAX_VALUE_DEPTH):
+        raise _too_deep(what)
+    return plain
+
+
+def _too_deep(what: str) -> RunError:
+    return RunError(
+        f"{what} is nested more than {MAX_VALUE_DEPTH} levels deep.",
+        "Use a flatter value, or pass it on as text.",
+        code="too_deep",
+    )

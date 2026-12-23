@@ -24,6 +24,7 @@ from texoflow.errors import Diagnostic, SpecError
 from texoflow.providers.pricing import is_local
 from texoflow.spec.agent import AgentSpec
 from texoflow.spec.common import Identifier, SpecModel, check_secret_name
+from texoflow.spec.explain import explain
 from texoflow.spec.fields import FieldSpec
 from texoflow.spec.flow import is_labelled
 from texoflow.spec.yamlio import AGENT_SUFFIX, Document, load_agent, read_text
@@ -331,14 +332,9 @@ class Project:
         except ValidationError as exc:
             raise SpecError(
                 [
-                    Diagnostic(
-                        f"texo.toml: {'.'.join(str(p) for p in e['loc'])}: "
-                        f"{e['msg'].removeprefix('Value error, ')}.",
-                        "Correct texo.toml.",
-                        file=path,
-                        code=e["type"],
-                    )
+                    Diagnostic(f"texo.toml: {message}", fix, file=path, code=e["type"])
                     for e in exc.errors()
+                    for message, fix in [explain(e, ".".join(str(p) for p in e["loc"]))]
                 ]
             ) from None
         project = cls(root=root, config=config)

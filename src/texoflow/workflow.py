@@ -100,9 +100,17 @@ class RunResult:
             )
         if self.status == "rejected":
             raise RunError(
-                f"Run {self.run_id} was stopped: an approval was rejected.", code="rejected"
+                f"Run {self.run_id} was stopped: an approval was rejected.",
+                "Nothing after the approval ran. Start a new run with other inputs.",
+                code="rejected",
             )
-        raise RunError(self.error or f"Run {self.run_id} failed.", code="run_failed")
+        # ``error`` is written out already ("error: ...", then "Fix: ..."): take it apart again.
+        message, _, fix = (self.error or "").removeprefix("error: ").partition("\n  Fix: ")
+        raise RunError(
+            message or f"Run {self.run_id} failed.",
+            fix or "See which step failed in the result's nodes.",
+            code="run_failed",
+        )
 
 
 def _fingerprint(spec: FlowSpec, plan: Plan, runtime: Runtime) -> str:

@@ -495,7 +495,7 @@ def test_the_standard_library_is_never_a_tool(tmp_path: Path, function: str, ext
     with pytest.raises(SpecError) as exc:
         Project.load(project_with(tmp_path, function, extra))
     assert "part of Python itself" in exc.value.message
-    assert "in your project" in exc.value.message
+    assert "in your project" in exc.value.fix
 
 
 def test_an_installed_package_needs_a_visible_opt_in(tmp_path: Path) -> None:
@@ -1082,8 +1082,8 @@ def test_a_delegates_own_labels_count(
 def test_a_label_on_a_tools_input_is_refused(tmp_path: Path, field: str) -> None:
     with pytest.raises(SpecError) as exc:
         Project.load(project_with(tmp_path, "tools:find", f"input_schema = {{ q = {field} }}"))
-    assert "output_trust" in exc.value.message
-    assert "reads_private" in exc.value.message
+    assert "output_trust" in exc.value.fix
+    assert "reads_private" in exc.value.fix
     outputs = 'output_schema = { q = { type = "string", trust = "untrusted" } }'
     Project.load(project_with(tmp_path, "tools:find", outputs))  # read by the trifecta check
 
@@ -1096,8 +1096,8 @@ def test_a_label_on_a_flows_output_is_refused(make_flow: FlowFactory, field: str
     with pytest.raises(SpecError) as exc:
         make_flow(ONE + f"outputs:\n  o: {field}\n")
     assert "outputs.o" in exc.value.message.replace("'", "")
-    assert "input" in exc.value.message
-    assert "schema" in exc.value.message
+    assert "input" in exc.value.fix
+    assert "schema" in exc.value.fix
 
 
 # 9: small things others rely on ---------------------------------------------------------------

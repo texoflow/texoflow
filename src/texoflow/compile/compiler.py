@@ -28,6 +28,7 @@ from texoflow.security.hidden import hidden_in
 from texoflow.security.permissions import always_blocked, is_provider_key
 from texoflow.spec.agent import AgentBody, AgentSpec
 from texoflow.spec.common import Limits, Ref, parse_ref
+from texoflow.spec.explain import line_of
 from texoflow.spec.fields import (
     TEXT_OUTPUT,
     FieldSpec,
@@ -54,7 +55,7 @@ from texoflow.spec.nodes import (
     ToolNode,
     TransformNode,
 )
-from texoflow.spec.yamlio import Document, line_of, read_text
+from texoflow.spec.yamlio import Document, read_text
 
 _FILE_SUFFIXES = (".md", ".txt")
 MAX_DIAGNOSTICS = 200
@@ -206,7 +207,7 @@ class _Compiler:
                 )
             )
             raise _TooManyProblemsError
-        line = line_of(self.tree, loc)[0] if self.tree is not None and loc else None
+        line = line_of(self.tree, loc) if self.tree is not None and loc else None
         self.diagnostics.append(
             Diagnostic(
                 message=message,
@@ -451,7 +452,7 @@ class _Compiler:
             try:
                 ref = parse_ref(value)
             except ValueError as exc:  # pragma: no cover - caught by spec validation
-                self.report("bad_ref", str(exc), "", (*scope.loc, node), node)
+                self.report("bad_ref", str(exc), "Fix the reference.", (*scope.loc, node), node)
                 return None
             if ref is not None:
                 return self.check_ref(ref, node, scope, where)

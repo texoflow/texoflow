@@ -31,6 +31,8 @@ class Diagnostic:
         # Errors are shown, logged and saved: no secret value may ever be part of one.
         object.__setattr__(self, "message", redact(self.message))
         object.__setattr__(self, "fix", redact(self.fix))
+        if self.node is not None:
+            object.__setattr__(self, "node", redact(self.node))
 
     def render(self) -> str:
         """Plain-text form: ``file:line: [node] message`` then ``Fix: ...``."""

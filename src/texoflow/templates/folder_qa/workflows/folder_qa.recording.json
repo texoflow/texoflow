@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "responses": {
+    "baaa930dca20026b96660066044e7d39f49001e60e9cab80620375198ddc845e": {
+      "text": "{\"answer\": \"Refunds go back to the paying card within 5 to 7 working days of approval. Anyone in the billing team can approve up to EUR 500; larger refunds need the head of finance.\", \"sources\": [\"notes/refunds.md\"]}",
+      "tool_calls": [],
+      "usage": {
+        "input_tokens": 323,
+        "output_tokens": 54
+      },
+      "cost_usd": 0.0,
+      "stop_reason": "stop"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+version: 1
+name: folder_qa
+description: Answer a question from the .md and .txt files in notes/, and say which files the answer came from.
+inputs:
+  question: {type: string, description: What you want to know.}
+outputs:
+  answer: {type: string, from: $answer.answer}
+  sources: {type: array, from: $answer.sources}
+nodes:
+  read:
+    type: tool
+    tool: read_folder
+    input: {folder: notes}
+  answer:
+    type: agent
+    agent: folder_answerer
+    input: {question: $inputs.question, files: $read.files}
+edges:
+  - [read, answer]
+permissions:
+  files:
+    read: [notes]   # the only folder this flow can see; change both lines to use another
+limits: {max_cost_usd: 0.10, timeout_s: 120}

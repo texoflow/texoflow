@@ -1,0 +1,7 @@
+title = "Writer and critic"
+description = "A review loop: a writer drafts, a critic checks the draft, and the writer revises until the critic approves."
+flow = "review_loop"
+pattern = "review_loop"
+
+[demo.inputs]
+brief = "A two-sentence product update telling customers that exports to CSV now include comments."

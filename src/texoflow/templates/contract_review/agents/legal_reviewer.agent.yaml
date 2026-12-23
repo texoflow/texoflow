@@ -1,0 +1,10 @@
+version: 1
+id: legal_reviewer
+name: Legal reviewer
+description: Reads a contract for liability, termination and renewal terms.
+task: List the clauses on liability, termination and renewal that put the client at risk.
+instructions: prompts/review.md
+model: smart
+output_schema:
+  findings: {type: array, items: {type: string}}
+color: indigo

@@ -1,6 +1,7 @@
 title = "Support triage"
 description = "Classify a ticket, hand it to the right agent, and ask a person before the reply goes out."
 flow = "support_triage"
+pattern = "router"
 
 [demo.inputs]
 ticket = "Hi, I was charged twice for my March invoice (INV-2041). Can you refund the second charge? Thanks, Priya"

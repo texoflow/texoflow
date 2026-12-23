@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,9 @@ function = "texoflow.tools:fetch_url"
 
 [tools.read_file]
 function = "texoflow.tools:read_file"
+
+[tools.read_folder]
+function = "texoflow.tools:read_folder"
 
 [tools.write_file]
 function = "texoflow.tools:write_file"
@@ -198,6 +202,75 @@ def test_read_file_outside_the_grant(make_flow: FlowFactory, builtins: Path) -> 
     result = flow.run()
     assert result.status == "failed"
     assert "The flow may not read 'agents/writer.agent.yaml'" in (result.error or "")
+
+
+def read_folder(make_flow: FlowFactory, folder: str, allowed: str = "[data]") -> Any:
+    return make_flow(
+        tool_flow("read_folder", f"{{folder: {folder}}}", f"  files: {{read: {allowed}}}")
+    ).run()
+
+
+def test_read_folder_gives_only_text_files_the_flow_may_read(
+    make_flow: FlowFactory, builtins: Path
+) -> None:
+    data = builtins / "data"
+    (data / "deep").mkdir()
+    (data / "deep" / "more.TXT").write_text("more", encoding="utf-8")
+    (data / "photo.png").write_bytes(b"x")
+    (data / ".env.md").write_text("KEY=1", encoding="utf-8")
+    (data / "private.md").write_text("not for this flow", encoding="utf-8")
+    result = read_folder(make_flow, "data", "[data/notes.md, data/deep]").raise_for_status()
+    assert result.nodes["call"].output == {
+        "files": [
+            {"path": "data/deep/more.TXT", "text": "more"},
+            {"path": "data/notes.md", "text": "hello notes"},
+        ],
+        "left_out": 0,
+    }
+
+
+def test_read_folder_counts_what_does_not_fit(
+    make_flow: FlowFactory, builtins: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (builtins / "data" / "big.md").write_text("x" * 50, encoding="utf-8")
+    (builtins / "data" / "small.md").write_text("ok", encoding="utf-8")
+    monkeypatch.setattr("texoflow.tools.MAX_FOLDER_BYTES", 20)
+    output = read_folder(make_flow, "data").raise_for_status().nodes["call"].output
+    assert [f["path"] for f in output["files"]] == ["data/notes.md", "data/small.md"]
+    assert output["left_out"] == 1
+
+
+@pytest.mark.parametrize(
+    ("folder", "problem"),
+    [
+        ("agents", "The flow may not read 'agents/"),
+        ("../elsewhere", "is outside the project folder"),
+        ("nowhere", "Folder 'nowhere' does not exist"),
+    ],
+)
+def test_read_folder_refusals_say_why(
+    make_flow: FlowFactory, builtins: Path, folder: str, problem: str
+) -> None:
+    (builtins / "agents" / "readme.md").write_text("agents", encoding="utf-8")
+    result = read_folder(make_flow, folder)
+    assert result.status == "failed"
+    assert problem in (result.error or "")
+
+
+def test_read_folder_does_not_follow_a_linked_folder(
+    make_flow: FlowFactory, builtins: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "secret.md").write_text("secret", encoding="utf-8")
+    link = builtins / "data" / "link"
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(outside), str(link))
+    else:
+        link.symlink_to(outside, target_is_directory=True)
+    output = read_folder(make_flow, "data").raise_for_status().nodes["call"].output
+    assert [f["path"] for f in output["files"]] == ["data/notes.md"]
 
 
 def test_write_file_needs_write_permission(make_flow: FlowFactory, builtins: Path) -> None:

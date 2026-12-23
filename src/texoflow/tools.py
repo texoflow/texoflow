@@ -11,8 +11,9 @@ tool's own labels in ``texo.toml``: ``fetch`` needs ``outbound = true`` and
 ``output_trust = "untrusted"``, ``read_text`` needs ``reads_private = true``. That keeps the
 trifecta check honest: a tool cannot reach more than its labels say.
 
-Three ready-made tools use it: ``fetch_url``, ``read_file`` and ``write_file``. Register them in
-``texo.toml`` as ``function = "texoflow.tools:fetch_url"`` (their labels are fixed).
+Four ready-made tools use it: ``fetch_url``, ``read_file``, ``read_folder`` and
+``write_file``. Register them in ``texo.toml`` as
+``function = "texoflow.tools:fetch_url"`` (their labels are fixed).
 """
 
 from __future__ import annotations
@@ -20,12 +21,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 from collections.abc import Coroutine
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from texoflow.errors import RunError
 from texoflow.security.net import DEFAULT_TIMEOUT_S, fetch
-from texoflow.security.permissions import Grant, denied
+from texoflow.security.permissions import Grant, always_blocked, denied
 
 if TYPE_CHECKING:
     from texoflow.project import ToolConfig
@@ -33,6 +36,9 @@ if TYPE_CHECKING:
 
 T = TypeVar("T")
 MAX_FILE_BYTES = 5_000_000
+MAX_FOLDER_FILES = 50
+MAX_FOLDER_BYTES = 400_000
+TEXT_SUFFIXES = (".md", ".txt")
 CONTEXT_PARAMETER = "texo"
 
 
@@ -139,6 +145,49 @@ class ToolContext:
             )
         return real.read_text(encoding="utf-8", errors="replace")
 
+    def read_folder(self, folder: str) -> dict[str, Any]:
+        """The ``.md`` and ``.txt`` files under a project folder that the node may read.
+
+        Returns ``{"files": [{"path", "text"}], "left_out": n}``. Files outside the
+        permissions, links and files that are never available (secrets, run history) are not
+        mentioned; ``left_out`` counts the ones dropped to stay within ``MAX_FOLDER_FILES`` and
+        ``MAX_FOLDER_BYTES``, since all of this usually goes to a model.
+        """
+        self._need(self._config.reads_private, "reads files", "reads_private = true")
+        project = self._ctx.runtime.project
+        base = project.resolve_path(folder.replace("\\", "/"))
+        if base is None:
+            denied(
+                f"Folder '{folder}' is outside the project folder.",
+                "Use a folder inside the project, like notes.",
+                self.node,
+            )
+        if not base.is_dir():
+            raise RunError(
+                f"Folder '{folder}' does not exist.",
+                "Check the name; it is relative to the project folder.",
+                node=self.node,
+            )
+        root = project.root.resolve()
+        found = _text_files(base, root)
+        allowed = [
+            (name, path)
+            for name, path in found
+            if not always_blocked(project, path) and self._grant.allows_file(name, "read")
+        ]
+        if found and not allowed:  # say which permission is missing, and log it
+            self._grant.check_file(project, found[0][0], "read", node=self.node)
+        files: list[dict[str, str]] = []
+        room = MAX_FOLDER_BYTES
+        for name, _ in allowed:
+            real = self._grant.check_file(project, name, "read", node=self.node)
+            size = real.stat().st_size
+            if len(files) == MAX_FOLDER_FILES or size > room:
+                continue
+            room -= size
+            files.append({"path": name, "text": real.read_text(encoding="utf-8", errors="replace")})
+        return {"files": files, "left_out": len(allowed) - len(files)}
+
     def write_text(self, path: str, text: str) -> None:
         """Write a project file the node may write (``permissions.files.write``)."""
         real = self._grant.check_file(self._ctx.runtime.project, path, "write", node=self.node)
@@ -168,6 +217,19 @@ class ToolContext:
         return self._ctx.secrets.get(name)
 
 
+def _text_files(base: Path, root: Path) -> list[tuple[str, Path]]:
+    """Text files under ``base`` with their project-relative names, in a stable order."""
+    found: list[tuple[str, Path]] = []
+    for folder, _, names in os.walk(base, followlinks=False):
+        for name in names:
+            path = Path(folder, name)
+            if path.suffix.lower() not in TEXT_SUFFIXES or path.is_symlink():
+                continue
+            if path.resolve().is_relative_to(root):  # not through a linked folder
+                found.append((path.relative_to(root).as_posix(), path))
+    return sorted(found)
+
+
 # -------------------------------------------------------------------- built-in tools
 
 
@@ -182,10 +244,15 @@ def read_file(path: str, texo: ToolContext) -> dict[str, Any]:
     return {"path": path, "text": texo.read_text(path)}
 
 
+def read_folder(folder: str, texo: ToolContext) -> dict[str, Any]:
+    """Read the text files (.md, .txt) in a project folder and its sub-folders."""
+    return texo.read_folder(folder)
+
+
 def write_file(path: str, text: str, texo: ToolContext) -> dict[str, Any]:
     """Write a text file in the project."""
     texo.write_text(path, text)
     return {"path": path, "written": len(text)}
 
 
-__all__ = ["ToolContext", "fetch_url", "read_file", "write_file"]
+__all__ = ["ToolContext", "fetch_url", "read_file", "read_folder", "write_file"]

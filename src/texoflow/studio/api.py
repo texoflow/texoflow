@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import asdict
 from typing import Any, Literal, TypeVar, get_args
 
 from pydantic import Field, ValidationError
@@ -16,6 +17,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from texoflow.advisor import QUESTIONS, recommend
 from texoflow.cli.scaffold import templates
 from texoflow.errors import SpecError, TexoError
 from texoflow.security.redact import log
@@ -55,6 +57,12 @@ class TryBody(SpecModel):
 
 class DraftBody(SpecModel):
     description: str = Field(min_length=1, max_length=2_000)
+
+
+class AdviceBody(SpecModel):
+    """One answer to each question of the offline wizard."""
+
+    answers: dict[str, str] = Field(max_length=10)
 
 
 class RunBody(SpecModel):
@@ -97,6 +105,8 @@ class Api:
             self._route("POST", "/api/drafts/agent", self.draft_agent),
             self._route("GET", "/api/templates", self.templates),
             self._route("POST", "/api/templates/{name}", self.add_template),
+            self._route("GET", "/api/advice", self.questions),
+            self._route("POST", "/api/advice", self.advise),
             self._route("POST", "/api/runs", self.start_run),
             self._route("GET", "/api/runs/{run_id}", self.run),
             self._route("POST", "/api/runs/{run_id}/resume", self.resume_run),
@@ -169,6 +179,14 @@ class Api:
         return JSONResponse(
             {"flow": known[name].flow, "created": written.created, "kept": written.kept}
         )
+
+    async def questions(self, request: Request) -> Response:
+        return JSONResponse([asdict(question) for question in QUESTIONS])
+
+    async def advise(self, request: Request) -> Response:
+        """The offline wizard: rules only, no model and no network."""
+        body = _parse(AdviceBody, await _body(request))
+        return JSONResponse(asdict(recommend(body.answers)))
 
     # ----------------------------------------------------- flows and agents
 

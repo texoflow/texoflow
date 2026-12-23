@@ -1,0 +1,39 @@
+version: 1
+name: contract_review
+description: Three reviewers read a contract at once, each for one kind of risk; their findings are combined into one summary.
+inputs:
+  contract: {type: string, trust: untrusted, sensitivity: private, description: The contract text.}
+outputs:
+  summary: {type: string, from: $summarise.summary}
+  risk: {type: string, from: $summarise.risk}
+nodes:
+  fan_out:
+    type: parallel
+    input: $inputs.contract
+  legal:
+    type: agent
+    agent: legal_reviewer
+    input: {contract: $fan_out}
+  money:
+    type: agent
+    agent: payment_reviewer
+    input: {contract: $fan_out}
+  data:
+    type: agent
+    agent: privacy_reviewer
+    input: {contract: $fan_out}
+  combine:
+    type: merge
+  summarise:
+    type: agent
+    agent: contract_summariser
+    input: {findings: $combine}
+edges:
+  - [fan_out, legal]
+  - [fan_out, money]
+  - [fan_out, data]
+  - [legal, combine]
+  - [money, combine]
+  - [data, combine]
+  - [combine, summarise]
+limits: {max_cost_usd: 0.30, timeout_s: 300}

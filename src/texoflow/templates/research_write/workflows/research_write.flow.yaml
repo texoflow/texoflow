@@ -1,0 +1,26 @@
+version: 1
+name: research_write
+description: Gather notes on a topic, write a short article from them, then edit it.
+inputs:
+  topic: {type: string, description: What the article is about.}
+  audience: {type: string, default: general readers, description: Who will read it.}
+outputs:
+  article: {type: string, from: $edit.article}
+  notes: {type: array, from: $research.notes}
+nodes:
+  research:
+    type: agent
+    agent: researcher
+    input: {topic: $inputs.topic, audience: $inputs.audience}
+  write:
+    type: agent
+    agent: article_writer
+    input: {topic: $inputs.topic, audience: $inputs.audience, notes: $research.notes}
+  edit:
+    type: agent
+    agent: editor
+    input: {draft: $write.draft, audience: $inputs.audience}
+edges:
+  - [research, write]
+  - [write, edit]
+limits: {max_cost_usd: 0.20, timeout_s: 300}

@@ -1,0 +1,9 @@
+version: 1
+id: editor
+name: Editor
+description: Tightens a draft and fixes its tone, without adding new claims.
+task: Edit the draft for clarity and length. Cut filler, keep every fact, add nothing new.
+model: fast
+output_schema:
+  article: {type: string}
+color: moss

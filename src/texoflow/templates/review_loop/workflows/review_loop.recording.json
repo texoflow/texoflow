@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "responses": {
+    "03ee1a81cc39c6cc923b2cdc31dbd0368e1be37c1c0eccbf9330ec4923d5db45": {
+      "text": "{\"approved\": true, \"feedback\": \"\"}",
+      "tool_calls": [],
+      "usage": {
+        "input_tokens": 150,
+        "output_tokens": 8
+      },
+      "cost_usd": 0.0,
+      "stop_reason": "stop"
+    },
+    "0cf4b8183c55a4645de6a1cce3184aaf819f180a42739466adee04cc6f4af889": {
+      "text": "{\"draft\": \"Your CSV exports now include every comment, with its author and date. Export any board as before and the comments appear in their own column.\"}",
+      "tool_calls": [],
+      "usage": {
+        "input_tokens": 122,
+        "output_tokens": 38
+      },
+      "cost_usd": 0.0,
+      "stop_reason": "stop"
+    },
+    "63925e511d668464ef9eabe5c4766965dd9935e61f89732195c40418a245ae58": {
+      "text": "{\"approved\": false, \"feedback\": \"Say what a comment export contains (author and date) and where the comments appear in the file.\"}",
+      "tool_calls": [],
+      "usage": {
+        "input_tokens": 136,
+        "output_tokens": 32
+      },
+      "cost_usd": 0.0,
+      "stop_reason": "stop"
+    },
+    "8fefcd142bab345f45c66155346e999d9ff936aa124dc54eada99c93b0fbc0ae": {
+      "text": "{\"draft\": \"Exports to CSV now include comments. Download one from any board to see who said what.\"}",
+      "tool_calls": [],
+      "usage": {
+        "input_tokens": 99,
+        "output_tokens": 24
+      },
+      "cost_usd": 0.0,
+      "stop_reason": "stop"
+    }
+  }
+}

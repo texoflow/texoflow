@@ -1,0 +1,26 @@
+version: 1
+name: review_loop
+description: Draft a text, then revise it until the critic approves (three rounds at most).
+inputs:
+  brief: {type: string, description: "What to write, and for whom."}
+outputs:
+  text: {type: string, from: $review.draft_writer.draft}
+  rounds: {type: integer, from: $review.rounds}
+nodes:
+  review:
+    type: loop
+    input: {brief: $inputs.brief}
+    max_rounds: 3
+    until: $draft_critic.approved
+    nodes:
+      draft_writer:
+        type: agent
+        agent: draft_writer
+        input: {brief: $loop.input.brief, feedback: $loop.last.draft_critic.feedback}
+      draft_critic:
+        type: agent
+        agent: draft_critic
+        input: {brief: $loop.input.brief, draft: $draft_writer.draft}
+    edges:
+      - [draft_writer, draft_critic]
+limits: {max_cost_usd: 0.20, timeout_s: 300}

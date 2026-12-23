@@ -1,0 +1,10 @@
+version: 1
+id: researcher
+name: Researcher
+description: Lists the points an article on a topic must cover, from what the model already knows.
+task: Write five short, factual notes an article on the topic must cover for this audience.
+instructions: prompts/research.md
+model: smart
+output_schema:
+  notes: {type: array, items: {type: string}}
+color: indigo

@@ -1,0 +1,11 @@
+# Run with: texo test
+# Model answers come from folder_qa.recording.json, so tests are fast, free and repeatable.
+version: 1
+cases:
+  - name: the answer cites the refunds note
+    inputs:
+      question: "How long do refunds take, and who can approve one?"
+    expect:
+      status: completed
+      outputs:
+        sources: [notes/refunds.md]

@@ -1,0 +1,9 @@
+version: 1
+id: draft_writer
+name: Draft writer
+description: Writes a short text from a brief, and revises it when given feedback.
+task: Write the text the brief asks for. If there is feedback, revise the text to address every point.
+model: smart
+output_schema:
+  draft: {type: string}
+color: slate

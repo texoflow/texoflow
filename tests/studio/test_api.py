@@ -235,3 +235,14 @@ def test_an_empty_folder_opens(make_studio: MakeStudio, tmp_path: Path) -> None:
     assert studio.get("/api/flows").json() == []
     assert studio.get("/api/agents").json() == []
     assert [p.name for p in root.iterdir()] == ["texo.toml"]  # looking changes nothing
+
+
+def test_the_wizard_asks_and_advises_offline(studio: Studio) -> None:
+    questions = studio.get("/api/advice").json()
+    assert [q["id"] for q in questions] == ["goal", "data", "budget"]
+    answers = {q["id"]: q["options"][0]["value"] for q in questions}
+    advice = studio.send("POST", "/api/advice", {"answers": answers}).json()
+    assert advice["template"] == "support_triage"
+    refused = studio.send("POST", "/api/advice", {"answers": {"goal": "sort"}})
+    assert refused.status_code == 400
+    assert "Answer 'data' with one of" in refused.json()["error"]["fix"]

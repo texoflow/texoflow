@@ -26,6 +26,10 @@ class Template:
     description: str
     flow: str
     demo_inputs: dict[str, Any] = field(default_factory=dict)
+    tools: dict[str, str] = field(default_factory=dict)
+    """Ready-made tools the flow uses, by name: added to texo.toml when missing."""
+    pattern: str = ""
+    """The agent pattern it shows; ``texoflow.advisor`` recommends templates by it."""
 
 
 def _root() -> Traversable:
@@ -46,6 +50,8 @@ def templates() -> dict[str, Template]:
             description=str(data["description"]),
             flow=str(data["flow"]),
             demo_inputs=dict(data.get("demo", {}).get("inputs", {})),
+            tools={str(k): str(v) for k, v in data.get("tools", {}).items()},
+            pattern=str(data.get("pattern", "")),
         )
     return found
 
@@ -89,7 +95,8 @@ class Written:
 def add_template(root: Path, name: str, written: Written | None = None) -> Written:
     """Copy a template's flow, agents, prompts and test files; existing files are kept."""
     written = written or Written()
-    source = _root().joinpath(template(name).name)
+    info = template(name)
+    source = _root().joinpath(info.name)
     for relative, item in _files(source):
         target = root / relative
         if target.exists() or target.is_symlink():  # never write through a link
@@ -104,7 +111,34 @@ def add_template(root: Path, name: str, written: Written | None = None) -> Writt
             written.kept.append(relative)
             continue
         written.created.append(relative)
+    _add_tools(root, info, written)
     return written
+
+
+def _add_tools(root: Path, info: Template, written: Written) -> None:
+    """Register the template's ready-made tools in texo.toml, unless a tool has that name."""
+    if not info.tools:
+        return
+    config = root / CONFIG_NAME
+    if config.is_symlink() or not config.is_file():
+        names = ", ".join(info.tools)
+        written.kept.append(f"{CONFIG_NAME} (add the tools {names} yourself)")
+        return
+    text = config.read_text(encoding="utf-8")
+    try:
+        present = tomllib.loads(text).get("tools", {})
+    except tomllib.TOMLDecodeError:
+        written.kept.append(f"{CONFIG_NAME} (could not be read; add the tools yourself)")
+        return
+    missing = {n: f for n, f in info.tools.items() if n not in present}
+    if not missing:
+        return
+    joiner = "" if text.endswith("\n") else "\n"
+    blocks = "\n".join(f'[tools.{n}]\nfunction = "{f}"\n' for n, f in missing.items())
+    note = f"# Added by the {info.title} template.\n"
+    with config.open("a", encoding="utf-8", newline="") as file:
+        file.write(f"{joiner}\n{note}{blocks}")
+    written.created.append(f"{CONFIG_NAME} (added {', '.join(missing)})")
 
 
 def _stay_inside(root: Path, target: Path) -> None:

@@ -1,0 +1,12 @@
+# Run with: texo test
+# Model answers come from research_write.recording.json, so tests are fast, free and repeatable.
+version: 1
+cases:
+  - name: the article comes back edited, with the notes it used
+    inputs:
+      topic: "Why small teams keep their AI workflows in version control"
+      audience: "engineering leads"
+    expect:
+      status: completed
+      outputs:
+        article: {contains: version control}

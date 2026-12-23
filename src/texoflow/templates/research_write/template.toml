@@ -1,0 +1,8 @@
+title = "Research and write"
+description = "A pipeline: one agent gathers notes on a topic, a second writes the article and a third edits it."
+flow = "research_write"
+pattern = "pipeline"
+
+[demo.inputs]
+topic = "Why small teams keep their AI workflows in version control"
+audience = "engineering leads"

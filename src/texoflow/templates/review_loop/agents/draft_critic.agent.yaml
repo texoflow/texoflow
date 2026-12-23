@@ -1,0 +1,12 @@
+version: 1
+id: draft_critic
+name: Draft critic
+description: Checks a draft against its brief and approves it, or says exactly what to change.
+task: >-
+  Approve the draft only if it does everything the brief asks, in the length asked for. Otherwise
+  give feedback as short, specific changes.
+model: fast
+output_schema:
+  approved: {type: boolean}
+  feedback: {type: string}
+color: madder

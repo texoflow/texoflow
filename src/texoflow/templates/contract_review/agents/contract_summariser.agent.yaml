@@ -1,0 +1,12 @@
+version: 1
+id: contract_summariser
+name: Contract summariser
+description: Combines the reviewers' findings into one short summary and an overall risk level.
+task: >-
+  Write a summary of at most five sentences that a manager can read before signing, starting with
+  the most serious finding, and rate the overall risk as low, medium or high.
+model: smart
+output_schema:
+  summary: {type: string}
+  risk: {enum: [low, medium, high]}
+color: teal

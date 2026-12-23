@@ -1,0 +1,12 @@
+# Run with: texo test
+# Model answers come from review_loop.recording.json, so tests are fast, free and repeatable.
+version: 1
+cases:
+  - name: the critic asks for one revision, then approves
+    inputs:
+      brief: "A two-sentence product update telling customers that exports to CSV now include comments."
+    expect:
+      status: completed
+      outputs:
+        rounds: 2
+        text: {contains: comments}

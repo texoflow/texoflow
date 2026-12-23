@@ -7,6 +7,7 @@ from pathlib import Path
 
 from tests.cli.conftest import Texo
 from tests.conftest import MemoryKeyring
+from texoflow.cli.scaffold import templates
 
 
 def test_init_then_demo_with_no_key(
@@ -62,4 +63,4 @@ def test_demo_of_an_unknown_template(texo: Texo) -> None:
     result = texo("run", "--demo", "nope")
     assert result.exit_code == 1
     assert "There is no template named 'nope'." in result.stderr
-    assert "hello, support_triage" in result.stderr
+    assert ", ".join(templates()) in result.stderr

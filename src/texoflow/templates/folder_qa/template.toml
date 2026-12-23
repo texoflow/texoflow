@@ -1,0 +1,10 @@
+title = "Questions over a folder"
+description = "Answer a question from the text files in a project folder, citing the files used. Reads nothing outside that folder."
+flow = "folder_qa"
+pattern = "single"
+
+[tools]
+read_folder = "texoflow.tools:read_folder"
+
+[demo.inputs]
+question = "How long do refunds take, and who can approve one?"

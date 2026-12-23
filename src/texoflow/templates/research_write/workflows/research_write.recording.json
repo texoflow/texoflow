@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "responses": {
+    "0bbfed97b419f6b703a121bc7e0594b26a19892e9fa480cec2db2a5cc0320780": {
+      "text": "{\"notes\": [\"A workflow in version control gets the same review as code: every prompt change is a diff someone approves.\", \"Plain files let a team see who changed an agent, when, and why.\", \"Rolling back a bad prompt is a revert, not a hunt through a web console.\", \"Tests that replay recorded answers catch changes in behaviour before they ship.\", \"Opinion: small teams gain most, since they cannot afford a separate platform team.\"]}",
+      "tool_calls": [],
+      "usage": {
+        "input_tokens": 129,
+        "output_tokens": 108
+      },
+      "cost_usd": 0.0,
+      "stop_reason": "stop"
+    },
+    "265820ce0f31b14ebdd7ba3678b1d513a3a83a268c9c05bf0a70c7c5f72b1cf4": {
+      "text": "{\"draft\": \"Small teams should keep their AI workflows in version control, beside the code they serve. Every prompt change then becomes a diff that someone reviews, and the history shows who changed an agent, when and why. A bad prompt is undone with a revert. Recorded answers let tests replay a workflow and catch a change in behaviour before it ships. For a team without a platform group, that is the cheapest safety net there is.\"}",
+      "tool_calls": [],
+      "usage": {
+        "input_tokens": 209,
+        "output_tokens": 108
+      },
+      "cost_usd": 0.0,
+      "stop_reason": "stop"
+    },
+    "6cee174aad85dc2f047c23c5c8653ac0218bc8ab726a884b9753a0891e409971": {
+      "text": "{\"article\": \"Keep your AI workflows in version control, next to the code they serve. Each prompt change becomes a reviewed diff; the history shows who changed an agent and why; a bad prompt is one revert away. Tests that replay recorded answers catch changed behaviour before release. For a small team with no platform group, it is the cheapest safety net available.\"}",
+      "tool_calls": [],
+      "usage": {
+        "input_tokens": 181,
+        "output_tokens": 92
+      },
+      "cost_usd": 0.0,
+      "stop_reason": "stop"
+    }
+  }
+}

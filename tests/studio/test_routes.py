@@ -26,6 +26,8 @@ EXPECTED = {
     "POST /api/drafts/agent",
     "GET /api/templates",
     "POST /api/templates/{name}",
+    "GET /api/advice",
+    "POST /api/advice",
     "POST /api/runs",
     "GET /api/runs/{run_id}",
     "POST /api/runs/{run_id}/resume",

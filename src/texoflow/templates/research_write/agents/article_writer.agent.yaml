@@ -1,0 +1,9 @@
+version: 1
+id: article_writer
+name: Article writer
+description: Turns a list of notes into a short article for a named audience.
+task: Write an article of about 200 words that uses every note, in plain language for the audience.
+model: smart
+output_schema:
+  draft: {type: string}
+color: slate

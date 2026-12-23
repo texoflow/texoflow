@@ -123,6 +123,13 @@ BUILTIN_TOOLS: dict[str, dict[str, Any]] = {
         "reads_private": True,
         "outbound": False,
     },
+    "texoflow.tools:read_folder": {
+        "description": "Read the text files (.md, .txt) in a project folder.",
+        "input_schema": {"folder": _TEXT},
+        "output_trust": "untrusted",
+        "reads_private": True,
+        "outbound": False,
+    },
     "texoflow.tools:write_file": {
         "description": "Write a text file in the project.",
         "input_schema": {"path": _TEXT, "text": _TEXT},

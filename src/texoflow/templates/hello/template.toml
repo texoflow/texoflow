@@ -1,6 +1,7 @@
 title = "Hello"
 description = "One model call that summarises a piece of text. The smallest useful flow."
 flow = "hello"
+pattern = "single"
 
 [demo.inputs]
 text = "Texo Flow weaves AI agents into workflows that run inside your own project. Flows are YAML files you can review, test and version, and every call is checked against the permissions the flow declares."

@@ -99,6 +99,26 @@ class CompileResult:
         return self.plan
 
 
+def _node_path(loc: tuple[str | int, ...], node: str | None) -> str | None:
+    """Where a problem is: ``review.writer`` for a step inside the loop ``review``.
+
+    The step a ``map`` repeats is called ``node``, as in the file.
+    """
+    if node is None:
+        return None
+    path: list[str] = []
+    parts = list(loc)
+    while parts:
+        key = parts.pop(0)
+        if key == "nodes" and parts:
+            path.append(str(parts.pop(0)))
+        elif key == "node" and path:
+            path.append("node")
+        else:
+            break
+    return ".".join(path) if path else node
+
+
 @dataclass
 class _Scope:
     """What references may see while checking one graph (the flow, a loop body, a map step)."""
@@ -183,7 +203,7 @@ class _Compiler:
                 code=code,
                 file=self.file,
                 line=line,
-                node=node,
+                node=_node_path(loc, node),
             )
         )
 

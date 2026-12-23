@@ -74,11 +74,17 @@ def init(
         "hello", "--template", "-t", help="Starter workflow to add (see 'texo templates')."
     ),
     bare: bool = typer.Option(False, "--bare", help="Only texo.toml and folders, no template."),
+    wizard: bool = typer.Option(
+        False, "--wizard", help="Answer three questions to find the right template (offline)."
+    ),
 ) -> None:
     """Set up Texo Flow in a project folder. Never overwrites existing files."""
     from texoflow.cli import commands  # noqa: PLC0415 - fast start-up
 
-    _call(commands.init, folder, None if bare else template)
+    if wizard:
+        _call(commands.init_with_wizard, folder, bare=bare, template_name=template)
+    else:
+        _call(commands.init, folder, None if bare else template)
 
 
 @app.command()

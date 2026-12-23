@@ -201,7 +201,10 @@ def init(folder: Path, template_name: str | None) -> int:
     if written.kept:
         out.status("kept", "muted", ", ".join(escape(f) for f in written.kept) + " (already there)")
     out.say()
-    steps = [("texo run --demo", "see a flow run on recorded answers (no key, no cost)")]
+    demo_name = f" {template_name}" if template_name else ""
+    steps = [
+        (f"texo run --demo{demo_name}", "see a flow run on recorded answers (no key, no cost)")
+    ]
     if template_name:
         steps.append((f"texo run {template_name}", "run it on your own model (Ollama by default)"))
     steps.append(("texo lint", "check every workflow before running it"))
@@ -212,14 +215,59 @@ def init(folder: Path, template_name: str | None) -> int:
     return EXIT_OK
 
 
+def init_with_wizard(folder: Path, *, bare: bool, template_name: str) -> int:
+    """Ask the offline wizard's questions, show its advice, and add the template if wanted."""
+    import typer  # noqa: PLC0415
+
+    from texoflow.advisor import QUESTIONS, recommend  # noqa: PLC0415
+    from texoflow.cli.scaffold import DEFAULT_TEMPLATE, template  # noqa: PLC0415
+
+    if bare or template_name != DEFAULT_TEMPLATE:
+        raise TexoError(
+            "--wizard chooses the template, so it cannot be combined with --bare or --template.",
+            "Leave the other option out.",
+            code="usage",
+        )
+    out.say("[muted]Three questions. Nothing is sent anywhere.[/muted]")
+    answers: dict[str, str] = {}
+    for question in QUESTIONS:
+        out.say()
+        out.say(escape(question.text))
+        for number, option in enumerate(question.options, 1):
+            out.say(f"  {number}  {escape(option.label)}")
+        last = len(question.options)
+        while question.id not in answers:
+            written = typer.prompt(f"Choose 1 to {last}", type=str).strip()
+            if written.isdecimal() and 1 <= int(written) <= last:
+                answers[question.id] = question.options[int(written) - 1].value
+            else:
+                out.say(f"[error]Type a number from 1 to {last}.[/error]")
+    advice = recommend(answers)
+    info = template(advice.template)
+    out.say()
+    out.say(f"[accent]{escape(advice.pattern)}[/accent], with the template {escape(info.title)}")
+    for line in advice.why:
+        out.say(f"  {escape(line)}")
+    out.say()
+    if not typer.confirm(f"Add the template '{info.name}' to this project?", default=True):
+        out.say("Nothing was written. See the others with: texo templates")
+        return EXIT_OK
+    code = init(folder, info.name)
+    out.say()
+    out.say("For your answers:")
+    for line in advice.next:
+        out.say(f"  {escape(line)}")
+    return code
+
+
 def list_templates() -> int:
     from texoflow.cli.scaffold import templates  # noqa: PLC0415
 
     out.table(["name", "description"], [[t.name, t.description] for t in templates().values()])
     out.say()
     out.say(
-        "[muted]Use one with: texo init --template <name>, "
-        "or try it: texo run --demo <name>[/muted]"
+        "[muted]Use one with: texo init --template <name>, try it: texo run --demo <name>, "
+        "or let three questions choose: texo init --wizard[/muted]"
     )
     return EXIT_OK
 

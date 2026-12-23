@@ -1,0 +1,11 @@
+# Run with: texo test
+# Model answers come from contract_review.recording.json, so tests are fast, free and repeatable.
+version: 1
+cases:
+  - name: the three reviews are combined into one summary
+    inputs:
+      contract: "Services agreement between Northwind Ltd (supplier) and Fabrikam GmbH (client). 1. Term: 24 months, renewing automatically for further 12-month periods unless either party gives 90 days' notice. 2. Fees: EUR 4,000 a month, invoiced monthly, payable within 60 days; late payments carry 2% interest a month. 3. Liability: the client's total liability is unlimited; the supplier's is capped at one month's fees. 4. Data: the supplier may store client data in any country. 5. Termination: the client may end the agreement only for material breach."
+    expect:
+      status: completed
+      outputs:
+        risk: high

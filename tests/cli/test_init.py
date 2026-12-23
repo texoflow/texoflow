@@ -79,7 +79,7 @@ def test_project_name_cannot_break_out_of_its_string() -> None:
 def test_templates_lists_every_template(texo: Texo) -> None:
     result = texo("templates")
     assert result.exit_code == 0
-    for name in ["hello", "support_triage"]:
+    for name in templates():
         assert name in result.stdout
 
 

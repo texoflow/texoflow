@@ -551,3 +551,22 @@ def test_diagnostics_carry_file_and_line(project_copy: Path) -> None:
     assert d.file == path
     assert d.line == 11
     assert d.render().startswith(f"{path.as_posix()}:11: error: node 'classify': Model 'fsat'")
+
+
+def test_problems_in_nested_steps_name_the_whole_path(project: Project) -> None:
+    def fill(ref: str) -> dict[str, Any]:
+        return {"type": "transform", "template": "x", "input": ref}
+
+    each = {"type": "map", "over": "$loop.input", "node": fill("$gone")}
+    review = {
+        "type": "loop",
+        "max_rounds": 2,
+        "until": "$nope.done",
+        "nodes": {"draft": fill("$missing"), "each": each},
+    }
+    found = check(project, flow({"review": review})).diagnostics
+    assert [d.node for d in found if d.severity == "error"] == [
+        "review.draft",
+        "review.each.node",
+        "review",
+    ]

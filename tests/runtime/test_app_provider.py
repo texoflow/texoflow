@@ -246,8 +246,9 @@ def test_a_loop_that_was_not_shut_down_does_not_break_the_next_run(
         flow.run().raise_for_status()
         gc.collect()
 
-    # Too late to close that connection cleanly; asyncio says so, and frees the socket.
-    with pytest.warns(ResourceWarning, match="unclosed transport"):
+    # Too late to close that connection cleanly; asyncio says so, and frees the socket. On Linux and
+    # macOS the socket below it says so as well.
+    with pytest.warns(ResourceWarning, match=r"unclosed (transport|<socket)"):
         run_and_drop_the_old_connection()
     assert_all_closed(server, opened=2)
 

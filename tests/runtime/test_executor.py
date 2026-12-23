@@ -247,13 +247,14 @@ def test_a_failure_stops_the_other_branches(make_flow: FlowFactory) -> None:
     result = flow.run()
     assert result.status == "failed"
     assert "slow" not in {k for k, v in result.nodes.items() if v.status == "completed"}
-    assert time.perf_counter() - start < 1.5
+    # The slow step sleeps for 30 s: far less means it was stopped, however busy the computer is.
+    assert time.perf_counter() - start < 10
 
 
 async def _sleepy(url: str) -> dict[str, str]:
     import asyncio
 
-    await asyncio.sleep(5)
+    await asyncio.sleep(30)
     return {"url": url}
 
 

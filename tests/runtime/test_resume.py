@@ -7,6 +7,7 @@ import json
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -265,7 +266,10 @@ def test_an_interrupted_run_resumes_from_its_checkpoint(make_flow: FlowFactory) 
     flow = make_flow(TWO_STEPS, provider=FakeProvider(_flaky))
     failed = flow.run()
     db = flow.project.root / ".texo" / "runs.sqlite"
-    with sqlite3.connect(db) as conn:  # what a killed process leaves behind, long ago
+    with (
+        closing(sqlite3.connect(db)) as conn,
+        conn,
+    ):  # what a killed process leaves behind, long ago
         conn.execute(
             "UPDATE runs SET status = 'running', updated = 0 WHERE run_id = ?", (failed.run_id,)
         )
@@ -280,7 +284,7 @@ def test_a_run_that_may_still_be_running_cannot_be_taken_over(make_flow: FlowFac
     flow = make_flow(TWO_STEPS, provider=FakeProvider(_flaky))
     failed = flow.run()
     db = flow.project.root / ".texo" / "runs.sqlite"
-    with sqlite3.connect(db) as conn:  # another process is working on it right now
+    with closing(sqlite3.connect(db)) as conn, conn:  # another process is working on it right now
         conn.execute(
             "UPDATE runs SET status = 'running', updated = ? WHERE run_id = ?",
             (time.time(), failed.run_id),
@@ -324,7 +328,7 @@ def test_checkpoints_hold_json_only(make_flow: FlowFactory) -> None:
     flow = make_flow(APPROVAL)
     paused = flow.run(draft="Hi")
     db = flow.project.root / ".texo" / "runs.sqlite"
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn:
         rows = conn.execute(
             "SELECT output, meta FROM nodes WHERE run_id = ?", (paused.run_id,)
         ).fetchall()

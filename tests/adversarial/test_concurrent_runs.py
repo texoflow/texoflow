@@ -7,6 +7,7 @@ import multiprocessing
 import sqlite3
 import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -38,9 +39,8 @@ PROGRAMS = 3
 
 
 def intact(path: Path) -> bool:
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         found = conn.execute("PRAGMA integrity_check").fetchone()[0]
-    conn.close()
     return bool(found == "ok")
 
 

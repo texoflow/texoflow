@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -90,7 +91,7 @@ def test_standalone_agent_spend_counts_towards_the_daily_limit(proj: Project) ->
 
     make().run("first")
     db = proj.root / ".texo" / "runs.sqlite"
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn:
         [(spent,)] = conn.execute("select sum(cost_usd) from runs").fetchall()
     assert spent == pytest.approx(1.2)
     with pytest.raises(BudgetError) as caught:

@@ -165,6 +165,8 @@ const HINTS: Record<string, string> = {
   read: "One pattern per line, like data/*.md.",
   write: "One pattern per line, like out/**.",
   secrets: "Names of keys stored with texo secrets set.",
+  over: "A list from an earlier step or the inputs, like $inputs.tickets.",
+  until: "A condition checked after each round, like $critic.approved. Empty: every round runs.",
   temperature: "0 gives the same answer for the same input wherever the model allows it.",
 };
 

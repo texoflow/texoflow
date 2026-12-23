@@ -8,27 +8,50 @@ import { flushSync } from "react-dom";
 import { Canvas, type CanvasEditing, type Dropped } from "../canvas/Canvas";
 import { Warp } from "../canvas/Warp";
 import { type ApiError, asApiError, get, post, put } from "../lib/api";
+import { plural } from "../lib/format";
 import {
   addStep,
   blankFlow,
+  connect,
   disconnect,
   freshId,
   oneOffAgent,
   removeStep,
+  setNode,
   STARTERS,
+  type Stock,
+  whyNot,
 } from "../lib/edit";
-import { brokenSteps, clearOf, place, type Point, readable, sizeOf, titleOf } from "../lib/graph";
+import {
+  brokenSteps,
+  clearOf,
+  inOrder,
+  place,
+  type Point,
+  readable,
+  sizeOf,
+  titleOf,
+} from "../lib/graph";
+import { allNames, leaf, parentOf, pathOf, scopeOf, stepAt, within } from "../lib/scope";
 import type { Schema } from "../lib/schema";
 import type { Flow, FlowSpec, Json, NodeSpec, NodeType, StudioEvent, Template } from "../lib/types";
 import { useDraft } from "../lib/useDraft";
 import { type ProjectState, useProject } from "../lib/useProject";
 import { useRun } from "../lib/useRun";
-import { Inspector, ProblemNotice, type Schemas, type Selection } from "../panels/Inspector";
+import {
+  Inspector,
+  ProblemNotice,
+  type Schemas,
+  type Selection,
+  StepDetails,
+} from "../panels/Inspector";
 import { Library, type LibraryEditing } from "../panels/Library";
 import { Outline } from "../panels/Outline";
 import { RunDrawer } from "../panels/RunDrawer";
-import type { StepEditing } from "../panels/StepEditor";
+import { Shortcuts } from "../panels/Shortcuts";
+import { type StepEditing, StepEditor } from "../panels/StepEditor";
 import { TopBar, type View } from "../panels/TopBar";
+import { Wizard } from "../panels/Wizard";
 import { GAP, WARP_GAP } from "../theme/tokens";
 import { Button, Field, ICON, IconButton, Notice, Problem } from "../ui";
 import type { Choices } from "../ui/SchemaForm";
@@ -62,6 +85,8 @@ export function Editor() {
   const [adding, setAdding] = useState(false);
   const [addProblem, setAddProblem] = useState<ApiError | null>(null);
   const [creating, setCreating] = useState(false);
+  /** The wizard that recommends a template is open. */
+  const [choosing, setChoosing] = useState(false);
   /** A workflow asked for while this one has unsaved changes. */
   const [switching, setSwitching] = useState<string | null>(null);
   /** What the last change on the canvas did, for everyone (a live region). */
@@ -71,6 +96,7 @@ export function Editor() {
   const bench = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const form = useRef<HTMLFormElement>(null);
+  const shortcuts = useRef<HTMLDialogElement>(null);
 
   const toRun = useRef<(event: StudioEvent) => void>(() => undefined);
   const onRunEvent = useCallback((event: StudioEvent) => {
@@ -131,6 +157,11 @@ export function Editor() {
         if (draft.dirty && !draft.saving) {
           void save();
         }
+      } else if ((event.ctrlKey || event.metaKey) && event.key === "/") {
+        event.preventDefault();
+        if (shortcuts.current?.open === false) {
+          shortcuts.current.showModal();
+        }
       }
     };
     window.addEventListener("keydown", press);
@@ -144,6 +175,7 @@ export function Editor() {
     setSelection(null);
     setSwitching(null);
     setCreating(false);
+    setChoosing(false);
     window.history.replaceState(null, "", `?flow=${encodeURIComponent(next)}`);
   };
   const askFlow = (next: string) => {
@@ -153,11 +185,41 @@ export function Editor() {
       openFlow(next);
     }
   };
+  /** Choose a step. The outline shows its settings in the list, the canvas in the inspector. */
   const selectStep = (id: string | null) => {
     setSelection(id === null ? null : { kind: "step", id });
-    if (id !== null) {
+    if (id !== null && view === "canvas") {
       setInspector(true);
     }
+  };
+  const openStep = (id: string) => {
+    flushSync(() => {
+      selectStep(id);
+    });
+    heading.current?.focus();
+  };
+  const showView = (next: View) => {
+    setView(next);
+    if (selection?.kind === "step") {
+      setInspector(next === "canvas");
+    }
+  };
+  /** What had the focus is gone: go to the step nearest to it, in the view that is open. */
+  const goTo = (path: string | null) => {
+    window.setTimeout(() => {
+      const root = bench.current;
+      const lost = document.activeElement === document.body || document.activeElement === null;
+      if (!root || !lost) {
+        return;
+      }
+      const spot =
+        path === null
+          ? null
+          : root.querySelector<HTMLElement>(
+              `[data-step="${path}"], .react-flow__node[data-id="${path}"]`,
+            );
+      (spot ?? root.querySelector<HTMLElement>("[data-add]") ?? heading.current)?.focus();
+    });
   };
   const select = (next: Selection) => {
     setSelection(next);
@@ -171,7 +233,7 @@ export function Editor() {
     try {
       const { flow: added } = await post<{ flow: string }>(`templates/${template.name}`);
       await load();
-      openFlow(added);
+      askFlow(added);
     } catch (error) {
       setAddProblem(asApiError(error));
     } finally {
@@ -196,6 +258,17 @@ export function Editor() {
     });
     bench.current?.querySelector<HTMLElement>(`[data-toggles=${panel}]`)?.focus();
   };
+  const startNew = (withWizard: boolean) => {
+    if (draft.dirty) {
+      setRefused({
+        title: "This workflow has changes that are not saved.",
+        fix: "Save them before starting another workflow.",
+      });
+    } else {
+      setCreating(true);
+      setChoosing(withWizard);
+    }
+  };
   const showProblems = () => {
     flushSync(() => {
       setSelection(null);
@@ -208,21 +281,11 @@ export function Editor() {
 
   const spec = flow?.spec ?? null;
   const editable = spec !== null && connected && !creating;
-  const models = choices.models;
-
-  const whyNot = (kind: NodeType): string | null => {
-    if (kind === "agent") {
-      return models.length === 0 ? "Add a model to texo.toml first." : null;
-    }
-    const starter = STARTERS[kind];
-    if (!starter) {
-      return "Write this kind of step in the file for now.";
-    }
-    return starter.make(models, choices.tools) === null
-      ? kind === "tool"
-        ? "Add a tool to texo.toml first."
-        : "Add a model to texo.toml first."
-      : null;
+  const agents = state?.agents ?? noAgents;
+  const stock: Stock = {
+    models: choices.models,
+    tools: choices.tools,
+    agents: choices.agents.map(({ id }) => id),
   };
 
   /** Where a new step goes when it is not dropped somewhere: right of the others. */
@@ -240,97 +303,149 @@ export function Editor() {
     return right === -Infinity ? { x: 0, y: 0 } : { x: right + GAP.x * 2, y };
   };
 
-  const addFrom = (dropped: Dropped, at?: Point) => {
-    if (spec === null) {
-      return;
-    }
-    let id: string;
-    let node: NodeSpec | null;
+  /** A new step from the library or the outline, with a name nothing else has. */
+  const make = (dropped: Dropped, current: FlowSpec): { id: string; node: NodeSpec } | null => {
+    const taken = allNames(current.nodes);
     if ("agent" in dropped) {
-      id = freshId(spec, dropped.agent);
-      node = { type: "agent", agent: dropped.agent };
-    } else if (dropped.kind === "agent") {
-      id = freshId(spec, "new_agent");
-      node = models[0] === undefined ? null : oneOffAgent(models[0]);
-    } else {
-      const starter = STARTERS[dropped.kind as NodeType];
-      id = freshId(spec, starter?.id ?? dropped.kind);
-      node = starter?.make(models, choices.tools) ?? null;
+      return { id: freshId(taken, dropped.agent), node: { type: "agent", agent: dropped.agent } };
     }
-    if (node === null) {
-      return;
+    const kind = dropped.kind as NodeType;
+    if (kind === "agent") {
+      const model = stock.models[0];
+      return model === undefined
+        ? null
+        : { id: freshId(taken, "new_agent"), node: oneOffAgent(model) };
     }
-    const made = node;
-    const size = sizeOf(made);
+    const made = STARTERS[kind].make(stock);
+    return typeof made === "string" ? null : { id: freshId(taken, STARTERS[kind].id), node: made };
+  };
+
+  /** Where a step added to the workflow is drawn. Steps placed automatically stay where they are. */
+  const placeNew = (current: FlowSpec, id: string, node: NodeSpec, at?: Point) => {
+    const size = sizeOf(node);
     // A dropped card sits centred under the pointer, and never on top of another step.
-    const where = at ? { x: at.x - size.width / 2, y: at.y - size.height / 2 } : nextSpot(spec);
-    // Steps placed automatically are pinned where they are, so adding one moves no other.
-    const now = place(spec, flow?.layout.positions ?? {});
+    const where = at ? { x: at.x - size.width / 2, y: at.y - size.height / 2 } : nextSpot(current);
+    const now = place(current, flow?.layout.positions ?? {});
     const snapped = clearOf(
       now,
-      spec,
+      current,
       { x: Math.round(where.x / WARP_GAP) * WARP_GAP, y: Math.round(where.y) },
       size,
     );
-    draft.edit((current) => addStep(current, id, made), {
-      ...Object.fromEntries(now),
-      [id]: snapped,
-    });
-    setSelection({ kind: "step", id });
-    setInspector(true);
-    setSaid(`Added ${titleOf(id, made, state?.agents ?? new Map())}. Choose the steps it runs after.`);
+    return { ...Object.fromEntries(now), [id]: snapped };
   };
 
-  const remove = (id: string) => {
-    const node = spec?.nodes[id];
-    draft.edit((current) => removeStep(current, id));
-    if (selection?.kind === "step" && selection.id === id) {
+  const addFrom = (dropped: Dropped, at?: Point) => {
+    const made = spec && make(dropped, spec);
+    if (!spec || !made) {
+      return;
+    }
+    const { id, node } = made;
+    draft.edit((current) => addStep(current, id, node), placeNew(spec, id, node, at));
+    selectStep(id);
+    setSaid(`Added ${titleOf(id, node, agents)}. Choose the steps it runs after.`);
+  };
+
+  /** Add a step that runs after another one, in the workflow or inside a loop. */
+  const addAfter = (dropped: Dropped, parent: string | null, after: string | null) => {
+    const made = spec && make(dropped, spec);
+    if (!spec || !made) {
+      return;
+    }
+    const { id, node } = made;
+    const from = after === null ? undefined : scopeOf(spec, parent)?.nodes[after];
+    draft.edit(
+      (current) =>
+        within(current, parent, (inside) => {
+          const added = addStep(inside, id, node);
+          return after === null ? added : connect(added, after, id, agents);
+        }),
+      parent === null ? placeNew(spec, id, node) : undefined,
+    );
+    const path = pathOf(parent, id);
+    selectStep(path);
+    setSaid(
+      after !== null && from
+        ? `Added ${titleOf(id, node, agents)} after ${titleOf(after, from, agents)}.`
+        : `Added ${titleOf(id, node, agents)}.`,
+    );
+    goTo(path);
+  };
+
+  const remove = (path: string) => {
+    const parent = parentOf(path);
+    const id = leaf(path);
+    const scope = spec && scopeOf(spec, parent);
+    const node = scope?.nodes[id];
+    if (!scope || !node) {
+      return;
+    }
+    const order = inOrder(scope.nodes, scope.edges);
+    const at = order.indexOf(id);
+    const next = order[at - 1] ?? order[at + 1];
+    draft.edit((current) => within(current, parent, (inside) => removeStep(inside, id)));
+    if (selection?.kind === "step" && `${selection.id}.`.startsWith(`${path}.`)) {
       setSelection(null);
     }
-    if (node) {
-      setSaid(`Removed ${titleOf(id, node, state?.agents ?? new Map())}.`);
-    }
+    setSaid(`Removed ${titleOf(id, node, agents)}.`);
+    goTo(next === undefined ? null : pathOf(parent, next));
   };
 
-  const connectSteps = async (source: string, target: string, show = false) => {
-    const refusal = await draft.tryConnect(source, target);
-    const agents = state?.agents ?? new Map();
-    const from = spec?.nodes[source];
-    const to = spec?.nodes[target];
-    const names =
-      from && to ? `${titleOf(source, from, agents)} and ${titleOf(target, to, agents)}` : "them";
-    if (refusal !== null && show) {
-      setRefused({ title: `Could not join ${names}.`, fix: refusal });
-      setSaid(""); // the notice is an alert: said once, not twice
-    } else {
+  const connectSteps = async (source: string, target: string, parent: string | null = null) => {
+    const refusal = await draft.tryConnect(source, target, parent);
+    setSaid(
+      refusal === null
+        ? `Joined ${pairOf(source, target, parent)}.`
+        : `Could not join ${pairOf(source, target, parent)}: ${refusal}`,
+    );
+    if (refusal === null) {
       setRefused(null);
-      setSaid(refusal === null ? `Joined ${names}.` : `Could not join ${names}: ${refusal}`);
     }
     return refusal;
+  };
+  const pairOf = (source: string, target: string, parent: string | null) => {
+    const nodes = (spec && scopeOf(spec, parent)?.nodes) ?? {};
+    const [from, to] = [nodes[source], nodes[target]];
+    return from && to
+      ? `${titleOf(source, from, agents)} and ${titleOf(target, to, agents)}`
+      : "them";
+  };
+  /** A join pulled with the mouse: a refusal is shown, since the pointer gives no other sign. */
+  const pullThread = async (source: string, target: string) => {
+    const refusal = await connectSteps(source, target);
+    if (refusal !== null) {
+      setRefused({ title: `Could not join ${pairOf(source, target, null)}.`, fix: refusal });
+      setSaid(""); // the notice is an alert: said once, not twice
+    }
   };
 
   const canvasEditing: CanvasEditing | null = editable
     ? {
         onMove: draft.move,
         onConnect: (source, target) => {
-          void connectSteps(source, target, true);
+          void pullThread(source, target);
         },
         onDisconnect: (source, target) => {
           draft.edit((current) => disconnect(current, source, target));
           setSaid("Removed the thread.");
+          goTo(source);
         },
         onRemove: remove,
         onDrop: addFrom,
       }
     : null;
-  const libraryEditing: LibraryEditing | null = editable ? { onAdd: addFrom, whyNot } : null;
+  const libraryEditing: LibraryEditing | null = editable
+    ? { onAdd: addFrom, draggable: view === "canvas", whyNot: (kind) => whyNot(kind, stock) }
+    : null;
   const stepEditing: StepEditing | null = editable
     ? {
         edit: draft.edit,
         tryConnect: connectSteps,
         remove,
+        add: addAfter,
+        stock,
         promote: (id) => {
-          const node = spec.nodes[id];
+          const node = stepAt(spec, id);
           if (node && typeof node.agent === "object" && node.agent !== null) {
             select({ kind: "new-agent", start: node.agent as Record<string, Json>, from: id });
           }
@@ -341,13 +456,15 @@ export function Editor() {
 
   const agentSaved = async (id: string, from?: string) => {
     await load();
-    if (from && spec?.nodes[from]) {
+    if (from && spec && stepAt(spec, from)) {
       // The one-off agent is in the library now: the step uses it from there.
-      draft.edit((current) => ({
-        ...current,
-        nodes: { ...current.nodes, [from]: { ...current.nodes[from], type: "agent", agent: id } },
-      }));
-      setSelection({ kind: "step", id: from });
+      draft.edit((current) =>
+        within(current, parentOf(from), (inside) => {
+          const node = inside.nodes[leaf(from)];
+          return node ? setNode(inside, leaf(from), { ...node, type: "agent", agent: id }) : inside;
+        }),
+      );
+      selectStep(from);
       setSaid("Saved the agent to the library. Save the workflow to keep the change.");
     } else {
       setSelection({ kind: "agent", id });
@@ -375,12 +492,28 @@ export function Editor() {
         {addProblem && <Problem error={addProblem} />}
       </div>
     );
+  } else if (state && choosing) {
+    middle = (
+      <Wizard
+        templates={state.templates}
+        flows={new Set(state.flows.map((f) => f.name))}
+        adding={adding}
+        onAdd={(template) => void addTemplate(template)}
+        onOpen={askFlow}
+        onBack={() => {
+          setChoosing(false);
+        }}
+      />
+    );
   } else if (state && (creating || name === null)) {
     middle = (
       <Welcome
         state={state}
         adding={adding}
         onAdd={(template) => void addTemplate(template)}
+        onWizard={() => {
+          setChoosing(true);
+        }}
         onCreate={createFlow}
         onCancel={
           name === null
@@ -396,20 +529,46 @@ export function Editor() {
       spec: flow.spec,
       agents: state.agents,
       run: run.run,
-      selected: step,
       onSelect: selectStep,
     };
+    const opened = { ...flow, spec: flow.spec };
     middle =
       view === "canvas" ? (
         <Canvas
           key={flow.name}
           flow={flow}
           agent={selection?.kind === "agent" ? selection.id : null}
+          selected={step?.split(".")[0] ?? null}
+          onOpen={openStep}
           editing={canvasEditing}
           {...shared}
         />
       ) : (
-        <Outline {...shared} broken={brokenSteps(flow)} />
+        <Outline
+          key={flow.name}
+          {...shared}
+          selected={step}
+          broken={brokenSteps(flow)}
+          adding={editable ? { stock, onAdd: addAfter } : null}
+          form={(path, node) =>
+            stepEditing && schemas ? (
+              <StepEditor
+                path={path}
+                node={node}
+                flow={opened}
+                agents={state.agents}
+                schema={schemas.flow}
+                choices={choices}
+                editing={stepEditing}
+                onShowAgent={(id) => {
+                  select({ kind: "agent", id });
+                }}
+              />
+            ) : (
+              <StepDetails id={path} node={node} agents={state.agents} flow={flow} />
+            )
+          }
+        />
       );
   } else if (flow) {
     middle = <Unreadable flow={flow} />;
@@ -422,26 +581,26 @@ export function Editor() {
         flow={state ? name : null}
         onFlow={askFlow}
         view={view}
-        onView={setView}
+        onView={showView}
         diagnostics={flow?.diagnostics ?? null}
         onProblems={showProblems}
-        viewable={Boolean(flow?.spec) && !creating}
+        viewable={Boolean(flow?.spec) && !creating && !choosing}
         running={run.run?.status === "running"}
         quiet={drawer || run.run?.status === "paused"}
         onRun={pressRun}
         dirty={draft.dirty}
         saving={draft.saving}
-        creating={creating}
+        creating={creating || choosing}
         outdated={draft.outdated}
         onSave={() => void save()}
         onNewFlow={() => {
-          if (draft.dirty) {
-            setSaid("Save or discard your changes before starting another workflow.");
-          } else {
-            setCreating(true);
-          }
+          startNew(false);
+        }}
+        onShortcuts={() => {
+          shortcuts.current?.showModal();
         }}
       />
+      <Shortcuts ref={shortcuts} />
       <main className="bench" ref={bench}>
         {library && state && (
           <Library
@@ -456,6 +615,9 @@ export function Editor() {
               select({ kind: "new-agent" });
             }}
             onAddTemplate={(template) => void addTemplate(template)}
+            onWizard={() => {
+              startNew(true);
+            }}
             adding={adding}
             onClose={() => {
               toggle("library", false);
@@ -525,19 +687,32 @@ export function Editor() {
             }}
           />
           {middle}
-          <p className="hidden-text" role="status" aria-live="polite">
+          <p className="hidden-text" role="status">
             {said}
+          </p>
+          <p className="hidden-text" role="status">
+            {problemsNow(flow, draft.dirty)}
           </p>
         </div>
         {inspector && state && (
           <Inspector
             flow={flow}
             agents={state.agents}
-            selection={selection}
+            // In the outline a step's settings are in the list, so here are the workflow's.
+            selection={view === "outline" && step !== null ? null : selection}
             onSelect={select}
             onStep={selectStep}
             onClose={() => {
               toggle("inspector", false);
+            }}
+            onLeave={() => {
+              if (view === "canvas" && step !== null) {
+                bench.current
+                  ?.querySelector<HTMLElement>(
+                    `.react-flow__node[data-id="${step.split(".")[0] ?? ""}"]`,
+                  )
+                  ?.focus();
+              }
             }}
             headingRef={heading}
             schemas={schemas}
@@ -557,13 +732,23 @@ export function Editor() {
           unsaved={draft.dirty}
           open={drawer}
           onOpen={setDrawer}
-          step={step}
+          step={step?.split(".")[0] ?? null}
           onStep={selectStep}
           formRef={form}
         />
       )}
     </div>
   );
+}
+
+/** Errors that appear or go away while editing, for screen readers (the top bar shows them). */
+function problemsNow(flow: Flow | null, editing: boolean): string {
+  if (!flow || !editing) {
+    return "";
+  }
+  const errors = flow.diagnostics.filter((d) => d.severity === "error");
+  const first = errors[0];
+  return first ? `${plural(errors.length, "error")}. ${first.message}` : "No errors.";
 }
 
 function useSchemas(): Schemas | null {
@@ -659,11 +844,12 @@ interface WelcomeProps {
   state: ProjectState;
   adding: boolean;
   onAdd: (template: Template) => void;
+  onWizard: () => void;
   onCreate: (name: string) => Promise<void>;
   onCancel: (() => void) | undefined;
 }
 
-function Welcome({ state, adding, onAdd, onCreate, onCancel }: WelcomeProps) {
+function Welcome({ state, adding, onAdd, onWizard, onCreate, onCancel }: WelcomeProps) {
   const [name, setName] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
@@ -725,6 +911,9 @@ function Welcome({ state, adding, onAdd, onCreate, onCancel }: WelcomeProps) {
         A template adds a workflow with its agents and prompts to{" "}
         <strong>{state.project.folder}</strong>, as files you can read and change.
       </p>
+      <span>
+        <Button onClick={onWizard}>Help me choose</Button>
+      </span>
       <ul className="welcome-templates">
         {state.templates.map((template) => (
           <li key={template.name}>

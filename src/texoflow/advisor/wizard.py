@@ -141,8 +141,8 @@ def recommend(answers: Mapping[str, str]) -> Advice:
     steps = [_BUDGET_STEPS[budget]]
     if data == "private":
         steps.append(
-            "Label the inputs that hold it with sensitivity: private. Then texo lint refuses a "
-            "workflow that could send them out."
+            "Label the inputs that hold confidential data with sensitivity: private. Then texo "
+            "lint refuses a workflow that could leak them."
         )
         if budget == "free":
             why.append("With models on this computer, no model provider sees the data.")

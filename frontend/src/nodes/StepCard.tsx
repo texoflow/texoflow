@@ -160,11 +160,17 @@ function StepPill(props: StepProps) {
         {status || broken ? (
           <State {...props} />
         ) : (
-          <span className="pill-kind">{detail(node)}</span>
+          <span className="pill-kind">{short(node)}</span>
         )}
       </span>
     </div>
   );
+}
+
+/** The same on a small card, where a loop's icon already says what it is. */
+function short(node: NodeSpec): string {
+  const rounds = plural(Number(node.max_rounds ?? 1), "round");
+  return node.type === "loop" ? `Up to ${rounds}` : detail(node);
 }
 
 /** The one thing worth knowing about a small step without opening it. */

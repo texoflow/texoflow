@@ -47,9 +47,10 @@ def test_tabs_and_views_follow_the_arrow_keys(open_studio: Open, studio_root: Pa
     expect(page.get_by_role("tabpanel", name="Steps")).to_contain_text("Model call")
     page.get_by_role("radio", name="Canvas").press("ArrowRight")
     outline = page.get_by_role("region", name="Outline")
-    expect(outline.get_by_role("button")).to_have_count(6)
+    expect(outline.get_by_role("listitem")).to_have_count(6)
+    # The outline shows a step's settings in the list, right after its name.
     outline.get_by_role("button", name="Brief writer Agent").press("Enter")
-    expect(page.get_by_role("complementary", name="Inspector")).to_contain_text("Brief writer")
+    expect(outline.get_by_role("group", name="Brief writer settings")).to_be_visible()
 
 
 def test_a_step_opens_from_the_keyboard(open_studio: Open, studio_root: Path) -> None:

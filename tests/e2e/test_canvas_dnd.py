@@ -33,15 +33,15 @@ def test_a_step_kind_dragged_onto_the_canvas(open_studio: Open, studio_root: Pat
 def test_steps_and_threads_removed_with_the_keyboard(open_studio: Open, studio_root: Path) -> None:
     page = open_studio(studio_root, path="/?flow=weekly_brief")
     thread = page.get_by_label("Thread from Plan to Market researcher")
-    # React Flow's own keyboard path: Enter chooses the focused thread, Delete removes it.
     thread.focus()
-    page.keyboard.press("Enter")
     page.keyboard.press("Delete")
     expect(thread).to_have_count(0)
     said(page, "Removed the thread.")
 
+    # The focus went to the step the thread came from, not back to the top of the page.
+    expect(step(page, "Plan")).to_be_focused()
+
     step(page, "Combine").focus()
-    page.keyboard.press("Enter")
     page.keyboard.press("Delete")
     expect(step(page, "Combine")).to_have_count(0)
     said(page, "Removed Combine.")

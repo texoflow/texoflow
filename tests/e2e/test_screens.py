@@ -9,7 +9,7 @@ import pytest
 from playwright.sync_api import Page, expect
 
 from tests.e2e.conftest import SCREENS, Open, PacedProvider, join, step
-from texoflow.cli.scaffold import init_project
+from texoflow.cli.scaffold import add_template, init_project
 
 ANSWERS = [
     "1. How large is the market?\n2. What do people pay?\n3. What stops them from buying?",
@@ -185,6 +185,61 @@ def test_new_workflow(open_studio: Open, studio_root: Path, scheme: str) -> None
     expect(step(page, "Start")).to_be_visible()
     page.get_by_role("tab", name="Steps").click()
     shoot(page, "21-blank", scheme, both=False)
+
+
+def test_outline_editor(open_studio: Open, studio_root: Path, scheme: str) -> None:
+    add_template(studio_root, "review_loop")
+    page = open_studio(studio_root, path="/?flow=review_loop", scheme=scheme)
+    step(page, "Review").click()
+    shoot(page, "22-loop-inspector", scheme, inspector=True)
+    page.get_by_role("radio", name="Outline").check(force=True)
+    page.get_by_role("button", name="Draft critic Agent").click()
+    shoot(page, "23-outline-step", scheme)
+    page.get_by_role("button", name="Draft critic Agent").click()
+    page.get_by_role("button", name="Add step to Review").click()
+    shoot(page, "24-outline-add", scheme, both=False)
+    page.goto(page.url.replace("review_loop", "support_triage"))
+    page.get_by_role("radio", name="Outline").check(force=True)
+    page.get_by_role("button", name="Route Router").click()
+    shoot(page, "25-outline-router", scheme, both=False)
+
+
+def test_wizard(open_studio: Open, studio_root: Path, scheme: str) -> None:
+    page = open_studio(studio_root, path="/?flow=weekly_brief", scheme=scheme)
+    page.get_by_role("tab", name="Templates").click()
+    page.get_by_label("Library").get_by_role("button", name="Help me choose").click()
+    expect(page.get_by_role("button", name="Recommend a template")).to_be_enabled()
+    page.get_by_role("radio", name="Answer questions from my files").check()
+    page.get_by_role("radio", name="Personal or confidential").check()
+    page.get_by_role("button", name="Recommend a template").click()
+    shoot(page, "26-wizard", scheme)
+    page.get_by_role("radio", name="Nothing: run").check()
+    page.get_by_role("button", name="Recommend a template").click()
+    expect(page.get_by_role("heading", name="Single agent with a tool")).to_be_visible()
+    shoot(page, "27-advice", scheme)
+
+
+def test_templates(open_studio: Open, studio_root: Path, scheme: str) -> None:
+    add_template(studio_root, "contract_review")
+    page = open_studio(studio_root, path="/?flow=contract_review", scheme=scheme)
+    expect(page.get_by_role("button", name="Checks passed")).to_be_visible()
+    shoot(page, "28-template", scheme, both=False)
+
+
+def test_keyboard_help_and_zoom(open_studio: Open, studio_root: Path, scheme: str) -> None:
+    page = open_studio(studio_root, path="/?flow=weekly_brief", scheme=scheme)
+    step(page, "Plan").focus()
+    page.keyboard.press("ArrowRight")
+    shoot(page, "29-canvas-focus", scheme, both=False)
+    page.keyboard.press("Control+/")
+    shoot(page, "30-shortcuts", scheme, both=False)
+    page.keyboard.press("Escape")
+    # 200% zoom on a 1440 x 900 window.
+    page.set_viewport_size({"width": 720, "height": 450})
+    page.screenshot(path=SCREENS / f"31-zoom-canvas-{scheme}-720.png")
+    page.get_by_role("radio", name="Outline").check(force=True)
+    page.get_by_role("button", name="Plan Model call").click()
+    page.screenshot(path=SCREENS / f"32-zoom-outline-{scheme}-720.png")
 
 
 def test_styleguide(open_studio: Open, studio_root: Path) -> None:

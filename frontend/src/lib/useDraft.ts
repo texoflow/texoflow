@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { type ApiError, asApiError, post, put } from "./api";
 import { connect, plainRefusal } from "./edit";
 import { type Agents, place, type Point } from "./graph";
+import { scopeOf, within } from "./scope";
 import type { Check, Diagnostic, Flow, FlowSpec } from "./types";
 
 /** How long typing may pause before the server checks the change. */
@@ -42,8 +43,8 @@ export interface Draft {
   saveProblem: ApiError | null;
   edit: (change: (spec: FlowSpec) => FlowSpec, placed?: Record<string, Point>) => void;
   move: (id: string, at: Point) => void;
-  /** Join two steps if the server finds no new error in the result; otherwise say why not. */
-  tryConnect: (source: string, target: string) => Promise<string | null>;
+  /** Join two steps (inside the loop `parent`, if given) if the server finds no new error in the result; otherwise say why not. */
+  tryConnect: (source: string, target: string, parent?: string | null) => Promise<string | null>;
   save: () => Promise<boolean>;
   /** Drop the unsaved changes and show the file as it is on disk. */
   discard: () => void;
@@ -120,16 +121,19 @@ export function useDraft(flow: Flow | null, agents: Agents): Draft {
     }));
   }, []);
 
-  const tryConnect = useCallback(async (source: string, target: string) => {
+  const tryConnect = useCallback(async (source: string, target: string, parent: string | null = null) => {
     const now = latest.current;
-    if (now.spec === null) {
+    const scope = now.spec && scopeOf(now.spec, parent);
+    if (now.spec === null || !scope) {
       return "Open a workflow first.";
     }
-    const plain = plainRefusal(now.spec, source, target);
+    const plain = plainRefusal(scope, source, target);
     if (plain !== null) {
       return plain;
     }
-    const candidate = connect(now.spec, source, target, agentsRef.current);
+    const candidate = within(now.spec, parent, (inside) =>
+      connect(inside, source, target, agentsRef.current),
+    );
     let check: Check;
     try {
       check = await post<Check>("check/flow", { spec: candidate });

@@ -1,74 +1,192 @@
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
+
+import type { Dropped } from "../canvas/Canvas";
+import type { Stock } from "../lib/edit";
 import {
   agentOf,
   type Agents,
   dyesOf,
   inOrder,
-  isRecord,
   readable,
   stepStatus,
   titleOf,
 } from "../lib/graph";
-import type { Edge, FlowSpec, NodeSpec, Run } from "../lib/types";
+import { insideOf, pathOf } from "../lib/scope";
+import type { FlowSpec, NodeSpec, Run } from "../lib/types";
 import { KINDS } from "../nodes/kinds";
 import { detail, Selvedge } from "../nodes/StepCard";
 import { ICON, Status } from "../ui";
+import { AddStep } from "./AddStep";
 
 interface OutlineProps {
   spec: FlowSpec;
   agents: Agents;
-  /** Steps with an error in the file. */
+  /** Steps with an error in the file, by path. */
   broken: ReadonlySet<string>;
   run: Run | null;
+  /** The open step, by path (`review.writer` for a step in a loop). */
   selected: string | null;
-  onSelect: (id: string) => void;
+  onSelect: (path: string | null) => void;
+  /** The settings of a step: a form, or its details while nothing can be changed. */
+  form: (path: string, node: NodeSpec) => ReactNode;
+  /** Null while the workflow cannot be changed. */
+  adding: {
+    stock: Stock;
+    onAdd: (step: Dropped, parent: string | null, after: string | null) => void;
+  } | null;
 }
 
-/** The same workflow as the canvas, as a list in running order. */
-export function Outline({ spec, agents, broken, run, selected, onSelect }: OutlineProps) {
+/**
+ * The same workflow as the canvas, as a nested list in running order. It is an editor of its own:
+ * every step opens to its settings, and steps are added, joined and removed without a mouse.
+ */
+export function Outline(props: OutlineProps) {
+  const { spec, selected } = props;
+  const page = useRef<HTMLDivElement>(null);
+  // A step opened from elsewhere (a problem, the run) comes into sight.
+  useEffect(() => {
+    if (selected !== null) {
+      page.current?.querySelector(`[data-step="${selected}"]`)?.scrollIntoView({ block: "nearest" });
+    }
+  }, [selected]);
   return (
     <div className="outline" role="region" aria-label="Outline">
-      <div className="outline-page">
+      <div className="outline-page" ref={page} onKeyDown={move}>
         <div>
           <h2>{readable(spec.name)}</h2>
           <p className="muted">{spec.description}</p>
         </div>
-        <ol className="outline-steps">
-          {inOrder(spec.nodes, spec.edges).map((id, index) => {
-            const node = spec.nodes[id];
-            if (!node) {
-              return null;
-            }
-            const Icon = KINDS[node.type].icon;
-            return (
-              <li key={id}>
-                <button
-                  type="button"
-                  className={node.type === "human_approval" ? "row row-approval" : "row"}
-                  aria-pressed={id === selected}
-                  onClick={() => {
-                    onSelect(id);
-                  }}
-                >
-                  <Selvedge dyes={dyesOf(node, agents)} />
-                  <span className="row-number">{index + 1}</span>
-                  <Icon size={ICON} aria-hidden />
-                  <span>
-                    <span className="row-title">{titleOf(id, node, agents)}</span>
-                    <span className="entry-about">{waitsFor(id, node, spec, agents)}</span>
-                  </span>
-                  {broken.has(id) ? (
-                    <Status value="failed" word="Error" />
-                  ) : (
-                    run && <Status value={stepStatus(id, run)} />
-                  )}
-                </button>
-                <Inside node={node} agents={agents} />
-              </li>
-            );
-          })}
-        </ol>
+        <Steps {...props} scope={spec} parent={null} before="" around={null} repeated={false} />
       </div>
     </div>
+  );
+}
+
+/** The up and down arrows, Home and End go from step to step. */
+function move(event: KeyboardEvent<HTMLDivElement>) {
+  if (!(event.target instanceof HTMLElement) || event.target.dataset.step === undefined) {
+    return;
+  }
+  const rows = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-step]")];
+  const at = rows.indexOf(event.target);
+  const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[event.key];
+  if (to !== undefined) {
+    event.preventDefault();
+    rows[to]?.focus();
+  }
+}
+
+interface StepsProps extends OutlineProps {
+  scope: FlowSpec;
+  parent: string | null;
+  /** The number of the step around these, like "3.". */
+  before: string;
+  /** The name of the step around these. */
+  around: string | null;
+  /** The one step of a "for each": there is nothing to join or add beside it. */
+  repeated: boolean;
+}
+
+function Steps(props: StepsProps) {
+  const { scope, parent, before, around, repeated, agents, adding } = props;
+  return (
+    <>
+      <ol className="outline-steps">
+        {inOrder(scope.nodes, scope.edges).map((id, index) => {
+          const node = scope.nodes[id];
+          return (
+            node && (
+              <Row
+                key={id}
+                {...props}
+                id={id}
+                node={node}
+                number={`${before}${String(index + 1)}`}
+              />
+            )
+          );
+        })}
+      </ol>
+      {adding && !repeated && (
+        <AddStep
+          scope={scope}
+          inside={around}
+          agents={agents}
+          stock={adding.stock}
+          onAdd={(step, after) => {
+            adding.onAdd(step, parent, after);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function Row(props: StepsProps & { id: string; node: NodeSpec; number: string }) {
+  const { id, node, number, scope, parent, agents, broken, run, selected, onSelect, form } =
+    props;
+  const { repeated } = props;
+  const path = pathOf(parent, id);
+  const open = path === selected;
+  const Icon = KINDS[node.type].icon;
+  const Mark = open ? ChevronDown : ChevronRight;
+  const inside = insideOf(node);
+  const title = titleOf(id, node, agents);
+  const status = broken.has(path) ? (
+    <Status value="failed" word="Error" />
+  ) : (
+    run && parent === null && <Status value={stepStatus(id, run)} />
+  );
+  return (
+    <li>
+      <div
+        className={[
+          "row",
+          node.type === "human_approval" ? "row-approval" : "",
+          open ? "row-open" : "",
+        ].join(" ")}
+      >
+        <Selvedge dyes={dyesOf(node, agents)} />
+        <button
+          type="button"
+          className="row-head"
+          data-step={path}
+          aria-expanded={open}
+          onClick={() => {
+            onSelect(open ? null : path);
+          }}
+        >
+          <span className="row-number">{number}</span>
+          <Icon size={ICON} aria-hidden />
+          <span>
+            <span className="row-title">{title}</span>
+            <span className="entry-about">
+              {repeated ? `${detail(node)}. Once for every item` : waitsFor(id, node, scope, agents)}
+            </span>
+          </span>
+          {status}
+          <Mark size={ICON} className="row-mark" aria-hidden />
+        </button>
+        {open && (
+          <div className="row-form" role="group" aria-label={`${title} settings`}>
+            {form(path, node)}
+          </div>
+        )}
+      </div>
+      {inside && (
+        <div className="outline-inside">
+          <Steps
+            {...props}
+            scope={{ ...scope, ...inside }}
+            parent={path}
+            before={`${number}.`}
+            around={title}
+            repeated={node.type === "map"}
+          />
+        </div>
+      )}
+    </li>
   );
 }
 
@@ -83,36 +201,4 @@ function waitsFor(id: string, node: NodeSpec, spec: FlowSpec, agents: Agents): s
   const when = before.length === 0 ? "Starts first" : `After ${before.join(", ")}`;
   const model = node.type === "agent" ? agentOf(node, agents).model : undefined;
   return `${detail(node)}${model ? `, ${model}` : ""}. ${when}`;
-}
-
-/** Steps nested in a loop, or the one step a map repeats. */
-function Inside({ node, agents }: { node: NodeSpec; agents: Agents }) {
-  let nodes: Record<string, NodeSpec>;
-  if (isRecord(node.nodes)) {
-    nodes = node.nodes as Record<string, NodeSpec>;
-  } else if (isRecord(node.node)) {
-    nodes = { each_item: node.node as NodeSpec };
-  } else {
-    return null;
-  }
-  const edges = Array.isArray(node.edges) ? (node.edges as Edge[]) : [];
-  return (
-    <ol className="outline-steps">
-      {inOrder(nodes, edges).map((id) => {
-        const inner = nodes[id];
-        if (!inner) {
-          return null;
-        }
-        const Icon = KINDS[inner.type].icon;
-        return (
-          <li key={id} className="kind">
-            <Icon size={ICON} aria-hidden />
-            <span className="entry-title">{titleOf(id, inner, agents)}</span>
-            <span />
-            <span className="entry-about">{detail(inner)}</span>
-          </li>
-        );
-      })}
-    </ol>
-  );
 }

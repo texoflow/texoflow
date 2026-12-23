@@ -135,6 +135,20 @@ export interface Template {
   flow: string;
 }
 
+/** The offline wizard (src/texoflow/advisor). */
+export interface Question {
+  id: string;
+  text: string;
+  options: { value: string; label: string }[];
+}
+
+export interface Advice {
+  pattern: string;
+  template: string;
+  why: string[];
+  next: string[];
+}
+
 export interface Project {
   name: string;
   folder: string;

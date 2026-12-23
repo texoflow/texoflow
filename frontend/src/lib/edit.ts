@@ -7,31 +7,87 @@ import type { Edge, FieldSpec, FlowSpec, Json, NodeSpec, NodeType } from "./type
 const RESERVED = new Set(["inputs", "item", "loop", "true", "false", "null", "none"]);
 
 /** A step name not used yet, from a base like `writer`: writer, writer_2, writer_3. */
-export function freshId(spec: FlowSpec, base: string): string {
+export function freshId(taken: ReadonlySet<string>, base: string): string {
   const clean = base.replace(/[^A-Za-z0-9_]/g, "_").replace(/^[^A-Za-z]+/, "") || "step";
   const start = RESERVED.has(clean.toLowerCase()) ? `${clean}_step` : clean;
   let id = start;
-  for (let n = 2; id in spec.nodes; n += 1) {
+  for (let n = 2; taken.has(id); n += 1) {
     id = `${start}_${String(n)}`;
   }
   return id;
 }
 
-/** The kinds of step that can be added without writing structure by hand. */
-export const STARTERS: Partial<Record<NodeType, { id: string; make: (models: string[], tools: string[]) => NodeSpec | null }>> = {
+/** What the project offers a new step. */
+export interface Stock {
+  models: string[];
+  tools: string[];
+  agents: string[];
+}
+
+/** Where a new branch leads until somebody chooses a step; the check then asks for one. */
+const NOWHERE = "next_step";
+const NO_MODEL = "Add a model to texo.toml first.";
+
+function modelCall(model: string, prompt: string, input?: string): NodeSpec {
+  return { type: "llm", model, prompt, ...(input === undefined ? {} : { input }) };
+}
+
+/** A new step of each kind, or why it cannot be made yet. Agent steps are made by `oneOffAgent`. */
+export const STARTERS: Record<
+  Exclude<NodeType, "agent">,
+  { id: string; make: (stock: Stock) => NodeSpec | string }
+> = {
   input: { id: "start", make: () => ({ type: "input" }) },
   llm: {
     id: "model_call",
-    make: (models) =>
-      models[0] === undefined
-        ? null
-        : { type: "llm", model: models[0], prompt: "Summarise the input in one short paragraph." },
+    make: ({ models: [model] }) =>
+      model === undefined
+        ? NO_MODEL
+        : modelCall(model, "Summarise the input in one short paragraph."),
+  },
+  router: {
+    id: "route",
+    make: ({ models: [model], agents }) =>
+      agents.length < 2
+        ? "Create two agents first."
+        : model === undefined
+          ? NO_MODEL
+          : { type: "router", agents: agents.slice(0, 2), model },
   },
   tool: {
     id: "tool_call",
-    make: (_, tools) => (tools[0] === undefined ? null : { type: "tool", tool: tools[0] }),
+    make: ({ tools: [tool] }) =>
+      tool === undefined ? "Add a tool to texo.toml first." : { type: "tool", tool },
   },
   http: { id: "web_request", make: () => ({ type: "http", url: "https://api.example.com/" }) },
+  branch: {
+    id: "decide",
+    make: () => ({ type: "branch", cases: [{ when: "true", goto: NOWHERE }] }),
+  },
+  loop: {
+    id: "repeat",
+    make: ({ models: [model] }) =>
+      model === undefined
+        ? NO_MODEL
+        : {
+            type: "loop",
+            max_rounds: 3,
+            nodes: {
+              draft: modelCall(model, "Improve this text.", "$loop.input"),
+            } as unknown as Json,
+          },
+  },
+  map: {
+    id: "for_each",
+    make: ({ models: [model] }) =>
+      model === undefined
+        ? NO_MODEL
+        : {
+            type: "map",
+            over: "",
+            node: modelCall(model, "Summarise this item.", "$item") as unknown as Json,
+          },
+  },
   transform: { id: "reshape", make: () => ({ type: "transform", template: "{{ input }}" }) },
   parallel: { id: "split", make: () => ({ type: "parallel" }) },
   merge: { id: "join", make: () => ({ type: "merge" }) },
@@ -41,6 +97,20 @@ export const STARTERS: Partial<Record<NodeType, { id: string; make: (models: str
   },
   output: { id: "finish", make: () => ({ type: "output", values: { result: null } }) },
 };
+/** Kinds that only make sense in the workflow itself, not inside a loop or a "for each". */
+const TOP_ONLY = new Set<NodeType>(["input", "output", "human_approval"]);
+
+/** Why a kind of step cannot be added, or null when it can. */
+export function whyNot(kind: NodeType, stock: Stock, nested = false): string | null {
+  if (nested && TOP_ONLY.has(kind)) {
+    return "Only in the workflow itself.";
+  }
+  if (kind === "agent") {
+    return stock.models.length === 0 ? NO_MODEL : null;
+  }
+  const made = STARTERS[kind].make(stock);
+  return typeof made === "string" ? made : null;
+}
 
 /** A one-off agent written in the step itself, ready to be described. */
 export function oneOffAgent(model: string): NodeSpec {
@@ -69,7 +139,8 @@ export function removeStep(spec: FlowSpec, id: string): FlowSpec {
     if (name === id) {
       continue;
     }
-    nodes[name] = node.input === `$${id}` ? withoutInput(node) : node;
+    const kept = node.input === `$${id}` ? withoutInput(node) : node;
+    nodes[name] = kept.type === "branch" ? withoutTarget(kept, id) : kept;
   }
   return { ...spec, nodes, edges: (spec.edges ?? []).filter(([a, b]) => a !== id && b !== id) };
 }
@@ -78,6 +149,60 @@ function withoutInput(node: NodeSpec): NodeSpec {
   const copy = { ...node };
   delete copy.input;
   return copy;
+}
+
+interface Case {
+  when: string;
+  goto: string;
+}
+
+export function casesOf(node: NodeSpec): Case[] {
+  return (Array.isArray(node.cases) ? node.cases : []) as unknown as Case[];
+}
+
+/** The steps a branch can go on to. */
+function targetsOf(node: NodeSpec): string[] {
+  const usual = typeof node.default === "string" ? [node.default] : [];
+  return [...casesOf(node).map((c) => c.goto), ...usual];
+}
+
+/** A branch that no longer goes to `target`. A branch needs one case, so the last one stays. */
+function withoutTarget(node: NodeSpec, target: string): NodeSpec {
+  const cases = casesOf(node).filter((c) => c.goto !== target);
+  const next: NodeSpec = {
+    ...node,
+    cases: (cases.length > 0 ? cases : [{ when: "true", goto: NOWHERE }]) as unknown as Json,
+  };
+  if (next.default === target) {
+    delete next.default;
+  }
+  return next;
+}
+
+/** Change a branch, and its threads with it: it joins exactly the steps it can go on to. */
+export function setBranch(spec: FlowSpec, id: string, node: NodeSpec): FlowSpec {
+  const wanted = new Set(targetsOf(node).filter((target) => target in spec.nodes));
+  const edges = (spec.edges ?? []).filter(([a, b]) => a !== id || wanted.has(b));
+  for (const target of wanted) {
+    if (!edges.some(([a, b]) => a === id && b === target)) {
+      edges.push([id, target]);
+    }
+  }
+  return { ...setNode(spec, id, node), edges };
+}
+
+/** A new thread out of a branch fills its first open case, or its "otherwise". */
+function branchTo(spec: FlowSpec, node: NodeSpec, target: string): NodeSpec {
+  if (targetsOf(node).includes(target)) {
+    return node;
+  }
+  const cases = casesOf(node);
+  const open = cases.findIndex((c) => !(c.goto in spec.nodes));
+  if (open !== -1) {
+    const filled = cases.map((c, index) => (index === open ? { ...c, goto: target } : c));
+    return { ...node, cases: filled as unknown as Json };
+  }
+  return node.default === undefined ? { ...node, default: target } : node;
 }
 
 /** Why a thread from `source` to `target` can never be drawn, before asking the server. */
@@ -155,9 +280,22 @@ function fieldsOut(spec: FlowSpec, id: string, agents: Agents): Fields | null {
  */
 export function connect(spec: FlowSpec, source: string, target: string, agents: Agents): FlowSpec {
   const edges: Edge[] = [...(spec.edges ?? []), [source, target]];
+  const from = spec.nodes[source];
+  if (from?.type === "branch") {
+    // A branch only chooses: what the next step works on is what came before the branch.
+    const giver = before(spec, source)[0];
+    const chosen = setNode(spec, source, branchTo(spec, from, target));
+    const filled = giver === undefined ? chosen : fillInput(chosen, giver, target, agents);
+    return { ...filled, edges };
+  }
+  return { ...fillInput(spec, source, target, agents), edges };
+}
+
+/** Give `target` the output of `source`, if nobody has set what it works on yet. */
+function fillInput(spec: FlowSpec, source: string, target: string, agents: Agents): FlowSpec {
   const node = spec.nodes[target];
   if (!node) {
-    return { ...spec, edges };
+    return spec;
   }
   let next: NodeSpec = node;
   const wanted = fieldsIn(node, agents);
@@ -174,8 +312,13 @@ export function connect(spec: FlowSpec, source: string, target: string, agents: 
     next = { ...node, input: `$${source}` };
   } else if (node.type === "output" && isEmptyResult(node.values)) {
     next = { ...node, values: { result: `$${source}` } };
+  } else if (node.type === "map" && node.over === "") {
+    const fields = Object.entries(fieldsOut(spec, source, agents) ?? {});
+    const list = fields.find(([, field]) => field.type === "array")?.[0];
+    const from = spec.nodes[source]?.type === "input" ? "inputs" : source;
+    next = { ...node, over: list === undefined ? `$${source}` : `$${from}.${list}` };
   }
-  return { ...spec, edges, nodes: { ...spec.nodes, [target]: next } };
+  return setNode(spec, target, next);
 }
 
 function isEmptyResult(values: Json | undefined): boolean {
@@ -189,8 +332,9 @@ function isEmptyResult(values: Json | undefined): boolean {
 }
 
 export function disconnect(spec: FlowSpec, source: string, target: string): FlowSpec {
+  const from = spec.nodes[source];
   return {
-    ...spec,
+    ...(from?.type === "branch" ? setNode(spec, source, withoutTarget(from, target)) : spec),
     edges: (spec.edges ?? []).filter(([a, b]) => !(a === source && b === target)),
   };
 }

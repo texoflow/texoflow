@@ -15,7 +15,15 @@ import {
   useViewport,
 } from "@xyflow/react";
 import { Maximize, ZoomIn, ZoomOut } from "lucide-react";
-import { type DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type DragEvent,
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { plainRefusal } from "../lib/edit";
 import {
@@ -25,7 +33,9 @@ import {
   type EdgeState,
   edgeState,
   frame,
+  inOrder,
   names,
+  neighbour,
   place,
   type Point,
   sizeOf,
@@ -35,6 +45,7 @@ import {
 } from "../lib/graph";
 import type { Flow, FlowSpec, NodeSpec, Run, StepStatus } from "../lib/types";
 import { KINDS } from "../nodes/kinds";
+import { WARP_GAP } from "../theme/tokens";
 import { StepCard } from "../nodes/StepCard";
 import { ICON, IconButton, statusWord } from "../ui";
 import { Thread } from "./Thread";
@@ -92,8 +103,25 @@ interface CanvasProps {
   /** The agent chosen in the library: steps that use it are marked. */
   agent: string | null;
   onSelect: (id: string | null) => void;
+  /** Enter on a step: choose it and go to its settings. */
+  onOpen: (id: string) => void;
   editing: CanvasEditing | null;
 }
+
+/** React Flow's own descriptions, replaced where the keys do something else here. */
+const SPOKEN = {
+  "node.a11yDescription.default":
+    "Press Enter to open the settings, the arrow keys to go to a joined step, Shift with an arrow key to move the step, and Delete to remove it.",
+  "node.a11yDescription.keyboardDisabled": "Press Enter to open the settings.",
+  "edge.a11yDescription.default": "Press Delete to remove this thread.",
+};
+
+const ARROWS: Partial<Record<string, Point>> = {
+  ArrowUp: { x: 0, y: -1 },
+  ArrowDown: { x: 0, y: 1 },
+  ArrowLeft: { x: -1, y: 0 },
+  ArrowRight: { x: 1, y: 0 },
+};
 
 /** The workflow as cloth: steps joined by threads over the warp lines. */
 export function Canvas(props: CanvasProps) {
@@ -104,7 +132,7 @@ export function Canvas(props: CanvasProps) {
   );
 }
 
-function Cloth({ flow, spec, agents, run, selected, agent, onSelect, editing }: CanvasProps) {
+function Cloth({ flow, spec, agents, run, selected, agent, onSelect, onOpen, editing }: CanvasProps) {
   const saved = flow.layout.positions;
   const placed = useMemo(() => place(spec, saved), [spec, saved]);
   /** The thread chosen with a click or Enter, so Delete can remove it. */
@@ -114,7 +142,9 @@ function Cloth({ flow, spec, agents, run, selected, agent, onSelect, editing }: 
   const { screenToFlowPosition } = useReactFlow();
   const editable = editing !== null;
 
-  const nodes: StepNode[] = Object.entries(spec.nodes).map(([id, node]) => {
+  // In running order, which is also the order Tab goes through them.
+  const nodes: StepNode[] = inOrder(spec.nodes, spec.edges).map((id) => {
+    const node = spec.nodes[id] ?? { type: "input" };
     const status = run ? stepStatus(id, run) : undefined;
     const name = [
       titleOf(id, node, agents),
@@ -163,6 +193,76 @@ function Cloth({ flow, spec, agents, run, selected, agent, onSelect, editing }: 
     };
   });
 
+  /** Focus a step on the canvas; the browser then says its name. */
+  const go = (id: string) => {
+    screen.current?.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`)?.focus();
+  };
+  // Before React Flow sees the key: its arrow keys move a step instead of going to the next one.
+  const press = (event: KeyboardEvent) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const item = target?.closest<HTMLElement>(".react-flow__node, .react-flow__edge");
+    const id = item?.dataset.id;
+    if (!item || id === undefined) {
+      return;
+    }
+    const edge = edges.find((e) => e.id === id && item.matches(".react-flow__edge"));
+    const by = ARROWS[event.key];
+    if (by) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (edge) {
+        go(by.x < 0 || by.y < 0 ? edge.source : edge.target);
+      } else if (event.shiftKey) {
+        const at = placed.get(id);
+        if (at && editing) {
+          editing.onMove(id, { x: at.x + by.x * WARP_GAP, y: at.y + by.y * WARP_GAP });
+        }
+      } else {
+        const next = neighbour(spec, placed, id, by);
+        if (next !== null) {
+          go(next);
+        }
+      }
+    } else if (event.key === "Enter" && !edge) {
+      event.preventDefault();
+      event.stopPropagation();
+      onOpen(id);
+    } else if ((event.key === "Delete" || event.key === "Backspace") && editing) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (edge) {
+        editing.onDisconnect(edge.source, edge.target);
+      } else {
+        editing.onRemove(id);
+      }
+    }
+  };
+
+  // After a click with the mouse nothing on the canvas may have the focus: Delete then removes
+  // what is chosen. Never while the focus is in a panel, where the key means something else.
+  useEffect(() => {
+    if (!editing) {
+      return;
+    }
+    const erase = (event: globalThis.KeyboardEvent) => {
+      const at = document.activeElement;
+      const here = at === document.body || at?.contains(screen.current) || at === screen.current;
+      if (!here || (event.key !== "Delete" && event.key !== "Backspace")) {
+        return;
+      }
+      const [source, target] = (spec.edges ?? []).find(([a, b]) => `${a}-${b}` === thread) ?? [];
+      if (source !== undefined && target !== undefined) {
+        editing.onDisconnect(source, target);
+      } else if (selected !== null) {
+        editing.onRemove(selected);
+      }
+    };
+    window.addEventListener("keydown", erase);
+    return () => {
+      window.removeEventListener("keydown", erase);
+    };
+  }, [editing, screen, selected, spec.edges, thread]);
+
   const drop = (event: DragEvent) => {
     const raw = event.dataTransfer.getData(DRAG_TYPE);
     if (!editing || raw === "") {
@@ -179,6 +279,7 @@ function Cloth({ flow, spec, agents, run, selected, agent, onSelect, editing }: 
       role="region"
       aria-label="Canvas"
       ref={screen}
+      onKeyDownCapture={press}
       onDragOver={(event) => {
         if (editing && event.dataTransfer.types.includes(DRAG_TYPE)) {
           event.preventDefault();
@@ -190,12 +291,13 @@ function Cloth({ flow, spec, agents, run, selected, agent, onSelect, editing }: 
       <ReactFlow
         nodes={nodes}
         edges={edges}
+        ariaLabelConfig={SPOKEN}
         nodeTypes={NODE_TYPES}
         edgeTypes={EDGE_TYPES}
         nodesDraggable={editable}
         nodesConnectable={editable}
         edgesFocusable={editable}
-        deleteKeyCode={editable ? ["Delete", "Backspace"] : null}
+        deleteKeyCode={null}
         onInit={showStart}
         onMoveStart={(event) => {
           // Without an event it was this page that moved the view, not the person.

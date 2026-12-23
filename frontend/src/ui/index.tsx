@@ -19,6 +19,7 @@ import {
   type InputHTMLAttributes,
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
   type SelectHTMLAttributes,
   useId,
   useRef,
@@ -34,6 +35,7 @@ export const ICON = 16;
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   kind?: "plain" | "primary" | "quiet";
+  ref?: Ref<HTMLButtonElement>;
 }
 
 export function Button({ kind = "plain", className = "", ...rest }: ButtonProps) {
@@ -197,7 +199,10 @@ export function Field({ label, hint, error, children }: FieldProps) {
   );
 }
 
-export function Select({ children, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
+export function Select({
+  children,
+  ...rest
+}: SelectHTMLAttributes<HTMLSelectElement> & { ref?: Ref<HTMLSelectElement> }) {
   return (
     <span className="select">
       <select className="input" {...rest}>

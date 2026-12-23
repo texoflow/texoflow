@@ -19,6 +19,8 @@ const TABS: { value: Tab; label: string }[] = [
 /** What the library can do to the open workflow; null when nothing is open to change. */
 export interface LibraryEditing {
   onAdd: (dropped: Dropped) => void;
+  /** The canvas is open, so agents and steps can be dragged onto it. */
+  draggable: boolean;
   /** Why a kind of step cannot be added from here, or null when it can. */
   whyNot: (kind: NodeType) => string | null;
 }
@@ -32,6 +34,8 @@ interface LibraryProps {
   onSelect: (id: string) => void;
   onNewAgent: () => void;
   onAddTemplate: (template: Template) => void;
+  /** Opens the wizard that recommends a template. */
+  onWizard: () => void;
   adding: boolean;
   onClose: () => void;
   editing: LibraryEditing | null;
@@ -118,7 +122,7 @@ function AgentList(props: LibraryProps & { onTemplates: () => void }) {
             <AgentEntry
               agent={agent}
               selected={agent.id === selected}
-              draggable={editing !== null && agent.spec !== null}
+              draggable={editing?.draggable === true && agent.spec !== null}
               onSelect={() => {
                 onSelect(agent.id);
               }}
@@ -136,7 +140,7 @@ function AgentList(props: LibraryProps & { onTemplates: () => void }) {
           </li>
         ))}
       </ul>
-      {editing && <p className="muted library-tip">Drag an agent onto the canvas to use it.</p>}
+      {editing?.draggable && <p className="muted library-tip">Drag an agent onto the canvas to use it.</p>}
     </>
   );
 }
@@ -186,12 +190,13 @@ function StepKinds({ editing }: { editing: LibraryEditing | null }) {
         {KIND_LIST.filter(([, kind]) => kind.family === family).map(([type, kind]) => {
           const whyNot = editing?.whyNot(type) ?? null;
           const addable = editing !== null && whyNot === null;
+          const draggable = addable && editing.draggable;
           return (
             <li
               key={type}
-              className={addable ? "kind kind-addable" : "kind"}
-              draggable={addable}
-              onDragStart={addable ? carry({ kind: type }) : undefined}
+              className={draggable ? "kind kind-addable" : "kind"}
+              draggable={draggable}
+              onDragStart={draggable ? carry({ kind: type }) : undefined}
             >
               <kind.icon size={ICON} aria-hidden />
               <span className="entry-title">{kind.label}</span>
@@ -219,33 +224,38 @@ function StepKinds({ editing }: { editing: LibraryEditing | null }) {
   ));
 }
 
-function TemplateList({ templates, flows, onAddTemplate, adding }: LibraryProps) {
+function TemplateList({ templates, flows, onAddTemplate, onWizard, adding }: LibraryProps) {
   return (
-    <ul className="entries">
-      {templates.map((template) => (
-        <li key={template.name}>
-          <div className="entry entry-plain">
-            <span className="entry-title">{template.title}</span>
-            <span className="entry-about">{template.description}</span>
-            {flows.has(template.flow) ? (
-              <span className="entry-about">Already in this project</span>
-            ) : (
-              <span>
-                <Button
-                  disabled={adding}
-                  aria-label={`Add ${template.title}`}
-                  onClick={() => {
-                    onAddTemplate(template);
-                  }}
-                >
-                  <Plus size={ICON} aria-hidden />
-                  Add
-                </Button>
-              </span>
-            )}
-          </div>
-        </li>
-      ))}
-    </ul>
+    <>
+      <span>
+        <Button onClick={onWizard}>Help me choose</Button>
+      </span>
+      <ul className="entries">
+        {templates.map((template) => (
+          <li key={template.name}>
+            <div className="entry entry-plain">
+              <span className="entry-title">{template.title}</span>
+              <span className="entry-about">{template.description}</span>
+              {flows.has(template.flow) ? (
+                <span className="entry-about">Already in this project</span>
+              ) : (
+                <span>
+                  <Button
+                    disabled={adding}
+                    aria-label={`Add ${template.title}`}
+                    onClick={() => {
+                      onAddTemplate(template);
+                    }}
+                  >
+                    <Plus size={ICON} aria-hidden />
+                    Add
+                  </Button>
+                </span>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }

@@ -258,31 +258,30 @@ button.entry:hover {
   gap: var(--space-2);
 }
 
-.outline-steps .outline-steps {
-  gap: 0;
+.outline-inside {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
   margin: var(--space-2) 0 var(--space-2) var(--space-5);
   padding-left: var(--space-4);
   border-left: 1px solid var(--line-strong);
 }
 
-.row {
-  display: grid;
-  grid-template-columns: 16px 16px 1fr auto;
-  align-items: center;
-  gap: var(--space-3);
+.outline-inside > .outline-steps {
   width: 100%;
-  min-height: 56px;
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-node);
-  background: var(--surface);
-  text-align: left;
-  cursor: pointer;
 }
 
+.outline-page > .add-step {
+  justify-self: start;
+}
+
+/* A step in the list. Open, it holds its own settings. */
 .row {
   position: relative;
   overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-node);
+  background: var(--surface);
 }
 
 .row-approval {
@@ -290,17 +289,40 @@ button.entry:hover {
   border-style: dashed;
 }
 
-.row:hover {
+.row-open {
+  border-color: var(--indigo);
+}
+
+.row-head {
+  display: grid;
+  grid-template-columns: minmax(16px, max-content) 16px 1fr auto 16px;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 56px;
+  padding: var(--space-2) var(--space-4);
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row-head:hover {
   background: var(--surface-hover);
 }
 
-.row[aria-pressed="true"] {
-  border-color: var(--indigo);
-  box-shadow: 0 0 0 1px var(--indigo);
+/* The row clips its corners, so the ring sits inside it. */
+.row-head:focus-visible {
+  border-radius: var(--radius-node);
+  outline-offset: -3px;
 }
 
-.row > svg {
+.row-head > svg {
   color: var(--ink-muted);
+}
+
+.row-head > .row-mark {
+  grid-column: -2;
 }
 
 .row-number {
@@ -312,6 +334,46 @@ button.entry:hover {
 .row-title {
   display: block;
   font-weight: var(--weight-medium);
+}
+
+.row-form {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.add-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  align-items: end;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-node);
+  background: var(--surface);
+}
+
+.inspector .add-form,
+.inspector .fields-row {
+  grid-template-columns: 1fr;
+}
+
+.inside-list {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.stack > h4 {
+  margin: 0;
+  font-size: var(--text-14);
+}
+
+.stack > .add-step {
+  justify-self: start;
 }
 
 /* -------------------------------------------------------------- run drawer */
@@ -524,6 +586,64 @@ button.entry:hover {
   }
 }
 
+/* ------------------------------------------------------- keyboard shortcuts */
+.shortcuts {
+  width: min(560px, calc(100vw - var(--space-6)));
+  max-height: calc(100vh - var(--space-7));
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.shortcuts::backdrop {
+  background: var(--shade);
+}
+
+.shortcuts-body {
+  display: grid;
+  gap: var(--space-4);
+  padding: 0 var(--space-4) var(--space-4);
+}
+
+.shortcuts h3 {
+  margin-bottom: var(--space-1);
+  font-size: var(--text-14);
+}
+
+.shortcuts dl {
+  margin: 0;
+}
+
+.shortcuts dl > div {
+  display: grid;
+  grid-template-columns: 136px 1fr;
+  align-items: baseline;
+  gap: var(--space-3);
+  padding: var(--space-1) 0;
+}
+
+.shortcuts dt {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.shortcuts dd {
+  margin: 0;
+}
+
+kbd {
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-chip);
+  background: var(--surface-quiet);
+  font-family: var(--font-mono);
+  font-size: var(--text-12);
+  white-space: nowrap;
+}
+
 /* "Try it" is a section of the agent's details, so it never outranks the panel title. */
 .try h3 {
   font-size: var(--text-16);
@@ -532,4 +652,47 @@ button.entry:hover {
 .try .answer {
   gap: var(--space-2);
   scroll-margin-bottom: var(--space-4);
+}
+
+/* ------------------------------------------------- narrow windows and 200% zoom */
+@media (max-width: 899px) {
+  .topbar {
+    grid-template-columns: 1fr auto;
+    gap: var(--space-2);
+  }
+
+  .topbar-side:last-child {
+    flex-wrap: wrap;
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+
+  .drawer-facts {
+    flex-wrap: wrap;
+    gap: 0 var(--space-3);
+  }
+
+  .drawer-body {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+
+  .drawer-body > section {
+    overflow-y: visible;
+  }
+
+  .drawer-body > section + section {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+
+  /* The buttons that show the panels lie over the top corners. */
+  .outline-page {
+    padding: var(--space-7) var(--space-3) var(--space-5);
+  }
+
+  .add-form,
+  .fields-row {
+    grid-template-columns: 1fr;
+  }
 }

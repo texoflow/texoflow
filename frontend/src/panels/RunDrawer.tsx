@@ -206,8 +206,13 @@ function Output({ value, exact = false }: { value: Json; exact?: boolean }) {
 
 /** A run error is plain text: "error: node 'x': what happened", then "Fix: how to solve it". */
 function Failure({ text }: { text: string }) {
+  const { message, fix } = readError(text);
+  return <Notice title={message} fix={fix} />;
+}
+
+function readError(text: string): { message: string; fix: string | undefined } {
   const [message = "", fix] = text.split(/\n\s*Fix: /);
-  return <Notice title={message.replace(/^error: (?:node '\w+': )?/, "")} fix={fix} />;
+  return { message: message.replace(/^error: (?:node '\w+': )?/, ""), fix };
 }
 
 interface ApprovalProps {
@@ -247,7 +252,9 @@ function announcement(run: Run, spec: FlowSpec, agents: Agents): string {
     }
     case "failed": {
       const failed = Object.values(run.nodes).find((node) => node.status === "failed");
-      return failed ? `${nameOf(failed.node_id, spec, agents)} failed.` : "Run failed.";
+      const why = readError(failed?.error ?? run.error ?? "").message;
+      const what = failed ? `${nameOf(failed.node_id, spec, agents)} failed` : "Run failed";
+      return why === "" ? `${what}.` : `${what}: ${why}`;
     }
     case "running": {
       const done = Object.values(run.nodes).filter((node) => node.status !== "pending").length;

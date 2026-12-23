@@ -44,9 +44,12 @@ export function agentOf(node: NodeSpec, agents: Agents) {
   };
 }
 
-/** A step's name on the canvas and in lists. */
+/** A step's name on the canvas and in lists. The step a "for each" repeats has no name. */
 export function titleOf(id: string, node: NodeSpec, agents: Agents): string {
-  return node.type === "agent" ? agentOf(node, agents).name : readable(id);
+  if (node.type === "agent") {
+    return agentOf(node, agents).name;
+  }
+  return id === "node" ? "Each item" : readable(id);
 }
 
 /** The colours of the threads a step works with; empty for steps without an agent. */
@@ -170,10 +173,41 @@ export function place(spec: FlowSpec, saved: Record<string, Point>): Map<string,
   return placed;
 }
 
-/** The steps with an error in the file. An error inside a loop counts for the loop. */
+/**
+ * The step an arrow key leads to: right along a thread, left back along one, up and down between
+ * steps that share a step before or after them. The nearest one when there are several.
+ */
+export function neighbour(
+  spec: FlowSpec,
+  placed: Map<string, Point>,
+  id: string,
+  by: Point,
+): string | null {
+  const edges = spec.edges ?? [];
+  const next = (from: string) => edges.filter(([a]) => a === from).map(([, b]) => b);
+  const back = (from: string) => edges.filter(([, b]) => b === from).map(([a]) => a);
+  const here = placed.get(id) ?? { x: 0, y: 0 };
+  const joined =
+    by.x > 0
+      ? next(id)
+      : by.x < 0
+        ? back(id)
+        : [...back(id).flatMap(next), ...next(id).flatMap(back)].filter((other) => {
+            const at = placed.get(other);
+            return other !== id && at !== undefined && (at.y - here.y) * by.y > 0;
+          });
+  const far = (other: string) => Math.abs((placed.get(other)?.y ?? 0) - here.y);
+  return joined.sort((a, b) => far(a) - far(b))[0] ?? null;
+}
+
+/** The steps with an error in the file, by path. An error inside a loop counts for the loop too. */
 export function brokenSteps(flow: Flow): Set<string> {
-  const errors = flow.diagnostics.filter((d) => d.severity === "error");
-  return new Set(errors.map((d) => d.node?.split(".")[0] ?? ""));
+  const found = new Set<string>();
+  for (const { severity, node } of flow.diagnostics) {
+    const parts = severity === "error" && node !== null ? node.split(".") : [];
+    parts.forEach((_, index) => found.add(parts.slice(0, index + 1).join(".")));
+  }
+  return found;
 }
 
 /** What a step is doing in the run on screen. */

@@ -2,6 +2,7 @@ import {
   ChevronDown,
   CircleAlert,
   CircleCheck,
+  Keyboard,
   ListTree,
   LoaderCircle,
   Monitor,
@@ -76,12 +77,13 @@ interface TopBarProps {
   /** The file changed on disk under unsaved changes: saving is refused. */
   outdated: boolean;
   onNewFlow: () => void;
+  onShortcuts: () => void;
 }
 
 export function TopBar(props: TopBarProps) {
   const { flows, flow, onFlow, view, onView, diagnostics, onProblems } = props;
   const { viewable, running, quiet, onRun, dirty, saving, onSave, onNewFlow } = props;
-  const { creating, outdated } = props;
+  const { creating, outdated, onShortcuts } = props;
   const errors = diagnostics?.filter((d) => d.severity === "error").length ?? 0;
   return (
     <header className="topbar">
@@ -119,6 +121,13 @@ export function TopBar(props: TopBarProps) {
       )}
       <div className="topbar-side">
         {diagnostics && !creating && <LintStatus diagnostics={diagnostics} onClick={onProblems} />}
+        <IconButton
+          label="Keyboard shortcuts"
+          aria-keyshortcuts="Control+/"
+          onClick={onShortcuts}
+        >
+          <Keyboard size={ICON} aria-hidden />
+        </IconButton>
         <ThemeSwitch />
         {flow !== null && viewable && (
           <Button

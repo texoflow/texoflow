@@ -3,6 +3,7 @@ import { type ReactNode, type Ref, useState } from "react";
 
 import { plural, price } from "../lib/format";
 import { agentOf, type Agents, isRecord, names, readable, text, titleOf } from "../lib/graph";
+import { leaf, stepAt } from "../lib/scope";
 import type {
   Agent,
   Diagnostic,
@@ -35,8 +36,10 @@ interface InspectorProps {
   agents: Agents;
   selection: Selection;
   onSelect: (selection: Selection) => void;
-  onStep: (id: string) => void;
+  onStep: (path: string) => void;
   onClose: () => void;
+  /** Escape in the panel: back to the step on the canvas. */
+  onLeave: () => void;
   headingRef: Ref<HTMLHeadingElement>;
   schemas: Schemas | null;
   choices: Choices;
@@ -48,10 +51,11 @@ interface InspectorProps {
 
 /** Details of whatever is selected; of the whole workflow when nothing is. */
 export function Inspector(props: InspectorProps) {
-  const { flow, agents, selection, onSelect, onStep, onClose, headingRef } = props;
+  const { flow, agents, selection, onSelect, onStep, onClose, onLeave, headingRef } = props;
   const { schemas, choices, editing, onAgentSaved } = props;
   const agent = selection?.kind === "agent" ? agents.get(selection.id) : undefined;
-  const node = selection?.kind === "step" ? flow?.spec?.nodes[selection.id] : undefined;
+  const node =
+    flow?.spec && selection?.kind === "step" ? stepAt(flow.spec, selection.id) : undefined;
   let title = "Workflow";
   let body = <Empty>Open a workflow to see its details here.</Empty>;
   if (selection?.kind === "new-agent" && schemas) {
@@ -88,7 +92,8 @@ export function Inspector(props: InspectorProps) {
     title = "Step";
     body = (
       <StepEditor
-        id={selection.id}
+        key={selection.id}
+        path={selection.id}
         node={node}
         flow={{ ...flow, spec: flow.spec }}
         agents={agents}
@@ -98,6 +103,7 @@ export function Inspector(props: InspectorProps) {
         onShowAgent={(id) => {
           onSelect({ kind: "agent", id });
         }}
+        onOpen={onStep}
       />
     );
   } else if (flow && selection?.kind === "step" && node) {
@@ -128,7 +134,15 @@ export function Inspector(props: InspectorProps) {
     );
   }
   return (
-    <aside className="panel inspector" aria-label="Inspector">
+    <aside
+      className="panel inspector"
+      aria-label="Inspector"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !event.defaultPrevented) {
+          onLeave();
+        }
+      }}
+    >
       <div className="panel-head">
         <h2 tabIndex={-1} ref={headingRef}>
           {title}
@@ -169,7 +183,7 @@ function FlowDetails({
         <ul className="problems" aria-label="Problems">
           {diagnostics.map((problem, index) => {
             const { node: id } = problem;
-            const node = id === null ? undefined : spec.nodes[id];
+            const node = id === null ? undefined : stepAt(spec, id);
             return (
               <li key={index}>
                 <ProblemNotice problem={problem}>
@@ -181,7 +195,7 @@ function FlowDetails({
                         onStep(id);
                       }}
                     >
-                      Show {titleOf(id, node, agents)}
+                      Show {titleOf(leaf(id), node, agents)}
                     </button>
                   )}
                 </ProblemNotice>
@@ -279,7 +293,7 @@ interface StepDetailsProps {
   flow: Flow;
 }
 
-function StepDetails({ id, node, agents, flow }: StepDetailsProps) {
+export function StepDetails({ id, node, agents, flow }: StepDetailsProps) {
   const kind = KINDS[node.type];
   const agent = node.type === "agent" ? agentOf(node, agents) : null;
   const settings = Object.entries(node).filter(
@@ -296,7 +310,7 @@ function StepDetails({ id, node, agents, flow }: StepDetailsProps) {
           <kind.icon size={20} aria-hidden />
         )}
         <div>
-          <h3>{titleOf(id, node, agents)}</h3>
+          <h3>{titleOf(leaf(id), node, agents)}</h3>
           <p className="muted">{node.description ?? agent?.description ?? kind.blurb}</p>
         </div>
       </div>

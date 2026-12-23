@@ -78,6 +78,7 @@
   --thread: 1.5px;
   --control: 32px;
   --control-small: 28px;
+  --shade: light-dark(rgb(27 34 50 / 0.4), rgb(0 0 0 / 0.55));
   --lift: 0 6px 16px light-dark(rgb(27 34 50 / 0.14), rgb(0 0 0 / 0.45));
 
   /* Motion */

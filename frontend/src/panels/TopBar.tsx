@@ -132,6 +132,7 @@ export function TopBar(props: TopBarProps) {
         {flow !== null && viewable && (
           <Button
             kind={dirty && !quiet && !outdated ? "primary" : "plain"}
+            className="topbar-save"
             onClick={onSave}
             disabled={!dirty || saving || outdated}
             aria-keyshortcuts="Control+S"
@@ -178,7 +179,7 @@ function LintStatus({ diagnostics, onClick }: { diagnostics: Diagnostic[]; onCli
     ok: "Checks passed",
   }[kind];
   return (
-    <Button kind="quiet" className={`lint-${kind}`} onClick={onClick}>
+    <Button kind="quiet" className={`topbar-checks lint-${kind}`} onClick={onClick}>
       <Icon size={ICON} aria-hidden />
       {words}
     </Button>

@@ -1,6 +1,6 @@
 version: 1
-id: payment_reviewer
-name: Payment reviewer
+id: fees_reviewer
+name: Fees reviewer
 description: Reads a contract for fees, payment terms and penalties.
 task: List the clauses on fees, payment deadlines, interest and penalties that are unusual or costly.
 instructions: prompts/review.md

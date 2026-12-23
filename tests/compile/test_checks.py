@@ -67,16 +67,16 @@ def test_cycle(project: Project) -> None:
     spec = flow({"a": llm(), "b": llm(), "c": llm()}, [["a", "b"], ["b", "c"], ["c", "b"]])
     result = check(project, spec)
     d = only(result, "cycle")
-    assert d.message == "Edges form a cycle: b → c → b."
-    assert "loop node with max_rounds" in d.fix
+    assert d.message == "These steps would run in a circle: b → c → b."
+    assert "loop step with max_rounds" in d.fix
     assert result.plan is None
-    with pytest.raises(CompileError, match="cycle"):
+    with pytest.raises(CompileError, match="in a circle"):
         result.raise_for_errors()
 
 
 def test_self_edge_is_a_cycle(project: Project) -> None:
     d = only(check(project, flow({"a": llm()}, [["a", "a"]])), "cycle")
-    assert d.message == "Edges form a cycle: a → a."
+    assert d.message == "These steps would run in a circle: a → a."
 
 
 def test_isolated_node_is_a_warning(project: Project) -> None:

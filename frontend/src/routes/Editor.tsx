@@ -639,7 +639,7 @@ export function Editor() {
               <PanelLeftOpen size={ICON} aria-hidden />
             </IconButton>
           )}
-          {!inspector && (
+          {!inspector && !creating && !choosing && (
             <IconButton
               label="Show inspector"
               className="button-icon reopen reopen-inspector"
@@ -722,7 +722,7 @@ export function Editor() {
           />
         )}
       </main>
-      {flow?.spec && state && (
+      {flow?.spec && state && !creating && !choosing && (
         <RunDrawer
           key={flow.name}
           spec={flow.spec}

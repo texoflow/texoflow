@@ -248,9 +248,9 @@ class _Compiler:
             cycle = [*cycle[first:-1], *cycle[:first], cycle[first]]
             self.report(
                 "cycle",
-                f"Edges form a cycle: {' → '.join(cycle)}.",
-                "Workflows run top to bottom. To repeat steps, put them in a loop node "
-                "with max_rounds.",
+                f"These steps would run in a circle: {' → '.join(cycle)}.",
+                "A step can only follow steps that finish before it. To repeat steps, put them "
+                "in a loop step with max_rounds.",
                 (*scope.loc[:-1], "edges"),
             )
             return None

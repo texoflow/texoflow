@@ -1,11 +1,11 @@
 {
   "version": 1,
   "responses": {
-    "a0a17faf3a0ced450913cf6bb7fd336cc38f53abf5255f71695c111af159c488": {
+    "88620a18d0531c27a0783a684e62938fba533fcb2a7a69996eed55e9829a2339": {
       "text": "{\"summary\": \"The most serious problem is unlimited liability for the client in clause 3 while the supplier's is capped. Clause 4 lets client data leave the EU, a GDPR risk. The client is locked in: automatic 12-month renewals with 90 days' notice and no exit except for material breach. Late-payment interest of 2% a month is high. Do not sign until clauses 3 and 4 are changed.\", \"risk\": \"high\"}",
       "tool_calls": [],
       "usage": {
-        "input_tokens": 380,
+        "input_tokens": 374,
         "output_tokens": 99
       },
       "cost_usd": 0.0,

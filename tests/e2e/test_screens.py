@@ -35,14 +35,19 @@ def shoot(
     both: bool = True,
     full: bool = False,
     inspector: bool = False,
+    focus: str = "",
 ) -> None:
-    """``inspector``: the state is in the inspector, which a narrow window opens on request."""
+    """``inspector``: the state is in the inspector, which a narrow window opens on request.
+
+    ``focus``: the heading to scroll to.
+    """
     SCREENS.mkdir(parents=True, exist_ok=True)
     for width, height in SIZES if both else SIZES[:1]:
         page.set_viewport_size({"width": width, "height": height})
-        show = page.get_by_role("button", name="Show inspector")
-        if inspector and show.is_visible():
-            show.click()
+        if inspector and width < 1200:  # the narrow layout has closed it by itself
+            page.get_by_role("button", name="Show inspector").click()
+        if focus:
+            page.get_by_role("heading", name=focus).scroll_into_view_if_needed()
         page.mouse.move(0, 0)
         page.wait_for_timeout(100)
         page.screenshot(path=SCREENS / f"{name}-{scheme}-{width}.png", full_page=full)
@@ -157,7 +162,7 @@ def test_agent_forms(open_studio: Open, studio_root: Path, scheme: str) -> None:
     trial.get_by_label("Test input").fill("Reviews of the corner shop")
     trial.get_by_role("button", name="Try it").click()
     expect(trial.get_by_role("heading", name="Answer")).to_be_visible()
-    shoot(page, "16-try", scheme, inspector=True)
+    shoot(page, "16-try", scheme, both=False, focus="Answer")
 
 
 def test_editing(open_studio: Open, studio_root: Path, scheme: str) -> None:

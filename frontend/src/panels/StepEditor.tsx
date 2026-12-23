@@ -14,11 +14,12 @@ import {
   type Stock,
   whyNot,
 } from "../lib/edit";
-import { agentOf, type Agents, inOrder, isRecord, names, readable, titleOf } from "../lib/graph";
+import { agentOf, type Agents, dyesOf, inOrder, isRecord, names, readable, titleOf } from "../lib/graph";
 import { nodeSchemas, resolve, type Schema } from "../lib/schema";
 import { insideOf, leaf, parentOf, pathOf, scopeOf, stepAt, within } from "../lib/scope";
 import type { Flow, FlowSpec, Json, NodeSpec, NodeType } from "../lib/types";
 import { KIND_LIST, KINDS } from "../nodes/kinds";
+import { Selvedge } from "../nodes/StepCard";
 import { Button, Field, ICON, Monogram, Select } from "../ui";
 import { type Choices, SchemaForm } from "../ui/SchemaForm";
 import { AddStep } from "./AddStep";
@@ -148,6 +149,16 @@ export function StepEditor(props: StepEditorProps) {
         choices={choices}
         omit={OMIT}
         more={MORE}
+        about={
+          typeof node.agent === "string"
+            ? {
+                task: {
+                  hint: "Leave empty to use the agent's own task.",
+                  placeholder: agents.get(node.agent)?.spec?.task,
+                },
+              }
+            : undefined
+        }
       />
       {node.type === "router" && ways}
       {onOpen && (
@@ -301,7 +312,7 @@ function InsideSteps(props: {
     <section className="stack" aria-label="Steps inside">
       <h4>{node.type === "map" ? "Repeated for every item" : "Steps inside"}</h4>
       <ol className="inside-list">
-        {inOrder(inside.nodes, inside.edges).map((id) => {
+        {inOrder(inside.nodes, inside.edges).map((id, index) => {
           const step = inside.nodes[id];
           const Icon = step && KINDS[step.type].icon;
           return (
@@ -313,6 +324,8 @@ function InsideSteps(props: {
                     onOpen(pathOf(path, id));
                   }}
                 >
+                  <Selvedge dyes={dyesOf(step, agents)} />
+                  <span className="row-number">{index + 1}</span>
                   <Icon size={ICON} aria-hidden />
                   {titleOf(id, step, agents)}
                 </Button>
@@ -352,17 +365,23 @@ function RunsAfter(props: {
   );
   const [refusal, setRefusal] = useState<string | null>(null);
   const hint = useId();
+  const alone = Object.keys(spec.nodes).length === 1;
   if (spec.nodes[id]?.type === "input") {
     return null; // nothing runs before the start
   }
   return (
     <fieldset className="field names" aria-describedby={hint}>
       <legend className="field-label">Runs after</legend>
-      <span className="field-hint" id={hint}>
-        The steps that must finish first. The first one chosen also gives this step its input.
-      </span>
-      {others.length === 0 && (
-        <span className="muted">No step can come before this one: the others all run after it.</span>
+      {others.length === 0 ? (
+        <span className="muted" id={hint}>
+          {alone
+            ? "This is the only step here."
+            : "No step can come before this one: the others all run after it."}
+        </span>
+      ) : (
+        <span className="field-hint" id={hint}>
+          The steps that must finish first. The first one chosen also gives this step its input.
+        </span>
       )}
       {others.map(([other, node]) => (
         <label key={other} className="check">

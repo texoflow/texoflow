@@ -147,7 +147,6 @@ function Row(props: StepsProps & { id: string; node: NodeSpec; number: string })
           open ? "row-open" : "",
         ].join(" ")}
       >
-        <Selvedge dyes={dyesOf(node, agents)} />
         <button
           type="button"
           className="row-head"
@@ -157,6 +156,7 @@ function Row(props: StepsProps & { id: string; node: NodeSpec; number: string })
             onSelect(open ? null : path);
           }}
         >
+          <Selvedge dyes={dyesOf(node, agents)} />
           <span className="row-number">{number}</span>
           <Icon size={ICON} aria-hidden />
           <span>

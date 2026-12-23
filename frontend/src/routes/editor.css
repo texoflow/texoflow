@@ -186,11 +186,22 @@
   cursor: pointer;
 }
 
-.wizard-option input {
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  accent-color: var(--indigo);
+/* Sent back to an unanswered question: shown after a mouse click too. */
+.wizard-missing input:focus {
+  outline: 2px solid var(--indigo);
+  outline-offset: 2px;
+}
+
+.wizard-missing input {
+  border-color: var(--madder);
+}
+
+.wizard h2 {
+  margin-bottom: var(--space-1);
+}
+
+.wizard > h3 {
+  margin-top: var(--space-2);
 }
 
 .wizard h2:focus-visible {
@@ -215,4 +226,12 @@
   gap: var(--space-2);
   padding-left: var(--space-5);
   list-style: decimal;
+}
+
+.wizard-next ::marker {
+  font-variant-numeric: normal;
+}
+
+.wizard-pick h3 {
+  font-size: var(--text-20);
 }

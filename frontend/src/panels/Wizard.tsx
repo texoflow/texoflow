@@ -16,6 +16,13 @@ interface WizardProps {
   onBack: () => void;
 }
 
+/** Text with commands and file names between backticks. */
+function Marked({ text }: { text: string }) {
+  return text
+    .split("`")
+    .map((part, index) => (index % 2 === 1 ? <code key={index}>{part}</code> : part));
+}
+
 /** Three questions, then a pattern and a template. Rules only: it needs no key and no network. */
 export function Wizard({ templates, flows, adding, onAdd, onOpen, onBack }: WizardProps) {
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -56,9 +63,12 @@ export function Wizard({ templates, flows, adding, onAdd, onOpen, onBack }: Wiza
   if (advice && template) {
     return (
       <div className="welcome wizard">
-        <h2 tabIndex={-1} ref={heading}>
-          {advice.pattern}
-        </h2>
+        <div>
+          <p className="muted">Recommended pattern</p>
+          <h2 tabIndex={-1} ref={heading}>
+            {advice.pattern}
+          </h2>
+        </div>
         {advice.why.map((line) => (
           <p key={line}>{line}</p>
         ))}
@@ -102,7 +112,9 @@ export function Wizard({ templates, flows, adding, onAdd, onOpen, onBack }: Wiza
         <h3>After you add it</h3>
         <ol className="wizard-next">
           {advice.next.map((line) => (
-            <li key={line}>{line}</li>
+            <li key={line}>
+              <Marked text={line} />
+            </li>
           ))}
         </ol>
       </div>
@@ -129,14 +141,21 @@ export function Wizard({ templates, flows, adding, onAdd, onOpen, onBack }: Wiza
       {questions.map((question) => (
         <fieldset
           key={question.id}
-          className="wizard-question"
+          className={missing.has(question.id) ? "wizard-question wizard-missing" : "wizard-question"}
           aria-describedby={missing.has(question.id) ? `${question.id}-missing` : undefined}
         >
           <legend>{question.text}</legend>
+          {missing.has(question.id) && (
+            <span className="field-error" id={`${question.id}-missing`}>
+              <CircleAlert size={12} aria-hidden />
+              Choose one.
+            </span>
+          )}
           {question.options.map((option) => (
             <label key={option.value} className="wizard-option">
               <input
                 type="radio"
+                className="radio"
                 name={question.id}
                 checked={answers[question.id] === option.value}
                 onChange={() => {
@@ -147,12 +166,6 @@ export function Wizard({ templates, flows, adding, onAdd, onOpen, onBack }: Wiza
               {option.label}
             </label>
           ))}
-          {missing.has(question.id) && (
-            <span className="field-error" id={`${question.id}-missing`}>
-              <CircleAlert size={12} aria-hidden />
-              Choose one.
-            </span>
-          )}
         </fieldset>
       ))}
       <span className="actions">

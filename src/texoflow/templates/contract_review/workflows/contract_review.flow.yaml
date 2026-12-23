@@ -16,7 +16,7 @@ nodes:
     input: {contract: $fan_out}
   money:
     type: agent
-    agent: payment_reviewer
+    agent: fees_reviewer
     input: {contract: $fan_out}
   data:
     type: agent

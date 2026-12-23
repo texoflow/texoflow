@@ -34,11 +34,19 @@ interface SchemaFormProps {
   omit?: ReadonlySet<string>;
   /** Settings few people change; they go under "More settings". */
   more?: ReadonlySet<string>;
+  /** Words for a setting that differ from the usual ones here. */
+  about?: Record<string, About> | undefined;
+}
+
+interface About {
+  hint?: string;
+  /** What is used while the setting is empty. */
+  placeholder?: string | undefined;
 }
 
 /** Every setting of `schema` as a control. Leaving an optional setting empty removes it. */
 export function SchemaForm(props: SchemaFormProps) {
-  const { schema, root, value, onChange, choices, omit, more } = props;
+  const { schema, root, value, onChange, choices, omit, more, about } = props;
   const keys = Object.keys(schema.properties ?? {}).filter((key) => !omit?.has(key));
   /** Change one setting; it keeps its place, so the order in the file stays the same. */
   const set = (key: string, next: Json | undefined) => {
@@ -61,6 +69,7 @@ export function SchemaForm(props: SchemaFormProps) {
         set(key, next);
       }}
       choices={choices}
+      about={about?.[key]}
     />
   );
   const main = keys.filter((key) => !more?.has(key));
@@ -86,6 +95,7 @@ interface SettingProps {
   value: Json | undefined;
   onChange: (next: Json | undefined) => void;
   choices: Choices;
+  about?: About | undefined;
 }
 
 const CHOICE_LISTS: Record<string, keyof Choices> = {
@@ -99,7 +109,7 @@ function Setting(props: SettingProps) {
   const { schema, optional } = unwrap(props.schema, root);
   const control: Control = controlOf(name, schema, root, new Set(Object.keys(CHOICE_LISTS)));
   const label = labelOf(name);
-  const hint = hintOf(name);
+  const hint = props.about?.hint ?? hintOf(name);
   const shared = { ...props, schema, optional, label, hint };
   switch (control) {
     case "hidden":
@@ -157,9 +167,11 @@ function useWritten<V, S>(value: V, show: (value: V) => S, means: (written: S) =
   return [written, setWritten] as const;
 }
 
-function TextSetting({ value, onChange, required, label, hint, schema, long }: ControlProps & {
-  long: boolean;
-}) {
+/** Conditions and references, set like code. */
+const CODE = new Set(["until", "over"]);
+
+function TextSetting(props: ControlProps & { long: boolean }) {
+  const { name, value, onChange, required, label, hint, schema, long, about } = props;
   const text = typeof value === "string" ? value : "";
   const empty = required && text.trim() === "" ? "Fill this in." : undefined;
   return (
@@ -167,7 +179,8 @@ function TextSetting({ value, onChange, required, label, hint, schema, long }: C
       {(ids) => {
         const shared = {
           ...ids,
-          className: "input",
+          className: CODE.has(name) ? "input mono" : "input",
+          placeholder: about?.placeholder,
           value: text,
           maxLength: schema.maxLength,
           onChange: (event: { target: { value: string } }) => {

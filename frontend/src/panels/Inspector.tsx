@@ -127,6 +127,7 @@ export function Inspector(props: InspectorProps) {
               choices={choices}
               omit={new Set(["version", "name", "nodes", "edges"])}
               more={new Set(["limits", "permissions", "accept_risk"])}
+              about={{ description: { hint: "One sentence about what this workflow does." } }}
             />
           ) : null
         }

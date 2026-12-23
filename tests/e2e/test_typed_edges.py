@@ -78,7 +78,7 @@ def test_a_join_that_fits_maps_the_fields_by_name(open_studio: Open, studio_root
 def test_a_loop_is_refused(open_studio: Open, studio_root: Path) -> None:
     page = open_studio(studio_root, path="/?flow=weekly_brief")
     join(page, "approve", "plan")
-    refused(page, "Could not join Approve and Plan.", "Edges form a cycle")
+    refused(page, "Could not join Approve and Plan.", "These steps would run in a circle")
     page.get_by_role("alert").get_by_role("button", name="Close").click()
     expect(page.get_by_role("alert").filter(has_text="Could not join")).to_have_count(0)
     expect(page.get_by_label(re.compile("^Thread from Approve"))).to_have_count(0)

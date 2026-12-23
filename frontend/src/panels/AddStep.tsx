@@ -74,7 +74,7 @@ export function AddStep(props: AddStepProps) {
         }
       }}
     >
-      <Field label="Kind of step">
+      <Field label="Step">
         {(ids) => (
           <Select {...ids} name="step" ref={first}>
             {agents.size > 0 && (

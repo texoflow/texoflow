@@ -26,17 +26,22 @@ def heard(page: Page) -> list[str]:
 
 
 def test_a_run_is_announced_from_start_to_finish(open_studio: Open, studio_root: Path) -> None:
-    page = open_studio(studio_root, PacedProvider(ANSWERS), path=FLOW)
+    provider = PacedProvider(ANSWERS)
+    provider.hold_at = 3  # the plan and both researchers are done, so the merge is too
+    page = open_studio(studio_root, provider, path=FLOW)
     page.evaluate(RECORD)
     start_run(page)
+    progress = page.get_by_role("status").filter(has_text="Step 4 of 6 finished.")
+    expect(progress).to_have_count(1)
+    provider.hold_at = None
     expect(
         page.get_by_role("status").filter(has_text="Waiting for approval: Approve.")
     ).to_have_count(1)
     page.get_by_role("button", name="Approve", exact=True).click()
     expect(page.get_by_role("status").filter(has_text="Run finished.")).to_have_count(1)
     said = heard(page)
-    assert any(line.startswith("Step ") and line.endswith("of 6 finished.") for line in said), said
-    assert said.index("Waiting for approval: Approve.") < said.index("Run finished.")
+    order = ["Step 4 of 6 finished.", "Waiting for approval: Approve.", "Run finished."]
+    assert [line for line in said if line in order] == order, said
 
 
 def test_a_failure_says_which_step_and_why(open_studio: Open, studio_root: Path) -> None:

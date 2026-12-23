@@ -22,7 +22,7 @@ const GROUPS: { title: string; keys: [string[], string][] }[] = [
       [["Down"], "Go to the step below, between steps that run side by side"],
       [["Enter"], "Open the step's settings"],
       [["Escape"], "Go back from the settings to the step"],
-      [["Shift", "an arrow"], "Move the step"],
+      [["Shift", "Arrow"], "Move the step"],
       [["Delete"], "Remove the step or thread"],
     ],
   },
@@ -31,6 +31,8 @@ const GROUPS: { title: string; keys: [string[], string][] }[] = [
     keys: [
       [["Up"], "Go to the step above"],
       [["Down"], "Go to the step below"],
+      [["Home"], "Go to the first step"],
+      [["End"], "Go to the last step"],
       [["Enter"], "Open or close the step's settings"],
     ],
   },

@@ -52,13 +52,13 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
 
 class PacedProvider(FakeProvider):
-    """Scripted answers; call number ``hold_at`` waits until the test ends (a run in progress)."""
+    """Scripted answers; call ``hold_at`` waits (a run in progress) until a test clears it."""
 
     hold_at: int | None = None
 
     async def complete(self, request: ChatRequest) -> ChatResponse:
-        if self.hold_at is not None and len(self.calls) >= self.hold_at:
-            await asyncio.sleep(120)
+        while self.hold_at is not None and len(self.calls) >= self.hold_at:
+            await asyncio.sleep(0.05)
         return await super().complete(request)
 
 

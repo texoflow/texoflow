@@ -28,7 +28,7 @@ def tab_to(page: Page, target: Locator, limit: int = 60) -> None:
 def add(page: Page, opener: Locator, kind: str) -> None:
     tab_to(page, opener)
     page.keyboard.press("Enter")
-    expect(page.get_by_label("Kind of step")).to_be_focused()
+    expect(page.get_by_label("Step", exact=True)).to_be_focused()
     page.keyboard.type(kind)
     tab_to(page, page.get_by_role("button", name="Add", exact=True))
     page.keyboard.press("Enter")

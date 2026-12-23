@@ -27,7 +27,10 @@ class Question:
 
 @dataclass(frozen=True)
 class Advice:
-    """A pattern, the bundled template that shows it, why it fits, and what to do next."""
+    """A pattern, the bundled template that shows it, why it fits, and what to do next.
+
+    Commands and names from files are between backticks in ``next``.
+    """
 
     pattern: str
     template: str
@@ -116,12 +119,12 @@ QUESTIONS: tuple[Question, ...] = (
 )
 
 _BUDGET_STEPS = {
-    "free": "Install Ollama and run: ollama pull llama3.2. The models named fast and smart in "
-    "texo.toml already use it.",
-    "low": "In texo.toml, point fast and smart at a small hosted model. The workflow's cost "
+    "free": "Install Ollama and run `ollama pull llama3.2` once. The models named `fast` and "
+    "`smart` in `texo.toml` already use it.",
+    "low": "In `texo.toml`, point `fast` and `smart` at a small hosted model. The workflow's cost "
     "limit is checked before every model call.",
-    "quality": "In texo.toml, point smart at the strongest model you have a key for, and keep "
-    "a small one for fast. The workflow's cost limit is checked before every model call.",
+    "quality": "In `texo.toml`, point `smart` at the strongest model you have a key for, and keep "
+    "a small one for `fast`. The workflow's cost limit is checked before every model call.",
 }
 
 
@@ -141,8 +144,8 @@ def recommend(answers: Mapping[str, str]) -> Advice:
     steps = [_BUDGET_STEPS[budget]]
     if data == "private":
         steps.append(
-            "Label the inputs that hold confidential data with sensitivity: private. Then texo "
-            "lint refuses a workflow that could leak them."
+            "Label the inputs that hold confidential data with `sensitivity: private`. Then "
+            "`texo lint` refuses a workflow that could leak them."
         )
         if budget == "free":
             why.append("With models on this computer, no model provider sees the data.")

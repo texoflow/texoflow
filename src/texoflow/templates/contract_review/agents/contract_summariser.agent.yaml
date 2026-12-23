@@ -1,7 +1,7 @@
 version: 1
 id: contract_summariser
 name: Contract summariser
-description: Combines the reviewers' findings into one short summary and an overall risk level.
+description: Combines the findings into one summary with a risk level.
 task: >-
   Write a summary of at most five sentences that a manager can read before signing, starting with
   the most serious finding, and rate the overall risk as low, medium or high.

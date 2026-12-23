@@ -212,11 +212,65 @@ textarea.input {
   font-weight: var(--weight-medium);
 }
 
-.check input {
+/* Drawn here, since the browser's own dark boxes look disabled beside the other fields. */
+input[type="checkbox"],
+input[type="radio"].radio {
+  position: relative;
+  flex: none;
   width: 16px;
   height: 16px;
   margin: 0;
-  accent-color: var(--indigo);
+  appearance: none;
+  border: 1px solid var(--line-strong);
+  border-radius: calc(var(--radius-chip) - 2px);
+  background: var(--surface);
+}
+
+input[type="radio"].radio {
+  border-radius: var(--radius-round);
+}
+
+input[type="checkbox"]:checked,
+input[type="radio"].radio:checked {
+  border-color: var(--indigo);
+  background: var(--indigo);
+}
+
+input[type="checkbox"]:checked::before {
+  position: absolute;
+  top: 1px;
+  left: 4px;
+  width: 6px;
+  height: 10px;
+  border: solid var(--on-indigo);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  content: "";
+}
+
+input[type="radio"].radio:checked::before {
+  position: absolute;
+  inset: 4px;
+  border-radius: var(--radius-round);
+  background: var(--on-indigo);
+  content: "";
+}
+
+input[type="checkbox"]:disabled {
+  opacity: 0.5;
+}
+
+/* With the system's own colours, its own boxes are clearer. */
+@media (forced-colors: active) {
+  input[type="checkbox"],
+  input[type="radio"].radio {
+    appearance: auto;
+  }
+
+  input[type="checkbox"]::before,
+  input[type="radio"].radio::before {
+    display: none;
+  }
 }
 
 .search {

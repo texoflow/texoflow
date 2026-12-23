@@ -1,7 +1,7 @@
 version: 1
 id: privacy_reviewer
 name: Privacy reviewer
-description: Reads a contract for how personal and client data is stored and shared.
+description: Reads a contract for how it handles personal and client data.
 task: List the clauses on data storage, transfer and sharing that could break data protection law.
 instructions: prompts/review.md
 model: smart

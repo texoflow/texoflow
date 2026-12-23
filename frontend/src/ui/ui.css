@@ -6,8 +6,8 @@
   gap: var(--space-2);
   min-height: var(--control);
   padding: 0 var(--space-3);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-chip);
+  border: 1px solid var(--line-mid);
+  border-radius: var(--radius-control);
   background: var(--surface);
   font-weight: var(--weight-medium);
   white-space: nowrap;
@@ -46,7 +46,15 @@
   border-color: var(--run);
   background: var(--run);
   color: var(--on-run);
-  font-weight: var(--weight-strong);
+}
+
+/* The mark on Run is the bright thread's colour: that is what it starts. */
+.run-mark {
+  fill: currentcolor;
+}
+
+.button-run:not(:disabled) .run-mark {
+  color: var(--run-mark);
 }
 
 .button-run:hover:not(:disabled) {
@@ -69,20 +77,13 @@
   gap: var(--space-2);
 }
 
-/* On the beam a button that cannot be pressed is an outline, not a filled box. */
-.on-beam .button:disabled,
-.on-beam .button[aria-disabled="true"] {
-  background: transparent;
-}
-
 /* --------------------------------------------------------- segmented control */
 .segments {
   display: inline-flex;
   flex: none;
-  padding: 2px;
-  border: 1px solid var(--line);
-  border-radius: calc(var(--radius-chip) + 2px);
-  background: var(--surface-quiet);
+  padding: 3px;
+  border-radius: calc(var(--radius-control) + 2px);
+  background: var(--track);
 }
 
 .segment {
@@ -92,7 +93,7 @@
   gap: var(--space-2);
   min-height: var(--control-small);
   padding: 0 var(--space-3);
-  border-radius: var(--radius-chip);
+  border-radius: calc(var(--radius-control) - 1px);
   color: var(--ink-muted);
   font-weight: var(--weight-medium);
   cursor: pointer;
@@ -117,8 +118,8 @@
 }
 
 .segment:has(input:checked) {
-  background: var(--surface);
-  box-shadow: 0 0 0 1px var(--line-strong);
+  background: var(--raised);
+  box-shadow: var(--rest);
   color: var(--ink);
 }
 
@@ -129,17 +130,19 @@
 
 /* -------------------------------------------------------------------- tabs */
 .tabs {
-  display: flex;
-  gap: var(--space-4);
-  border-bottom: 1px solid var(--line);
+  display: grid;
+  grid-auto-columns: auto;
+  grid-auto-flow: column;
+  padding: 3px;
+  border-radius: calc(var(--radius-control) + 2px);
+  background: var(--track);
 }
 
 .tab {
-  min-height: var(--control);
-  margin-bottom: -1px;
-  padding: 0 0 var(--space-1);
+  min-height: var(--control-small);
+  padding: 0 var(--space-2);
   border: 0;
-  border-bottom: 2px solid transparent;
+  border-radius: calc(var(--radius-control) - 1px);
   background: none;
   color: var(--ink-muted);
   font-weight: var(--weight-medium);
@@ -151,7 +154,8 @@
 }
 
 .tab[aria-selected="true"] {
-  border-bottom-color: var(--indigo);
+  background: var(--raised);
+  box-shadow: var(--rest);
   color: var(--ink);
 }
 
@@ -185,9 +189,9 @@
 .input {
   width: 100%;
   min-height: var(--control);
-  padding: var(--space-1) var(--space-2);
+  padding: var(--space-1) 10px;
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-chip);
+  border-radius: var(--radius-control);
   background: var(--surface);
 }
 
@@ -315,12 +319,13 @@ input[type="checkbox"]:disabled {
   align-items: center;
   gap: var(--space-1);
   max-width: 100%;
-  min-height: 20px;
-  padding: 0 6px;
+  min-height: 22px;
+  padding: 0 7px;
   border-radius: var(--radius-chip);
   background: var(--surface-hover);
   color: var(--ink-muted);
   font-size: var(--text-12);
+  font-weight: var(--weight-medium);
   white-space: nowrap;
 }
 
@@ -367,17 +372,56 @@ input[type="checkbox"]:disabled {
   color: var(--madder);
 }
 
-.monogram {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: calc(var(--radius-chip) + 2px);
-  background: var(--dye);
-  color: var(--surface);
-  font-size: var(--text-14);
-  font-weight: var(--weight-strong);
+.field > legend {
+  padding: 0;
+}
+
+/* ------------------------------------------------- an agent's colour and icon */
+.looks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+}
+
+.look {
+  position: relative;
+  display: inline-flex;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+
+.look input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.look:hover {
+  box-shadow: 0 0 0 2px var(--line-strong);
+}
+
+/* The chosen one has a gap and a ring; the others have neither. */
+.look:has(input:checked) {
+  box-shadow:
+    0 0 0 2px var(--surface),
+    0 0 0 4px var(--ink);
+}
+
+.look:has(input:focus-visible) {
+  outline: 2px solid var(--indigo);
+  outline-offset: 5px;
+}
+
+.look-usual {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-right: var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--surface-hover);
 }
 
 /* ----------------------------------------------------- notices, empty states */
@@ -422,14 +466,24 @@ input[type="checkbox"]:disabled {
 
 /* ------------------------------------------------------------- description */
 .facts {
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-node);
+  background: var(--surface-quiet);
+}
+
+.facts > div {
   display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
   gap: var(--space-3);
+  padding: 10px 0;
+}
+
+.facts > div + div {
+  border-top: 1px solid var(--line);
 }
 
 .facts dt {
-  margin-bottom: 2px;
   color: var(--ink-muted);
-  font-size: var(--text-12);
 }
 
 .facts dd {
@@ -447,7 +501,7 @@ input[type="checkbox"]:disabled {
   max-height: 240px;
   padding: var(--space-2) var(--space-3);
   overflow: auto;
-  border-radius: var(--radius-chip);
+  border-radius: var(--radius-control);
   background: var(--surface-quiet);
   font-family: var(--font-mono);
   font-size: var(--text-12);

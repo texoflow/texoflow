@@ -140,7 +140,7 @@ const LABELS: Record<string, string> = {
   over: "For each item in",
   until: "Stop when",
   system: "System prompt",
-  color: "Thread colour",
+  color: "Colour",
   url: "Address",
   private_network: "Allow addresses on this network",
   network: "Hosts it may reach",

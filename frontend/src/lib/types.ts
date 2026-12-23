@@ -117,6 +117,7 @@ export interface AgentSpec {
   limits?: Limits;
   permissions?: Permissions;
   color?: string;
+  icon?: string;
 }
 
 export interface Agent {
@@ -138,6 +139,8 @@ export interface Template {
   edges: Edge[];
   /** The thread colour of each of its agents. */
   colors: Record<string, string>;
+  /** The icons its agents' files name; the others get one that fits their name. */
+  icons: Record<string, string>;
 }
 
 /** The offline wizard (src/texoflow/advisor). */

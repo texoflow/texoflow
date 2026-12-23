@@ -314,6 +314,14 @@ def test_agent_colour_must_be_a_thread_colour() -> None:
         AgentSpec.model_validate({**data, "color": "#ff00ff"})
 
 
+def test_an_agent_can_name_one_of_the_studios_icons() -> None:
+    data = {"version": 1, "id": "a", "name": "A", "description": "d", "task": "t", "model": "m"}
+    assert AgentSpec.model_validate(data).icon is None
+    assert AgentSpec.model_validate({**data, "icon": "pen"}).icon == "pen"
+    with pytest.raises(ValueError, match="icon"):
+        AgentSpec.model_validate({**data, "icon": "https://example.com/me.png"})
+
+
 def test_agent_output_type_defaults_to_text() -> None:
     data = {"version": 1, "id": "a", "name": "A", "description": "d", "task": "t", "model": "m"}
     agent = AgentSpec.model_validate(data)

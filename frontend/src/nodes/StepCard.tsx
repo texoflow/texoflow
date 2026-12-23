@@ -1,26 +1,26 @@
 import "./nodes.css";
 
 import { Cpu, Wrench } from "lucide-react";
-import type { CSSProperties } from "react";
+import type { ReactNode } from "react";
 
 import { plural } from "../lib/format";
 import {
   agentOf,
   type Agents,
-  dyesInside,
-  dyesOf,
   isRecord,
   names,
   readable,
   type Severity,
+  teamOf,
   text,
   titleOf,
 } from "../lib/graph";
+import { insideOf } from "../lib/scope";
 import type { NodeSpec, StepStatus } from "../lib/types";
-import { dye } from "../theme/tokens";
-import { Chip, Monogram, Status } from "../ui";
-import { KindIcon } from "./KindIcon";
+import { dyed } from "../theme/tokens";
+import { Status } from "../ui";
 import { KINDS } from "./kinds";
+import { AgentTile, KindIcon } from "./Tile";
 
 interface StepProps {
   id: string;
@@ -35,9 +35,10 @@ interface StepProps {
   problem?: Severity | undefined;
 }
 
-const colour = (value: string | undefined) => ({ "--dye": dye(value) }) as CSSProperties;
-
-/** One step as drawn on the canvas: cards for agents and people, pills for everything else. */
+/**
+ * One step as drawn on the canvas: cards for agents, people and steps with others inside, small
+ * cards for the rest.
+ */
 export function StepCard(props: StepProps) {
   switch (props.node.type) {
     case "agent":
@@ -46,8 +47,11 @@ export function StepCard(props: StepProps) {
       return <RouterCard {...props} />;
     case "human_approval":
       return <ApprovalCard {...props} />;
+    case "loop":
+    case "map":
+      return <RepeatCard {...props} />;
     default:
-      return <StepPill {...props} />;
+      return <SmallCard {...props} />;
   }
 }
 
@@ -58,6 +62,7 @@ function look(kind: string, { selected, related, status, problem }: StepProps): 
     selected ? "step-selected" : "",
     related ? "step-related" : "",
     status === "running" || status === "pending" ? "step-running" : "",
+    status === "waiting" || status === "unreached" || status === "skipped" ? "step-idle" : "",
     status === "failed" || problem === "error" ? "step-failed" : "",
   ].join(" ");
 }
@@ -68,48 +73,73 @@ function State({ status, problem }: StepProps) {
   return value ? <Status value={value} /> : null;
 }
 
-/** The woven edge of a step that has agents: a block of colour for each. */
-export function Selvedge({ dyes }: { dyes: (string | undefined)[] }) {
-  if (dyes.length === 0) {
-    return null;
-  }
-  return (
-    <span className="selvedge" aria-hidden>
-      {dyes.map((value, index) => (
-        <span key={index} style={colour(value)} />
-      ))}
-    </span>
+/** How a step looks in a list: the same tile as on its card. */
+export function StepMark({
+  node,
+  agents,
+  size = 32,
+}: Pick<StepProps, "node" | "agents"> & { size?: 24 | 32 }) {
+  return node.type === "agent" ? (
+    <AgentTile agent={agentOf(node, agents)} size={size} />
+  ) : (
+    <KindIcon type={node.type} size={size} />
   );
 }
 
-/** How a step looks in a list: an agent by its monogram, as on its card, others by their icon. */
-export function StepMark({ id, node, agents }: Pick<StepProps, "id" | "node" | "agents">) {
-  return node.type === "agent" ? (
-    <Monogram name={titleOf(id, node, agents)} color={agentOf(node, agents).color} />
-  ) : (
-    <KindIcon type={node.type} />
+/** One detail in a card's foot, with its icon. */
+function Detail({ icon, children }: { icon?: ReactNode; children: ReactNode }) {
+  return (
+    <span className="detail">
+      {icon}
+      <span className="detail-text">{children}</span>
+    </span>
   );
 }
 
 function AgentCard(props: StepProps) {
   const agent = agentOf(props.node, props.agents);
   return (
-    <div className={look("card", props)}>
-      <Selvedge dyes={[agent.color]} />
+    <div className={look("card", props)} style={dyed(agent.color)}>
       <div className="step-head">
-        <Monogram name={agent.name} color={agent.color} />
+        <AgentTile agent={agent} size={40} working={props.status === "running"} />
         <span className="step-title">{agent.name}</span>
       </div>
       <p className="card-about">{agent.description}</p>
       <div className="step-foot">
-        <span className="chips">
-          {agent.model && <Chip icon={<Cpu size={12} aria-hidden />}>{agent.model}</Chip>}
-          {agent.tools.length > 0 && (
-            <Chip icon={<Wrench size={12} aria-hidden />}>
-              {plural(agent.tools.length, "tool")}
-            </Chip>
-          )}
-        </span>
+        {agent.model && <Detail icon={<Cpu size={13} aria-hidden />}>{agent.model}</Detail>}
+        {agent.tools.length > 0 && (
+          <Detail icon={<Wrench size={13} aria-hidden />}>
+            {plural(agent.tools.length, "tool")}
+          </Detail>
+        )}
+        <State {...props} />
+      </div>
+    </div>
+  );
+}
+
+/** A step that is about other steps: it picks an agent, or repeats what is inside it. */
+function TeamCard({ about, fact, ...props }: StepProps & { about: string; fact: string }) {
+  const { id, node, agents, status, problem } = props;
+  const team = teamOf(node, agents);
+  return (
+    <div className={look("card", props)}>
+      <div className="step-head">
+        <KindIcon type={node.type} size={40} working={status === "running"} />
+        <span className="step-title">{titleOf(id, node, agents)}</span>
+      </div>
+      <p className="card-about">{node.description ?? about}</p>
+      <div className="step-foot">
+        {/* The agents, by the same tiles as on their own cards. */}
+        {team.length > 0 && (
+          <span className="team">
+            {team.slice(0, 4).map((agent, index) => (
+              <AgentTile key={index} agent={agent} size={24} />
+            ))}
+          </span>
+        )}
+        {/* The state takes its place when there is one. */}
+        {!(status ?? problem) && <Detail>{fact}</Detail>}
         <State {...props} />
       </div>
     </div>
@@ -117,29 +147,30 @@ function AgentCard(props: StepProps) {
 }
 
 function RouterCard(props: StepProps) {
-  const { id, node, agents } = props;
-  const dyes = dyesOf(node, agents);
-  const choices = names(node.agents);
+  const team = teamOf(props.node, props.agents);
   return (
-    <div className={look("card", props)}>
-      <Selvedge dyes={dyes} />
-      <div className="step-head">
-        <KindIcon type="router" />
-        <span className="step-title">{readable(id)}</span>
-        <State {...props} />
-      </div>
-      <p className="card-about">{node.description ?? "Picks one agent:"}</p>
-      <div className="step-foot">
-        <span className="chips">
-          {choices.slice(0, 2).map((agent, index) => (
-            <Chip key={agent} icon={<span className="dot" style={colour(dyes[index])} />}>
-              {agents.get(agent)?.spec?.name ?? readable(agent)}
-            </Chip>
-          ))}
-        </span>
-        {choices.length > 2 && <Chip>{`${String(choices.length - 2)} more`}</Chip>}
-      </div>
-    </div>
+    <TeamCard
+      {...props}
+      about={`Picks ${team.map(({ name }) => name).join(" or ")}.`}
+      fact={plural(team.length, "agent")}
+    />
+  );
+}
+
+function RepeatCard(props: StepProps) {
+  const { node, agents } = props;
+  const inside = insideOf(node)?.nodes ?? {};
+  const steps = Object.entries(inside).map(([id, step]) =>
+    id === "node" ? KINDS[step.type].label.toLowerCase() : titleOf(id, step, agents),
+  );
+  return node.type === "loop" ? (
+    <TeamCard
+      {...props}
+      about={`Repeats ${steps.join(", then ") || "the steps inside it"}.`}
+      fact={`Up to ${plural(Number(node.max_rounds ?? 1), "round")}`}
+    />
+  ) : (
+    <TeamCard {...props} about="Repeats one step for every item in a list." fact={detail(node)} />
   );
 }
 
@@ -148,45 +179,33 @@ function ApprovalCard(props: StepProps) {
   return (
     <div className={look("card approval", props)}>
       <div className="step-head">
-        <KindIcon type="human_approval" />
+        <KindIcon type="human_approval" size={40} working={props.status === "pending"} />
         <span className="step-title">{readable(id)}</span>
       </div>
       <p className="card-about">{text(node.message) || "Approve this step?"}</p>
       <div className="step-foot">
-        <Chip>Approval</Chip>
+        <Detail>Approval</Detail>
         <State {...props} />
       </div>
     </div>
   );
 }
 
-function StepPill(props: StepProps) {
+function SmallCard(props: StepProps) {
   const { id, node, agents, status, problem } = props;
   return (
-    <div className={look("pill", props)}>
-      <KindIcon type={node.type} />
-      <span className="pill-text">
+    <div className={look("small-card", props)}>
+      <KindIcon type={node.type} size={40} working={status === "running"} />
+      <span className="small-text">
         <span className="step-title">{titleOf(id, node, agents)}</span>
         {(status ?? problem) ? (
           <State {...props} />
         ) : (
-          <span className="pill-kind">
-            {/* A loop is a fixed step, but the agents inside it are not: their threads show. */}
-            {dyesInside(node, agents).map((value, index) => (
-              <span key={index} className="dot" style={colour(value)} />
-            ))}
-            {short(node)}
-          </span>
+          <span className="small-kind">{detail(node)}</span>
         )}
       </span>
     </div>
   );
-}
-
-/** The same on a small card, where a loop's icon already says what it is. */
-function short(node: NodeSpec): string {
-  const rounds = plural(Number(node.max_rounds ?? 1), "round");
-  return node.type === "loop" ? `Up to ${rounds}` : detail(node);
 }
 
 /** The one thing worth knowing about a small step without opening it. */

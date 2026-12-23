@@ -7,7 +7,7 @@ import { flushSync } from "react-dom";
 
 import { Canvas, type CanvasEditing, type Dropped } from "../canvas/Canvas";
 import { Sketch } from "../canvas/Sketch";
-import { Warp } from "../canvas/Warp";
+import { Grid } from "../canvas/Grid";
 import { type ApiError, asApiError, get, post, put } from "../lib/api";
 import { plural } from "../lib/format";
 import {
@@ -53,7 +53,7 @@ import { Shortcuts } from "../panels/Shortcuts";
 import { type StepEditing, StepEditor } from "../panels/StepEditor";
 import { TopBar, type View } from "../panels/TopBar";
 import { Wizard } from "../panels/Wizard";
-import { GAP, WARP_GAP } from "../theme/tokens";
+import { GAP, GRID } from "../theme/tokens";
 import { Button, Field, ICON, IconButton, Notice, Problem } from "../ui";
 import type { Choices } from "../ui/SchemaForm";
 
@@ -330,7 +330,7 @@ export function Editor() {
     const snapped = clearOf(
       now,
       current,
-      { x: Math.round(where.x / WARP_GAP) * WARP_GAP, y: Math.round(where.y) },
+      { x: Math.round(where.x / GRID) * GRID, y: Math.round(where.y) },
       size,
     );
     return { ...Object.fromEntries(now), [id]: snapped };
@@ -630,7 +630,7 @@ export function Editor() {
           />
         )}
         <div className="middle">
-          <Warp />
+          <Grid />
           {!library && (
             <IconButton
               label="Show library"

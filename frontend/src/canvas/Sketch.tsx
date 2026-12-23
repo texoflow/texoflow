@@ -1,64 +1,64 @@
-import { type CSSProperties, type ReactNode, useId } from "react";
+import { getSmoothStepPath, Position } from "@xyflow/react";
+import { type ReactNode, useId } from "react";
 
-import { columnsOf, type Dyes, dyesOf, type Point } from "../lib/graph";
+import { columnsOf, names, type Point, readable, threadOf } from "../lib/graph";
 import { insideOf } from "../lib/scope";
 import type { NodeSpec, Template } from "../lib/types";
-import { dye } from "../theme/tokens";
-import { Weave } from "./Warp";
+import { AGENT, glyphOf, STEP } from "../nodes/glyphs";
+import { KINDS } from "../nodes/kinds";
+import { dyed } from "../theme/tokens";
 
-/** A swatch in pixels. Its sides are a whole number of teeth long. */
-const SWATCH = { width: 210, height: 96 };
-const TOOTH = 6;
-const PATCH = { width: 32, height: 22 };
-const DISC = 18;
-const GAP = { x: 26, y: 6 };
-/** Between the steps in a loop, and how far apart the agents of a router lie. */
-const INSIDE = 26;
-const FANNED = 7;
+const FRAME = { width: 216, height: 112 };
+/** Room round the steps, and how much a small workflow is enlarged. */
+const MARGIN = 10;
+const LARGEST = 1.4;
+const TILE = 28;
+const GAP = { x: 24, y: 6 };
+/** Between the steps in a loop, and how far apart a router and its agents lie. */
+const INSIDE = 22;
+const FANNED = 17;
 /** How far below the steps of a loop the thread runs back to the first one. */
-const BACK = 18;
+const BACK = 16;
+const DOTS = 12;
 
-/** The edge pinking shears leave, so the swatch does not fray. */
-const PINKED = (() => {
-  const teeth = (side: number, out: string) => out.repeat((side - TOOTH) / TOOTH);
-  return [
-    "M3 3",
-    teeth(SWATCH.width, "l3 -3l3 3"),
-    teeth(SWATCH.height, "l3 3l-3 3"),
-    teeth(SWATCH.width, "l-3 3l-3 -3"),
-    teeth(SWATCH.height, "l-3 -3l3 -3"),
-    "z",
-  ].join("");
-})();
+/** How each agent looks, by its name in the files. */
+type Looks = ReadonlyMap<string, { spec: { color: string; icon: string | undefined } }>;
 
-/**
- * A template as a swatch of cloth with its workflow on it, small enough for a list: agents are
- * patches in their colours, other steps are discs. What it does is in words beside it.
- */
+/** A template's own workflow, small enough for a list. What it does is in words beside it. */
 export function Sketch({ template }: { template: Template }) {
   const id = useId();
-  const agents: Dyes = new Map(
-    Object.entries(template.colors).map(([agent, color]) => [agent, { spec: { color } }]),
+  const agents: Looks = new Map(
+    Object.entries(template.colors).map(([agent, color]) => [
+      agent,
+      { spec: { color, icon: template.icons[agent] } },
+    ]),
   );
   const columns = columnsOf(template).map((ids) =>
     ids.flatMap((step) => {
       const node = template.nodes[step];
-      return node ? [{ id: step, node, ...sizeOf(node, agents) }] : [];
+      return node ? [{ id: step, node, ...sizeOf(node) }] : [];
     }),
   );
   const widths = columns.map((column) => Math.max(...column.map((step) => step.width)));
   const total = widths.reduce((sum, width) => sum + width + GAP.x, -GAP.x);
-  const middle = SWATCH.height / 2;
+  const middle = FRAME.height / 2;
+  const talls = columns.map((column) =>
+    column.reduce((sum, step) => sum + step.height + GAP.y, -GAP.y),
+  );
+  const scale = Math.min(
+    (FRAME.width - 2 * MARGIN) / total,
+    (FRAME.height - 2 * MARGIN) / Math.max(...talls),
+    LARGEST,
+  );
 
-  const at = new Map<string, Point & { width: number; dye: string }>();
+  const at = new Map<string, Point & { width: number; color: string | undefined }>();
   const steps: ReactNode[] = [];
-  let x = Math.round((SWATCH.width - total) / 2);
+  let x = (FRAME.width - total) / 2;
   columns.forEach((column, index) => {
-    const tall = column.reduce((sum, step) => sum + step.height + GAP.y, -GAP.y);
-    let y = middle - tall / 2;
+    let y = middle - (talls[index] ?? 0) / 2;
     for (const { id: step, node, width, height } of column) {
       const left = x + ((widths[index] ?? width) - width) / 2;
-      at.set(step, { x: left, y: y + height / 2, width, dye: dye(dyesOf(node, agents)[0]) });
+      at.set(step, { x: left, y: y + height / 2, width, color: threadOf(node, agents) });
       steps.push(<Step key={step} node={node} agents={agents} x={left} y={y + height / 2} />);
       y += height + GAP.y;
     }
@@ -66,11 +66,12 @@ export function Sketch({ template }: { template: Template }) {
   });
 
   return (
-    <svg className="sketch" aria-hidden {...SWATCH}>
-      <Weave id={id} x={0} y={0} gap={16} />
-      <path className="sketch-cloth" d={PINKED} />
-      <path d={PINKED} fill={`url(#${id})`} />
-      <path className="cloth-edge" d={PINKED} />
+    <svg className="sketch" aria-hidden {...FRAME}>
+      <pattern id={id} x="6" y="4" width={DOTS} height={DOTS} patternUnits="userSpaceOnUse">
+        <circle className="grid-dot" cx="1" cy="1" r="0.75" />
+      </pattern>
+      <path d={`M0 0H${String(FRAME.width)}V${String(FRAME.height)}H0z`} fill={`url(#${id})`} />
+      <g transform={`translate(${String(FRAME.width / 2)} ${String(middle)}) scale(${String(scale)}) translate(${String(-FRAME.width / 2)} ${String(-middle)})`}>
       {template.edges.map(([source, target]) => {
         const [from, to] = [at.get(source), at.get(target)];
         return (
@@ -79,80 +80,118 @@ export function Sketch({ template }: { template: Template }) {
             <path
               key={`${source}-${target}`}
               className="thread"
-              style={{ "--dye": from.dye } as CSSProperties}
-              d={curve({ x: from.x + from.width, y: from.y }, to)}
+              style={dyed(from.color)}
+              d={line({ x: from.x + from.width, y: from.y }, to)}
             />
           )
         );
       })}
       {steps}
+      </g>
     </svg>
   );
 }
 
-function curve(from: Point, to: Point): string {
-  const half = (from.x + to.x) / 2;
-  return `M${String(from.x)} ${String(from.y)}C${String(half)} ${String(from.y)} ${String(half)} ${String(to.y)} ${String(to.x)} ${String(to.y)}`;
+function line(from: Point, to: Point): string {
+  const [path] = getSmoothStepPath({
+    sourceX: from.x,
+    sourceY: from.y,
+    sourcePosition: Position.Right,
+    targetX: to.x,
+    targetY: to.y,
+    targetPosition: Position.Left,
+    borderRadius: 6,
+    offset: 6,
+  });
+  return path;
 }
 
 const within = (node: NodeSpec) => Object.values(insideOf(node)?.nodes ?? {});
 
-function sizeOf(node: NodeSpec, agents: Dyes): { width: number; height: number } {
-  const inner = within(node).map((step) => sizeOf(step, agents));
+function sizeOf(node: NodeSpec): { width: number; height: number } {
+  const inner = within(node).map(sizeOf);
   if (inner.length > 0) {
     return {
       width: inner.reduce((sum, step) => sum + step.width + INSIDE, -INSIDE),
       height: Math.max(...inner.map((step) => step.height)) + 2 * BACK,
     };
   }
-  const fan = Math.max(0, dyesOf(node, agents).length - 1) * FANNED;
-  return ["agent", "router", "human_approval"].includes(node.type)
-    ? { width: PATCH.width + fan, height: PATCH.height }
-    : { width: DISC, height: DISC };
+  const fan = node.type === "router" ? names(node.agents).length * FANNED : 0;
+  return { width: TILE + fan, height: TILE };
 }
 
 /** One step, with the middle of its left side at `x`, `y`. */
-function Step({ node, agents, x, y }: Point & { node: NodeSpec; agents: Dyes }) {
-  const { width, height } = sizeOf(node, agents);
-  const patch = { y: y - PATCH.height / 2, ...PATCH, rx: 5 };
+function Step({ node, agents, x, y }: Point & { node: NodeSpec; agents: Looks }) {
+  const { width, height } = sizeOf(node);
   const inner = within(node);
   if (inner.length > 0) {
     const before = (index: number) =>
-      inner.slice(0, index).reduce((sum, step) => sum + sizeOf(step, agents).width + INSIDE, 0);
+      inner.slice(0, index).reduce((sum, step) => sum + sizeOf(step).width + INSIDE, 0);
     const low = y + height / 2 - BACK;
-    const [first, last] = [x + PATCH.width / 2, x + width - PATCH.width / 2];
+    const [first, last] = [x + TILE / 2, x + width - TILE / 2];
+    const back = [`M${String(last)} ${String(low)}v5a6 6 0 0 1 -6 6`, `H${String(first + 6)}a6 6 0 0 1 -6 -6v-5`];
     return (
       <>
-        <path className="thread" style={{ "--dye": dye(undefined) } as CSSProperties} d={`M${String(x)} ${String(y)}H${String(x + width)}`} />
+        <path className="thread" style={dyed(undefined)} d={`M${String(x)} ${String(y)}H${String(x + width)}`} />
         {/* Round again: under the steps, back to the first one. */}
-        <path
-          className="thread thread-waiting"
-          d={`M${String(last)} ${String(low)}c0 ${String(BACK)} ${String(first - last)} ${String(BACK)} ${String(first - last)} 0`}
-        />
+        <path className="thread thread-waiting" d={back.join("")} />
         {inner.map((step, index) => (
           <Step key={index} node={step} agents={agents} x={x + before(index)} y={y} />
         ))}
       </>
     );
   }
-  if (node.type === "human_approval") {
-    return <rect className="sketch-person" x={x} {...patch} />;
+  if (node.type === "agent") {
+    return <Agent id={text(node.agent)} agents={agents} x={x} y={y} />;
   }
-  const dyes = dyesOf(node, agents);
-  if (dyes.length === 0) {
-    const kind = node.type === "llm" ? "sketch-model" : "sketch-fixed";
-    return <circle className={kind} cx={x + width / 2} cy={y} r={DISC / 2 - 1} />;
+  const { family } = KINDS[node.type];
+  const own = (
+    <Tile look={family === "agent" ? "solid" : family} x={x} y={y}>
+      {STEP[node.type]}
+    </Tile>
+  );
+  if (node.type !== "router") {
+    return own;
   }
-  // A router's agents lie fanned out: it picks one of them.
-  return dyes
-    .map((value, index) => (
-      <g key={index} style={{ "--dye": dye(value) } as CSSProperties}>
-        <rect className="sketch-agent" x={x + index * FANNED} {...patch} />
-        <path
-          className="sketch-stitch"
-          d={`M${String(x + index * FANNED + 4)} ${String(patch.y + 3)}v${String(PATCH.height - 6)}`}
-        />
+  // The agents it picks from lie behind it.
+  return (
+    <>
+      {names(node.agents)
+        .map((id, index) => (
+          <Agent key={id} id={id} agents={agents} x={x + (index + 1) * FANNED} y={y} />
+        ))
+        .reverse()}
+      {own}
+    </>
+  );
+}
+
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+function Agent({ id, agents, x, y }: Point & { id: string; agents: Looks }) {
+  const look = agents.get(id)?.spec;
+  return (
+    <g style={dyed(look?.color)}>
+      <Tile look="agent" x={x} y={y}>
+        {AGENT[glyphOf({ name: readable(id), icon: look?.icon })]}
+      </Tile>
+    </g>
+  );
+}
+
+function Tile({ look, x, y, children }: Point & { look: string; children: ReactNode }) {
+  const top = y - TILE / 2;
+  const scale = 0.68;
+  const inset = (TILE - 24 * scale) / 2;
+  return (
+    <g className={`sketch-tile sketch-${look}`}>
+      <rect x={x} y={top} width={TILE} height={TILE} rx="8.5" />
+      <g
+        className="glyph"
+        transform={`translate(${String(x + inset)} ${String(top + inset)}) scale(${String(scale)})`}
+      >
+        {children}
       </g>
-    ))
-    .reverse();
+    </g>
+  );
 }

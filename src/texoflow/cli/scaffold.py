@@ -87,6 +87,7 @@ def drawing(name: str) -> dict[str, Any]:
         "nodes": flow["nodes"],
         "edges": flow.get("edges", []),
         "colors": {agent.id: agent.color for agent in agents},
+        "icons": {agent.id: agent.icon for agent in agents if agent.icon},
     }
 
 

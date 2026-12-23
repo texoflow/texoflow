@@ -19,40 +19,42 @@ TOKENS = {
         (FRONTEND / "src" / "theme" / "tokens.css").read_text(encoding="utf-8"),
     )
 }
-PAPERS = ["ground", "surface", "surface-quiet", "surface-hover"]
-CLOTH = ["cloth", "weave"]
-BEAM = ["beam", "beam-surface", "beam-hover"]
-THREADS = [f"thread-{name}" for name in (*THREAD_COLOURS, "undyed")]
+PAPERS = ["ground", "canvas", "track", "surface", "surface-quiet", "surface-hover", "raised"]
+DYES = [*THREAD_COLOURS, "undyed"]
 
 TEXT = [
-    *((ink, paper) for ink in ("ink", "ink-muted") for paper in (*PAPERS, *CLOTH)),
-    *((ink, paper) for ink in ("beam-ink", "beam-ink-muted") for paper in BEAM),
-    *(("beam", accent) for accent in ("beam-accent", "beam-accent-strong")),
-    ("beam-ink", "beam-madder-soft"),
-    ("on-run", "run"),
-    ("on-run", "run-strong"),
-    # An icon on its disc, and a saffron or red word on the canvas.
-    ("indigo", "indigo-soft"),
-    ("ink-muted", "surface-hover"),
-    *((ink, "surface") for ink in ("indigo", "saffron-text", "madder", "weld")),
+    *((ink, paper) for ink in ("ink", "ink-muted") for paper in PAPERS),
+    # The foot of a card.
+    *((ink, f"wash-{name}") for ink in ("ink", "ink-muted") for name in DYES),
     *((ink, "indigo-soft") for ink in ("ink", "ink-muted")),
-    ("ink", "madder-soft"),
     *((ink, "saffron-soft") for ink in ("ink", "ink-muted", "saffron-text")),
+    ("ink", "madder-soft"),
+    # A state in words, on a panel or on the foot of any card.
+    *(
+        (word, paper)
+        for word in ("saffron-text", "madder", "weld")
+        for paper in ("surface", "surface-quiet", *(f"wash-{name}" for name in DYES))
+    ),
+    ("indigo", "surface"),
     ("on-indigo", "indigo"),
     ("on-indigo", "indigo-strong"),
-    # A monogram: letters on the agent's colour, or on grey when the agent is missing.
-    *(("surface", f"thread-{name}") for name in THREAD_COLOURS),
-    ("surface", "ink-muted"),
+    ("on-run", "run"),
+    ("on-run", "run-strong"),
 ]
 GRAPHICS = [
     *(
         (mark, paper)
-        for mark in ("line-strong", "indigo", "saffron", "madder", "weld", *THREADS)
-        for paper in ("ground", "surface", *CLOTH)
+        for mark in ("indigo", "saffron", "madder", "weld", *(f"thread-{name}" for name in DYES))
+        for paper in ("ground", "canvas", "surface")
     ),
-    # On the beam, where the controls use its own colours.
-    *((f"beam-{mark}", "beam") for mark in ("line-strong", "accent", "weld", "madder", "saffron")),
-    ("run", "beam"),
+    *(("line-strong", paper) for paper in ("surface", "surface-quiet")),
+    # An icon on its tile.
+    *(("on-tile", f"thread-{name}") for name in DYES),
+    *((f"mark-{kind}", f"tile-{kind}") for kind in ("fixed", "model", "person", "router")),
+    ("run-mark", "run"),
+    # The bright thread on the darker one it runs along.
+    ("live", "live-deep"),
+    ("live-deep", "canvas"),
 ]
 
 

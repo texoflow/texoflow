@@ -14,14 +14,14 @@ import {
   type Stock,
   whyNot,
 } from "../lib/edit";
-import { agentOf, type Agents, dyesOf, inOrder, isRecord, names, readable, titleOf } from "../lib/graph";
+import { agentOf, type Agents, inOrder, isRecord, names, readable, titleOf } from "../lib/graph";
 import { nodeSchemas, resolve, type Schema } from "../lib/schema";
 import { insideOf, leaf, parentOf, pathOf, scopeOf, stepAt, within } from "../lib/scope";
 import type { Flow, FlowSpec, Json, NodeSpec, NodeType } from "../lib/types";
-import { KindIcon } from "../nodes/KindIcon";
 import { KIND_LIST, KINDS } from "../nodes/kinds";
-import { Selvedge, StepMark } from "../nodes/StepCard";
-import { Button, Field, ICON, Monogram, Select } from "../ui";
+import { StepMark } from "../nodes/StepCard";
+import { AgentTile, KindIcon } from "../nodes/Tile";
+import { Button, Field, ICON, Select } from "../ui";
 import { type Choices, SchemaForm } from "../ui/SchemaForm";
 import { AddStep } from "./AddStep";
 import { type Choice, Choosing } from "./Choosing";
@@ -94,9 +94,9 @@ export function StepEditor(props: StepEditorProps) {
       {onOpen ? (
         <div className="inspector-head">
           {agent ? (
-            <Monogram name={agent.name} color={agent.color} />
+            <AgentTile agent={agent} size={48} />
           ) : (
-            <KindIcon type={node.type} />
+            <KindIcon type={node.type} size={48} />
           )}
           <div>
             <h3>{titleOf(id, node, agents)}</h3>
@@ -323,9 +323,8 @@ function InsideSteps(props: {
                     onOpen(pathOf(path, id));
                   }}
                 >
-                  <Selvedge dyes={dyesOf(step, agents)} />
                   <span className="row-number">{index + 1}</span>
-                  <StepMark id={id} node={step} agents={agents} />
+                  <StepMark node={step} agents={agents} size={24} />
                   {titleOf(id, step, agents)}
                 </Button>
               </li>

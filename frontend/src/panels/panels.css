@@ -4,7 +4,8 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border: 0 solid var(--line);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
   background: var(--surface);
 }
 
@@ -39,7 +40,7 @@
 
 /* ----------------------------------------------------------------- library */
 .library .tabs {
-  margin: 0 var(--space-4);
+  margin: 0 var(--space-3);
 }
 
 .library .tab-panel {
@@ -57,25 +58,25 @@
   display: grid;
   gap: var(--space-1);
   width: 100%;
-  padding: var(--space-3) var(--space-1) var(--space-3) var(--space-2);
+  padding: 10px var(--space-2);
   border: 0;
   border-bottom: 1px solid var(--line);
-  border-radius: var(--radius-chip);
+  border-radius: var(--radius-node);
   background: none;
   text-align: left;
 }
 
-/* An agent looks the same here and on the canvas: its monogram, then its name. */
+/* An agent looks the same here and on the canvas: its tile, then its name. */
 .entry-agent {
-  grid-template-columns: 32px minmax(0, 1fr);
+  grid-template-columns: 40px minmax(0, 1fr);
   column-gap: var(--space-3);
 }
 
-.entry-agent > .monogram {
+.entry-agent > .tile {
   grid-row: 1 / 4;
 }
 
-.entry-agent > :not(.monogram) {
+.entry-agent > :not(.tile) {
   grid-column: 2;
 }
 
@@ -92,18 +93,19 @@ button.entry:hover {
 }
 
 .entry[aria-pressed="true"] {
-  border-radius: var(--radius-chip);
   background: var(--indigo-soft);
   box-shadow: inset 0 0 0 1px var(--indigo);
 }
 
 .entry-title {
   font-weight: var(--weight-strong);
+  letter-spacing: -0.01em;
 }
 
 .entry-about {
   color: var(--ink-muted);
   font-size: var(--text-12);
+  line-height: 1.4;
 }
 
 .entry-plain {
@@ -125,14 +127,19 @@ button.entry:hover {
   padding-bottom: var(--space-3);
 }
 
+.family + .family {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
 .family h3 {
   font-size: var(--text-14);
 }
 
 .kind {
   display: grid;
-  grid-template-columns: 32px 1fr auto;
-  grid-template-rows: minmax(var(--control), auto) auto;
+  grid-template-columns: 40px 1fr auto;
+  grid-template-rows: minmax(var(--control-small), auto) auto;
   align-items: center;
   gap: 0 var(--space-3);
   /* The add buttons line up with the one that hides the panel. */
@@ -167,7 +174,7 @@ button.entry:hover {
 
 /* The chosen agent's whole row is marked, its add button included. */
 .entry-row:has(> .entry[aria-pressed="true"]) {
-  border-radius: var(--radius-chip);
+  border-radius: var(--radius-node);
   background: var(--indigo-soft);
   box-shadow: inset 0 0 0 1px var(--indigo);
 }
@@ -205,12 +212,7 @@ button.entry:hover {
 
 .library-tools {
   display: grid;
-  justify-items: start;
   gap: var(--space-2);
-}
-
-.library-tools > .search {
-  width: 100%;
 }
 
 .step-actions {
@@ -222,7 +224,7 @@ button.entry:hover {
   font-size: var(--text-12);
 }
 
-.kind > .disc {
+.kind > .tile {
   grid-row: 1 / 3;
   align-self: start;
 }
@@ -268,15 +270,13 @@ button.entry:hover {
   align-content: start;
   gap: var(--space-4);
   max-width: 752px;
-  min-height: 100%;
   margin: 0 auto;
-  padding: var(--space-5) var(--space-7) var(--space-7);
-  background: var(--weave);
+  padding: var(--space-6) var(--space-5) var(--space-7);
 }
 
 .outline h2 {
   margin-bottom: var(--space-1);
-  font-size: var(--text-20);
+  font-size: var(--text-28);
 }
 
 .outline-steps {
@@ -302,19 +302,13 @@ button.entry:hover {
 }
 
 /* A step in the list. Open, it holds its own settings. */
-.row,
-.outline .add-form {
-  /* The same label on the cloth as a step on the canvas. */
-  --surface-hover: var(--label-quiet);
-
-  background: var(--label);
-}
-
 .row {
   position: relative;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius-node);
+  background: var(--surface);
+  box-shadow: var(--rest);
 }
 
 .row-approval {
@@ -324,6 +318,9 @@ button.entry:hover {
 
 .row-open {
   border-color: var(--indigo);
+  box-shadow:
+    0 0 0 1px var(--indigo),
+    var(--lift);
 }
 
 .row-head {
@@ -371,11 +368,6 @@ button.entry:hover {
   font-weight: var(--weight-strong);
 }
 
-/* The settings lie inside the woven edge, which runs the whole length of an open step. */
-.row > .selvedge {
-  z-index: 1;
-}
-
 .row-form {
   display: grid;
   gap: var(--space-4);
@@ -411,20 +403,6 @@ button.entry:hover {
   justify-content: flex-start;
   width: 100%;
   min-height: 40px;
-  padding-left: var(--space-4);
-  overflow: hidden;
-}
-
-.inside-list .monogram,
-.inside-list .disc {
-  width: 24px;
-  height: 24px;
-  border-radius: var(--radius-chip);
-  font-size: var(--text-12);
-}
-
-.inside-list .disc {
-  border-radius: var(--radius-round);
 }
 
 .stack > h4 {
@@ -513,15 +491,15 @@ button.entry:hover {
 
 .steps button {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto 80px;
-  gap: 0 var(--space-4);
+  grid-template-columns: 24px minmax(0, 1fr) auto 80px;
+  gap: 0 var(--space-3);
   align-items: center;
   width: calc(100% + 2 * var(--space-2));
-  min-height: var(--control);
+  min-height: 36px;
   margin: 0 calc(-1 * var(--space-2));
   padding: var(--space-1) var(--space-2);
   border: 0;
-  border-radius: var(--radius-chip);
+  border-radius: var(--radius-control);
   background: none;
   text-align: left;
   cursor: pointer;
@@ -567,25 +545,7 @@ button.entry:hover {
   grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
   gap: var(--space-4);
-  padding: var(--space-2) var(--space-3) calc(var(--space-2) + 8px);
-  background: var(--beam);
-}
-
-.topbar .segments {
-  background: var(--beam);
-}
-
-.stitch {
-  position: absolute;
-  bottom: 4px;
-  left: 0;
-  display: block;
-}
-
-.stitch path {
-  stroke: var(--stitch);
-  stroke-width: 2;
-  stroke-dasharray: 9 4;
+  padding: 10px var(--space-3);
 }
 
 .topbar-side {
@@ -611,16 +571,20 @@ button.entry:hover {
 
 .mark {
   flex: none;
-  width: 24px;
-  height: 24px;
+  width: 32px;
+  height: 32px;
+}
+
+.mark-tile {
+  fill: var(--tile-router);
 }
 
 .mark-warp {
-  fill: var(--indigo);
+  fill: var(--mark-router);
 }
 
 .mark-weft {
-  fill: var(--run);
+  fill: var(--dab-router);
 }
 
 .picker {
@@ -638,16 +602,13 @@ button.entry:hover {
   appearance: none;
   field-sizing: content;
   border: 0;
-  border-radius: var(--radius-chip);
+  border-radius: var(--radius-control);
   background: transparent;
   font-size: var(--text-16);
   font-weight: var(--weight-strong);
+  letter-spacing: var(--tracking-tight);
   text-overflow: ellipsis;
   cursor: pointer;
-}
-
-.picker select:hover {
-  background: var(--surface-hover);
 }
 
 .picker option {
@@ -666,6 +627,12 @@ button.entry:hover {
   color: var(--weld);
 }
 
+/* On the window's own ground these need no box until they are pointed at. */
+.topbar .button-quiet:hover,
+.picker select:hover {
+  background: var(--track);
+}
+
 .lint-error {
   border-color: var(--madder);
   background: var(--madder-soft);
@@ -682,7 +649,7 @@ button.entry:hover {
 /* Names matter more than times when there is little room; the totals stay in the header. */
 @media (max-width: 1199px) {
   .steps button {
-    grid-template-columns: minmax(0, 1fr) 80px;
+    grid-template-columns: 24px minmax(0, 1fr) 80px;
   }
 
   .steps-cost {

@@ -1,9 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-  <style>
-    .warp { fill: #27479e }
-    .weft { fill: #a56a00 }
-    @media (prefers-color-scheme: dark) { .warp { fill: #95b0f8 } .weft { fill: #eeb840 } }
-  </style>
-  <path class="warp" d="M5 2h4v4H5zM5 13h4v9H5zM15 2h4v9h-4zM15 18h4v4h-4z" />
-  <path class="weft" d="M2 7h11v4H2zM20 7h2v4h-2zM2 13h2v4H2zM11 13h11v4H11z" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect width="32" height="32" rx="9.5" fill="#10131b" />
+  <path fill="#ffffff" d="M9.5 6.5h4v4.5h-4zM9.5 16.5h4v9h-4zM18.5 6.5h4v9h-4zM18.5 21h4v4.5h-4z" />
+  <path fill="#ffbe3d" d="M6.5 11.75h10.75v4H6.5zM23.25 11.75h2.25v4h-2.25zM6.5 16.25h2.25v4H6.5zM14.75 16.25H25.5v4H14.75z" />
 </svg>

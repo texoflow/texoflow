@@ -1,14 +1,31 @@
-/* Both fonts are SIL Open Font License files shipped with the Studio (licences: public/licenses/). */
+/* Geist and Geist Mono: SIL Open Font License files shipped with the Studio (licence:
+   public/licenses/Geist-OFL.txt). The second file of each has the less common Latin letters. */
 @font-face {
-  font-family: "Schibsted Grotesk";
-  src: url("./fonts/SchibstedGrotesk-wght.woff2") format("woff2");
-  font-weight: 400 900;
+  font-family: "Geist";
+  src: url("./fonts/Geist-latin.woff2") format("woff2");
+  font-weight: 100 900;
   font-display: block;
 }
 
 @font-face {
-  font-family: "Commit Mono";
-  src: url("./fonts/CommitMono-VF.woff2") format("woff2");
-  font-weight: 200 700;
+  font-family: "Geist";
+  src: url("./fonts/Geist-latin-ext.woff2") format("woff2");
+  font-weight: 100 900;
   font-display: block;
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA, U+1E00-1EFF, U+20A0-20AB, U+20AD-20C0;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  src: url("./fonts/GeistMono-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  src: url("./fonts/GeistMono-latin-ext.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: block;
+  unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA, U+1E00-1EFF, U+20A0-20AB, U+20AD-20C0;
 }

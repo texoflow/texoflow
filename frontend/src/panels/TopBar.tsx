@@ -89,7 +89,7 @@ export function TopBar(props: TopBarProps) {
   const { creating, outdated, onShortcuts } = props;
   const errors = diagnostics?.filter((d) => d.severity === "error").length ?? 0;
   return (
-    <header className="topbar on-beam">
+    <header className="topbar">
       <div className="topbar-side">
         <Mark />
         {/* With no workflow open there is no other name on the bar. */}
@@ -175,13 +175,12 @@ export function TopBar(props: TopBarProps) {
             ) : running ? (
               <LoaderCircle size={ICON} aria-hidden />
             ) : (
-              <Play size={ICON} aria-hidden />
+              <Play size={ICON} className="run-mark" aria-hidden />
             )}
             {onStop ? "Stop" : running ? "Running" : "Run"}
           </Button>
         )}
       </div>
-      <Stitch />
     </header>
   );
 }
@@ -210,21 +209,13 @@ export function ThemeSwitch() {
   );
 }
 
-/** Topstitching along the edge of the beam, as on indigo denim. */
-export function Stitch() {
-  return (
-    <svg className="stitch" aria-hidden width="100%" height="2">
-      <path d="M4 1H10000" />
-    </svg>
-  );
-}
-
-/** Two warp and two weft threads, over and under. */
+/** Two warp and two weft threads, over and under: texo is "I weave". */
 export function Mark() {
   return (
-    <svg className="mark" viewBox="0 0 24 24" aria-hidden>
-      <path className="mark-warp" d="M5 2h4v4H5zM5 13h4v9H5zM15 2h4v9h-4zM15 18h4v4h-4z" />
-      <path className="mark-weft" d="M2 7h11v4H2zM20 7h2v4h-2zM2 13h2v4H2zM11 13h11v4H11z" />
+    <svg className="mark" viewBox="0 0 32 32" aria-hidden>
+      <rect className="mark-tile" width="32" height="32" rx="9.5" />
+      <path className="mark-warp" d="M9.5 6.5h4v4.5h-4zM9.5 16.5h4v9h-4zM18.5 6.5h4v9h-4zM18.5 21h4v4.5h-4z" />
+      <path className="mark-weft" d="M6.5 11.75h10.75v4H6.5zM23.25 11.75h2.25v4h-2.25zM6.5 16.25h2.25v4H6.5zM14.75 16.25H25.5v4H14.75z" />
     </svg>
   );
 }

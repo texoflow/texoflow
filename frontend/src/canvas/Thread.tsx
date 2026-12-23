@@ -1,11 +1,9 @@
-import type { CSSProperties } from "react";
-
 import type { EdgeState, Point } from "../lib/graph";
-import { dye } from "../theme/tokens";
+import { dyed } from "../theme/tokens";
 
 interface ThreadProps {
   path: string;
-  /** Where the thread is tied to the two steps. */
+  /** Where to draw its ports. On the canvas the steps draw them, on top of their border. */
   ends?: Point[];
   color: string | undefined;
   state: EdgeState;
@@ -14,12 +12,11 @@ interface ThreadProps {
 
 /**
  * One thread between two steps, in the colour of the agent it leaves. While the step after it
- * works, a saffron thread travels along it; with reduced motion it simply turns saffron.
+ * works, a bright length travels along it; with reduced motion it simply turns bright.
  */
 export function Thread({ path, ends = [], color, state, selected = false }: ThreadProps) {
   return (
-    <g style={{ "--dye": dye(color) } as CSSProperties}>
-      <path d={path} className="thread-over" />
+    <g style={dyed(color)}>
       <path d={path} className="thread-hit" />
       <path
         d={path}
@@ -27,7 +24,7 @@ export function Thread({ path, ends = [], color, state, selected = false }: Thre
       />
       {state === "live" && <path d={path} className="thread-travel" pathLength={100} />}
       {ends.map(({ x, y }, index) => (
-        <circle key={index} className="thread-knot" cx={x} cy={y} r={5} />
+        <circle key={index} className="thread-port" cx={x} cy={y} r={4.5} />
       ))}
     </g>
   );

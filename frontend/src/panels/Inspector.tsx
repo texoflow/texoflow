@@ -15,9 +15,9 @@ import type {
   Permissions,
 } from "../lib/types";
 import type { Schema } from "../lib/schema";
-import { KindIcon } from "../nodes/KindIcon";
+import { AgentTile, KindIcon } from "../nodes/Tile";
 import { KINDS } from "../nodes/kinds";
-import { Chip, Empty, Fact, Facts, FilePath, ICON, IconButton, Monogram, Notice } from "../ui";
+import { Chip, Empty, Fact, Facts, FilePath, ICON, IconButton, Notice } from "../ui";
 import { type Choices, SchemaForm } from "../ui/SchemaForm";
 import { AgentEditor, EditAgentButton, TryPanel } from "./AgentPanel";
 import { type StepEditing, StepEditor } from "./StepEditor";
@@ -307,9 +307,9 @@ export function StepDetails({ id, node, agents, flow }: StepDetailsProps) {
     <>
       <div className="inspector-head">
         {agent ? (
-          <Monogram name={agent.name} color={agent.color} />
+          <AgentTile agent={agent} size={48} />
         ) : (
-          <KindIcon type={node.type} />
+          <KindIcon type={node.type} size={48} />
         )}
         <div>
           <h3>{titleOf(leaf(id), node, agents)}</h3>
@@ -430,7 +430,7 @@ function AgentDetails({ agent }: { agent: Agent }) {
       ))}
       {spec && (
         <div className="inspector-head">
-          <Monogram name={spec.name} color={spec.color ?? "indigo"} />
+          <AgentTile agent={{ color: "indigo", ...spec }} size={48} />
           <div>
             <h3>{spec.name}</h3>
             <p className="muted">{spec.description}</p>

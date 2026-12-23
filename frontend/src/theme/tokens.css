@@ -5,82 +5,101 @@
 :root {
   color-scheme: light dark;
 
-  /* The loom: bare ground, the cloth woven where the workflow is, and the threads of both.
-     Light is washed celadon cotton; dark is the green-black of an indigo vat. */
-  --ground: light-dark(#d5dfda, #0c171b);
-  --cloth: light-dark(#e1eae5, #122227);
-  --warp: light-dark(#c3d0c9, #1a2a31);
-  --weave: light-dark(#ebf1ee, #172930);
-  --cloth-edge: light-dark(#a9bab2, #35505a);
-
-  /* A step: a label sewn onto the cloth, lighter than what it lies on in both themes. */
-  --label: light-dark(#ffffff, #21353e);
-  --label-quiet: light-dark(#e6eeea, #2c444e);
+  /* The window, and the canvas set into it. Quiet on purpose: the colour is the agents'. */
+  --ground: light-dark(#e8ecf3, #0a0c11);
+  --canvas: light-dark(#f7f9fc, #11141b);
+  --grid: light-dark(#c3ccdb, #2b3342);
 
   /* Surfaces */
-  --surface: light-dark(#ffffff, #18282f);
-  --surface-quiet: light-dark(#f3f7f5, #132127);
-  --surface-hover: light-dark(#e6eeea, #223740);
-  --line: light-dark(#ccd8d2, #2c444e);
-  --line-strong: light-dark(#6b7d76, #708a94);
+  --surface: light-dark(#ffffff, #191d27);
+  --surface-quiet: light-dark(#f3f5fa, #131720);
+  --surface-hover: light-dark(#ebeff6, #262c39);
+  --line: light-dark(#dce2ec, #2a3140);
+  /* Round a button or a switch, and round what is typed in: at least 3:1. */
+  --line-mid: light-dark(#cbd3e1, #3a4458);
+  --line-strong: light-dark(#7b869b, #707b92);
+  /* The groove that a switch or a row of tabs slides in. */
+  --track: light-dark(#dfe4ee, #0f1219);
+  --raised: light-dark(#ffffff, #2d3444);
 
   /* Text */
-  --ink: light-dark(#13211d, #e7efec);
-  --ink-muted: light-dark(#4b5c56, #a0b4b6);
+  --ink: light-dark(#10131b, #eff2f8);
+  --ink-muted: light-dark(#545e72, #a3adc0);
 
-  /* The beam: the bar the threads hang from, dyed deep indigo in both themes. */
-  --beam: light-dark(#182850, #131f42);
-  --beam-surface: light-dark(#23376b, #1d2c57);
-  --beam-hover: light-dark(#2e457f, #283a6c);
-  --beam-line: light-dark(#40578f, #33477a);
-  --beam-line-strong: light-dark(#8496c8, #7c8fc0);
-  --beam-ink: light-dark(#f3f6fb, #e9eefa);
-  --beam-ink-muted: light-dark(#b9c5e2, #b3c0de);
-  --beam-accent: light-dark(#b4c6ff, #a9bdfb);
-  --beam-accent-strong: light-dark(#d3deff, #c6d4ff);
-  --beam-weld: light-dark(#9ad8a0, #8fcb93);
-  --beam-madder: light-dark(#ffb0b3, #f38d92);
-  --beam-madder-soft: light-dark(#5b2a48, #5b2a48);
-  --beam-saffron: light-dark(#f2c14e, #eeb840);
-  /* The topstitching on it, quieter than the saffron that means something is running. */
-  --stitch: light-dark(#d3a340, #a98738);
+  /* Meaning. Indigo is for actions and what is chosen, saffron for what is running. */
+  --indigo: light-dark(#1d4fe0, #8fabff);
+  --indigo-strong: light-dark(#163db3, #b0c4ff);
+  --indigo-soft: light-dark(#e5ecff, #1c2a52);
+  --on-indigo: light-dark(#ffffff, #0b1433);
+  --indigo-mid: light-dark(#86a3f5, #4d69c4);
+  --saffron: light-dark(#b06a00, #ffbe3d);
+  --saffron-text: light-dark(#7f4c00, #ffc95c);
+  --saffron-soft: light-dark(#fff1d2, #3a2c10);
+  --madder: light-dark(#c4263d, #ff8f9b);
+  --madder-soft: light-dark(#ffe7ea, #47202a);
+  --weld: light-dark(#16764a, #6fd6a0);
+  --weld-soft: light-dark(#dcf5e8, #14372a);
 
-  /* Meaning */
-  --indigo: light-dark(#27479e, #95b0f8);
-  --indigo-strong: light-dark(#1c3580, #b0c4fb);
-  --indigo-soft: light-dark(#e0e8f8, #21345a);
-  --on-indigo: light-dark(#ffffff, #0c1a30);
-  --indigo-mid: light-dark(#6f87cd, #6280c4);
-  --saffron: light-dark(#a56a00, #eeb840);
-  /* The thread that a bright length travels along. */
-  --saffron-deep: light-dark(#a56a00, #94701a);
-  --saffron-text: light-dark(#7c5200, #eeb840);
-  --saffron-soft: light-dark(#fbefcf, #3a301a);
-  --madder: light-dark(#b32b3a, #f38d92);
-  --madder-soft: light-dark(#fae4e5, #45282f);
-  --weld: light-dark(#35752f, #8fcb93);
-  --weld-soft: light-dark(#e0f0de, #1c3829);
+  /* The one bright thread: it runs along the connectors and round the agent at work. */
+  --live: light-dark(#ffae1a, #ffbe3d);
+  --live-soft: light-dark(#ffdf9e, #4f3c14);
+  --live-deep: light-dark(#8f5400, #8a5f12);
 
-  /* Run is the one saffron button: it sends the saffron thread through the cloth. */
-  --run: light-dark(#eeb63a, #eeb840);
-  --run-strong: light-dark(#f7c95f, #f7cc68);
-  --on-run: light-dark(#23190a, #23190a);
+  /* Run is the darkest thing on a light screen and the lightest on a dark one. */
+  --run: light-dark(#10131b, #eff2f8);
+  --run-strong: light-dark(#2b3140, #ffffff);
+  --on-run: light-dark(#ffffff, #10131b);
+  --run-mark: light-dark(#ffbe3d, #a86400);
 
-  /* Thread dyes: one per agent colour (spec/agent.py THREAD_COLOURS). Madder, weld and
-     saffron differ from the state colours, so an agent never looks failed, done or running. */
-  --thread-indigo: light-dark(#2f52b8, #8aa8f7);
-  --thread-teal: light-dark(#0b7673, #52c2bb);
-  --thread-plum: light-dark(#86408c, #d29be0);
-  --thread-slate: light-dark(#52667a, #a4b5c4);
-  --thread-madder: light-dark(#ab3868, #ef9cbd);
-  --thread-weld: light-dark(#256e4a, #a5ddbd);
-  --thread-saffron: light-dark(#93521a, #dda673);
-  --thread-moss: light-dark(#64660f, #c5c768);
-  --thread-undyed: light-dark(#6b7d76, #708a94);
+  /* Agent colours (spec/agent.py THREAD_COLOURS): the tile and its thread, the second colour
+     inside its icon, and a wash of it behind the agent's details. */
+  --thread-indigo: light-dark(#3d5cf0, #5f7bff);
+  --thread-teal: light-dark(#07857f, #169a92);
+  --thread-plum: light-dark(#a03cb4, #b65aca);
+  --thread-slate: light-dark(#4b5b76, #67799a);
+  --thread-madder: light-dark(#d4335f, #e4527a);
+  --thread-weld: light-dark(#1b8748, #2c9c5c);
+  --thread-saffron: light-dark(#cf5a08, #dd6d1c);
+  --thread-moss: light-dark(#74760d, #888a1c);
+  --thread-undyed: light-dark(#7b869b, #707b92);
+  --dab-indigo: light-dark(#ffd05c, #ffd05c);
+  --dab-teal: light-dark(#7eeed6, #7eeed6);
+  --dab-plum: light-dark(#ffb3d9, #ffb3d9);
+  --dab-slate: light-dark(#8fd0ff, #8fd0ff);
+  --dab-madder: light-dark(#ffcf8a, #ffcf8a);
+  --dab-weld: light-dark(#d2f47c, #d2f47c);
+  --dab-saffron: light-dark(#ffe07a, #ffe07a);
+  --dab-moss: light-dark(#f6ee7c, #f6ee7c);
+  --dab-undyed: light-dark(#d3dae6, #a3adc0);
+  --wash-indigo: light-dark(#eaeeff, #20294a);
+  --wash-teal: light-dark(#dff6f3, #143532);
+  --wash-plum: light-dark(#f9e9fc, #372040);
+  --wash-slate: light-dark(#e9eef6, #252e3e);
+  --wash-madder: light-dark(#ffe8ee, #40212c);
+  --wash-weld: light-dark(#e1f6e8, #17351f);
+  --wash-saffron: light-dark(#ffeedd, #3d2712);
+  --wash-moss: light-dark(#f3f3d3, #323310);
+  --wash-undyed: light-dark(#f3f5fa, #131720);
+  /* The lines of an icon on a coloured tile. */
+  --on-tile: light-dark(#ffffff, #ffffff);
+
+  /* The other steps: a tile, the lines of its icon and the second colour in it. */
+  --tile-fixed: light-dark(#e9edf5, #2a3140);
+  --mark-fixed: light-dark(#2b3448, #dbe1ec);
+  --dab-fixed: light-dark(#a9c1f5, #5a76bd);
+  --tile-model: light-dark(#dfe8ff, #223163);
+  --mark-model: light-dark(#1d4fe0, #b0c4ff);
+  --dab-model: light-dark(#9dbbff, #4666c9);
+  --tile-person: light-dark(#ffe9b8, #46330c);
+  --mark-person: light-dark(#6b4000, #ffd98a);
+  --dab-person: light-dark(#ffb52e, #a87208);
+  --tile-router: light-dark(#10131b, #eff2f8);
+  --mark-router: light-dark(#ffffff, #10131b);
+  --dab-router: light-dark(#ffbe3d, #ffae1a);
 
   /* Type */
-  --font-ui: "Schibsted Grotesk", system-ui, sans-serif;
-  --font-mono: "Commit Mono", ui-monospace, monospace;
+  --font-ui: "Geist", system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, monospace;
   --text-12: 0.75rem;
   --text-14: 0.875rem;
   --text-16: 1rem;
@@ -88,9 +107,10 @@
   --text-28: 1.75rem;
   --weight-regular: 400;
   --weight-medium: 500;
-  --weight-strong: 650;
+  --weight-strong: 600;
   --leading-tight: 1.25;
-  --leading: 1.45;
+  --leading: 1.5;
+  --tracking-tight: -0.02em;
 
   /* Space */
   --space-1: 4px;
@@ -100,29 +120,36 @@
   --space-5: 24px;
   --space-6: 32px;
   --space-7: 48px;
-  --warp-gap: 24px;
 
-  /* Radius follows hierarchy */
+  /* Radius follows hierarchy: a chip in a card in a panel. Tiles keep their shape at any size. */
   --radius-chip: 6px;
-  --radius-node: 10px;
-  --radius-panel: 14px;
+  --radius-control: 9px;
+  --radius-node: 14px;
+  --radius-panel: 18px;
+  --radius-tile: 30%;
   --radius-round: 999px;
 
   /* Shapes */
-  --stripe: 6px;
   --thread: 2px;
   --control: 32px;
   --control-small: 28px;
-  --shade: light-dark(rgb(12 26 24 / 0.45), rgb(0 0 0 / 0.6));
-  /* Resting on the cloth, and held above it. */
-  --rest: 0 1px 2px light-dark(rgb(19 40 34 / 0.14), rgb(0 0 0 / 0.4));
-  --lift: 0 8px 20px light-dark(rgb(19 40 34 / 0.18), rgb(0 0 0 / 0.5));
+  --shade: light-dark(rgb(16 19 27 / 0.4), rgb(0 0 0 / 0.65));
+  /* Resting on the canvas, and held above it. */
+  --rest:
+    0 1px 2px light-dark(rgb(22 34 66 / 0.08), rgb(0 0 0 / 0.4)),
+    0 6px 16px light-dark(rgb(22 34 66 / 0.06), rgb(0 0 0 / 0.25));
+  --lift:
+    0 2px 6px light-dark(rgb(22 34 66 / 0.1), rgb(0 0 0 / 0.5)),
+    0 16px 36px light-dark(rgb(22 34 66 / 0.16), rgb(0 0 0 / 0.5));
 
   /* Motion */
   --quick: 120ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
-  /* One length of the saffron thread passing along a live edge. */
+  /* One length of the bright thread passing along a live connector, or round a tile. */
   --travel: 900ms;
+  --orbit: 1800ms;
+  /* One move of an icon while its step works. */
+  --work: 1200ms;
 }
 
 [data-theme="light"] {
@@ -133,28 +160,10 @@
   color-scheme: dark;
 }
 
-/* On the beam the same controls use the beam's colours. */
-.on-beam {
-  --surface: var(--beam-surface);
-  --surface-quiet: var(--beam-surface);
-  --surface-hover: var(--beam-hover);
-  --line: var(--beam-line);
-  --line-strong: var(--beam-line-strong);
-  --ink: var(--beam-ink);
-  --ink-muted: var(--beam-ink-muted);
-  --indigo: var(--beam-accent);
-  --indigo-strong: var(--beam-accent-strong);
-  --on-indigo: var(--beam);
-  --weld: var(--beam-weld);
-  --madder: var(--beam-madder);
-  --madder-soft: var(--beam-madder-soft);
-  --saffron-text: var(--beam-saffron);
-  color: var(--ink);
-}
-
 @media (prefers-reduced-motion: reduce) {
   :root {
     --quick: 0ms;
     --travel: 0ms;
+    --orbit: 0ms;
   }
 }

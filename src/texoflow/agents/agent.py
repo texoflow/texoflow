@@ -66,6 +66,7 @@ class Agent:
         output_schema: Mapping[str, Any] | None = None,
         limits: Mapping[str, Any] | None = None,
         color: str = "indigo",
+        icon: str | None = None,
         project: Project | None = None,
         provider: Provider | None = None,
         providers: Mapping[str, Provider] | None = None,
@@ -83,6 +84,7 @@ class Agent:
             "input_schema": dict(input_schema) if input_schema is not None else None,
             "output_schema": dict(output_schema) if output_schema is not None else None,
             "color": color,
+            "icon": icon,
         }
         if limits is not None:
             data["limits"] = dict(limits)

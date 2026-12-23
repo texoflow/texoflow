@@ -1,7 +1,7 @@
 /** Forms generated from the JSON Schema of flow and agent files. */
 
 import { Plus, Trash2 } from "lucide-react";
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 
 import { readable } from "../lib/graph";
 import {
@@ -14,6 +14,9 @@ import {
   unwrap,
 } from "../lib/schema";
 import type { FieldSpec, Json } from "../lib/types";
+import { AGENT_GLYPHS, glyphOf } from "../nodes/glyphs";
+import { AgentTile } from "../nodes/Tile";
+import { THREADS } from "../theme/tokens";
 import { Button, Field, ICON, IconButton, Select } from "./index";
 
 export interface Choices {
@@ -70,6 +73,7 @@ export function SchemaForm(props: SchemaFormProps) {
       }}
       choices={choices}
       about={about?.[key]}
+      among={value}
     />
   );
   const main = keys.filter((key) => !more?.has(key));
@@ -96,6 +100,8 @@ interface SettingProps {
   onChange: (next: Json | undefined) => void;
   choices: Choices;
   about?: About | undefined;
+  /** The settings this one is among. */
+  among: Values;
 }
 
 const CHOICE_LISTS: Record<string, keyof Choices> = {
@@ -120,6 +126,10 @@ function Setting(props: SettingProps) {
     case "model":
       return <ChoiceSetting {...shared} options={choices.models} />;
     case "choice":
+      // Only agents have these two, and they are chosen by eye.
+      if (name === "color" || name === "icon") {
+        return <LookSetting {...shared} />;
+      }
       return <ChoiceSetting {...shared} options={(schema.enum ?? []).map(String)} />;
     case "number":
       return <NumberSetting {...shared} />;
@@ -226,6 +236,59 @@ function ChoiceSetting(props: ControlProps & { options: string[] }) {
         </Select>
       )}
     </Field>
+  );
+}
+
+/** What an agent looks like: its colour, or the icon on it. Every choice shows the result. */
+function LookSetting({ name, value, onChange, label, hint, among }: ControlProps) {
+  const id = useId();
+  const words = (key: string) => (typeof among[key] === "string" ? among[key] : "");
+  const own = { name: words("name"), description: words("description") };
+  const color = words("color") || "indigo";
+  const icon = words("icon") || undefined;
+  const chosen = typeof value === "string" ? value : "";
+  const option = (key: string, title: string, tile: ReactNode) => (
+    <label key={key} className="look" title={title}>
+      <input
+        type="radio"
+        name={id}
+        checked={chosen === key || (name === "color" && chosen === "" && key === "indigo")}
+        onChange={() => {
+          onChange(key === "" || key === "indigo" ? undefined : key);
+        }}
+      />
+      {tile}
+      <span className="hidden-text">{title}</span>
+    </label>
+  );
+  return (
+    <fieldset className="field" aria-describedby={hint ? `${id}-hint` : undefined}>
+      <legend className="field-label">{label}</legend>
+      {hint && (
+        <span className="field-hint" id={`${id}-hint`}>
+          {hint}
+        </span>
+      )}
+      <div className="looks">
+        {name === "color"
+          ? THREADS.map((thread) =>
+              option(thread, readable(thread), <AgentTile agent={{ ...own, icon, color: thread }} size={24} />),
+            )
+          : [
+              option(
+                "",
+                `Fits its name (${glyphOf(own)})`,
+                <span className="look-usual">
+                  <AgentTile agent={{ ...own, color }} />
+                  Fits its name
+                </span>,
+              ),
+              ...AGENT_GLYPHS.map((glyph) =>
+                option(glyph, readable(glyph), <AgentTile agent={{ ...own, icon: glyph, color }} />),
+              ),
+            ]}
+      </div>
+    </fieldset>
   );
 }
 

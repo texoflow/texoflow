@@ -1,34 +1,287 @@
-/* A step on the canvas: a label sewn onto the cloth. Selection is a ring in the action colour. */
-.step {
-  /* Chips, discs and hovered buttons stand out from the label they lie on. */
-  --surface-hover: var(--label-quiet);
+/* ------------------------------------------------------------------ tiles */
+/* An agent's or a step's icon. Everything inside scales with the tile. */
+.tile {
+  --tile-size: 32px;
+  --mark: var(--mark-fixed);
 
   position: relative;
-  overflow: hidden;
-  border: 1px solid var(--line-strong);
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: var(--tile-size);
+  height: var(--tile-size);
+  border-radius: var(--radius-tile);
+  background: var(--tile-fixed);
+  color: var(--mark);
+}
+
+.tile-24 {
+  --tile-size: 24px;
+}
+
+.tile-40 {
+  --tile-size: 40px;
+}
+
+.tile-48 {
+  --tile-size: 48px;
+}
+
+.tile-agent {
+  --mark: var(--on-tile);
+
+  background: var(--dye);
+}
+
+.tile-fixed {
+  --dab: var(--dab-fixed);
+}
+
+.tile-model {
+  --mark: var(--mark-model);
+  --dab: var(--dab-model);
+
+  background: var(--tile-model);
+}
+
+.tile-person {
+  --mark: var(--mark-person);
+  --dab: var(--dab-person);
+
+  background: var(--tile-person);
+}
+
+/* A step that picks agents: solid, like an agent, but in nobody's colour. */
+.tile-solid {
+  --mark: var(--mark-router);
+  --dab: var(--dab-router);
+
+  background: var(--tile-router);
+}
+
+.glyph {
+  width: 66%;
+  height: 66%;
+  overflow: visible;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* At 24 px a finer line would blur away. */
+.tile-24 > .glyph {
+  width: 70%;
+  height: 70%;
+  stroke-width: 2;
+}
+
+/* The second colour lies a little off the line, as if printed after it. */
+.dab {
+  fill: var(--dab);
+  stroke: none;
+  transform: translate(1px, 1px);
+}
+
+.tile-agent .dab {
+  opacity: 0.95;
+}
+
+/* ------------------------------------------------------ an agent at work */
+/* The only movement in the Studio besides the thread itself, and only while work is going on. */
+.orbit {
+  position: absolute;
+  inset: -5px;
+  fill: none;
+}
+
+.orbit-track {
+  stroke: var(--live);
+  stroke-width: 5;
+  opacity: 0.28;
+}
+
+.orbit-thread {
+  stroke: var(--live);
+  stroke-width: 6;
+  stroke-linecap: round;
+  stroke-dasharray: 30 70;
+  animation: orbit var(--orbit) linear infinite;
+}
+
+@keyframes orbit {
+  to {
+    stroke-dashoffset: -100;
+  }
+}
+
+.tile-working .move {
+  animation: var(--work) var(--ease) infinite alternate;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.tile-working .move-sweep {
+  animation-name: sweep;
+}
+
+.tile-working .move-write {
+  animation-name: write;
+}
+
+.tile-working .move-turn {
+  animation-name: turn;
+}
+
+.tile-working .move-rock {
+  animation-name: rock;
+}
+
+.tile-working .move-nod,
+.tile-working .move-wind {
+  animation-name: nod;
+}
+
+.tile-working .move-rise {
+  animation-name: rise;
+  transform-origin: bottom;
+}
+
+.tile-working .move-narrow {
+  animation-name: narrow;
+}
+
+.tile-working .move-blink {
+  animation-name: blink;
+}
+
+@keyframes sweep {
+  0% {
+    transform: translate(-1.5px, 1px);
+  }
+
+  50% {
+    transform: translate(1px, -1.5px);
+  }
+
+  100% {
+    transform: translate(2px, 1.5px);
+  }
+}
+
+@keyframes write {
+  from {
+    transform: translateX(-1px);
+  }
+
+  to {
+    transform: translateX(3px);
+  }
+}
+
+@keyframes turn {
+  from {
+    transform: rotate(-40deg);
+  }
+
+  to {
+    transform: rotate(80deg);
+  }
+}
+
+@keyframes rock {
+  from {
+    transform: rotate(-9deg);
+  }
+
+  to {
+    transform: rotate(9deg);
+  }
+}
+
+@keyframes nod {
+  from {
+    transform: translateY(1px);
+  }
+
+  to {
+    transform: translateY(-1.5px);
+  }
+}
+
+@keyframes rise {
+  from {
+    transform: scaleY(0.45);
+  }
+
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes narrow {
+  from {
+    transform: scaleX(1);
+  }
+
+  to {
+    transform: scaleX(0.1);
+  }
+}
+
+@keyframes blink {
+  0%,
+  45% {
+    opacity: 1;
+  }
+
+  60%,
+  100% {
+    opacity: 0.15;
+  }
+}
+
+/* Nothing moves; the ring round the tile is whole and says the same. */
+@media (prefers-reduced-motion: reduce) {
+  .orbit-thread {
+    stroke-dasharray: none;
+    animation: none;
+  }
+
+  .tile-working .move {
+    animation: none;
+  }
+}
+
+/* ------------------------------------------------------------------ steps */
+.step {
+  position: relative;
+  border: 1px solid var(--line);
   border-radius: var(--radius-node);
-  background: var(--label);
+  background: var(--surface);
   box-shadow: var(--rest);
   text-align: left;
 }
 
 .step-related {
   border-color: var(--indigo);
-  box-shadow:
-    0 0 0 1px var(--indigo),
-    var(--rest);
 }
 
 .step-selected {
   border-color: var(--indigo);
   box-shadow:
     0 0 0 1px var(--indigo),
+    0 0 0 5px var(--indigo-soft),
     var(--lift);
 }
 
+/* Lit from its edge: a bright band, with a darker line that can be seen on any background. */
 .step-running {
   border-color: var(--saffron);
-  box-shadow: 0 0 0 1px var(--saffron);
+  box-shadow:
+    0 0 0 4px var(--live-soft),
+    var(--lift);
 }
 
 .step-failed {
@@ -38,18 +291,47 @@
     var(--rest);
 }
 
+.step-selected.step-running {
+  box-shadow:
+    0 0 0 3px var(--live-soft),
+    0 0 0 5px var(--indigo),
+    var(--lift);
+}
+
 .step-selected.step-failed {
   box-shadow:
     0 0 0 1px var(--madder),
-    0 0 0 3px var(--indigo);
+    0 0 0 4px var(--indigo),
+    var(--lift);
 }
 
 .step-title {
   overflow: hidden;
   font-weight: var(--weight-strong);
   line-height: var(--leading-tight);
+  letter-spacing: -0.01em;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Cards: agents, routers and approvals. */
+.card {
+  display: flex;
+  flex-direction: column;
+  width: 216px;
+  height: 140px;
+  padding: var(--space-3) var(--space-3) 0;
+}
+
+.step-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.step-head > .step-title {
+  flex: 1;
 }
 
 /* A card has room for a name on two lines. */
@@ -60,171 +342,103 @@
   white-space: normal;
 }
 
-.step-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.card > .step-head {
-  min-height: 32px;
-}
-
-.step-head > .step-title {
-  flex: 1;
-}
-
-/* See KindIcon: more dye, more left to a model. */
-.disc {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-round);
-}
-
-.disc-agent {
-  background: var(--indigo);
-  color: var(--on-indigo);
-}
-
-.disc-model {
-  background: var(--indigo-soft);
-  color: var(--indigo);
-}
-
-.disc-fixed {
-  background: var(--surface-hover);
-  color: var(--ink-muted);
-}
-
-.disc-person {
-  background: var(--saffron-soft);
-  color: var(--saffron-text);
-}
-
-/* Cards: agents and routers (selvedge stripe), approvals (dashed). */
-.card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  width: 216px;
-  height: 128px;
-  padding: var(--space-3) var(--space-3) var(--space-3) calc(var(--space-3) + var(--stripe));
-}
-
 .card-about {
   display: -webkit-box;
+  margin-top: var(--space-2);
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   color: var(--ink-muted);
   font-size: var(--text-12);
+  line-height: 1.4;
 }
 
-/* The woven edge of the label: one block of colour per agent, with a running stitch. */
-.selvedge {
-  position: absolute;
-  inset: 0 auto 0 0;
-  display: flex;
-  flex-direction: column;
-  width: var(--stripe);
-}
-
-.selvedge > span {
-  flex: 1;
-  background: var(--dye);
-}
-
-.selvedge::after {
-  position: absolute;
-  inset: 3px auto 3px calc(var(--stripe) / 2 - 1px);
-  border-left: 2px dashed var(--surface);
-  opacity: 0.65;
-  content: "";
-}
-
-/* A person's checkpoint stays dashed in every state; the colour and a word show the state. */
-.approval {
-  padding-left: var(--space-3);
-  border-width: 1.5px;
-  border-style: dashed;
-}
-
-.approval.step-running {
-  border-width: 2px;
-  background: var(--saffron-soft);
-  box-shadow: none;
-}
-
-.approval.step-running .disc,
-.approval.step-running .chip {
-  background: var(--label);
-}
-
-.step-selected.step-running {
-  box-shadow:
-    0 0 0 1px var(--saffron),
-    0 0 0 3px var(--indigo);
-}
-
-/* What the step uses, and how it is doing. */
+/* What the step uses, and how it is doing, on a wash of its own colour. */
 .step-foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  min-height: 20px;
-  margin-top: auto;
-}
-
-/* Agents a router can pick share one line; long names shorten. */
-.step-foot > .chips {
-  flex-wrap: nowrap;
-  min-width: 0;
-}
-
-.step-foot .chip {
-  min-width: 0;
+  gap: var(--space-3);
+  height: 32px;
+  margin: auto calc(-1 * var(--space-3)) 0;
+  padding: 0 var(--space-3);
+  border-bottom-left-radius: calc(var(--radius-node) - 1px);
+  border-bottom-right-radius: calc(var(--radius-node) - 1px);
+  background: var(--wash, var(--surface-quiet));
 }
 
 .step-foot > .status {
   flex: none;
+  margin-left: auto;
 }
 
-.dot {
+.detail {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--ink);
+  font-size: var(--text-12);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.detail > svg {
   flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: var(--radius-round);
-  background: var(--dye);
+  color: var(--ink-muted);
 }
 
-.pill-kind > .dot {
-  display: inline-block;
-  margin-right: var(--space-1);
+.detail-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-/* Pills: everything that is not an agent or a person. */
-.pill {
+/* The agents a router chooses from stand together. */
+.team {
+  display: flex;
+}
+
+.team > .tile {
+  box-shadow: 0 0 0 2px var(--surface-quiet);
+}
+
+.team > .tile + .tile {
+  margin-left: -5px;
+}
+
+/* A person's checkpoint: dashed in every state; the colour and a word show the state. */
+.approval {
+  --wash: var(--saffron-soft);
+
+  border-style: dashed;
+  border-color: var(--line-strong);
+}
+
+.approval.step-running {
+  border-color: var(--saffron);
+}
+
+.approval.step-selected {
+  border-color: var(--indigo);
+}
+
+/* Small cards: one plain step. */
+.small-card {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 10px;
   width: 168px;
-  height: 48px;
-  padding: 0 var(--space-3) 0 7px;
-  border-radius: var(--radius-round);
+  height: 56px;
+  padding: 0 var(--space-2) 0 7px;
 }
 
-.pill-text {
+.small-text {
+  display: grid;
+  gap: 1px;
   flex: 1;
   min-width: 0;
 }
 
-.pill-kind {
-  display: block;
+.small-kind {
   overflow: hidden;
   color: var(--ink-muted);
   font-size: var(--text-12);
@@ -233,11 +447,6 @@
   white-space: nowrap;
 }
 
-.pill-text > .step-title {
-  display: block;
-}
-
-.pill-text > .status {
-  display: flex;
+.small-text > .status {
   line-height: var(--leading-tight);
 }

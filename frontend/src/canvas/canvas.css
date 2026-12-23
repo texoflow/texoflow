@@ -32,11 +32,7 @@
   outline-offset: 3px;
 }
 
-.canvas .react-flow__node:has(.pill):focus-visible {
-  border-radius: var(--radius-round);
-}
-
-/* Threads join the steps directly. While editing, a knot shows where a thread can be pulled. */
+/* Threads join the steps directly. While editing, a port shows where a thread can be pulled. */
 .canvas .react-flow__handle {
   width: 1px;
   min-width: 0;
@@ -48,11 +44,11 @@
 }
 
 .canvas-editable .react-flow__handle.connectable {
-  /* Above the card, which is drawn after it: a thread must be able to land on the knot. */
+  /* Above the card, which is drawn after it: a thread must be able to land on the port. */
   z-index: 1;
 }
 
-/* The handle itself is a point on the step's border, where threads are tied; this is the part
+/* The handle itself is a point on the step's border, where threads are joined; this is the part
    that can be seen and pressed. */
 .canvas-editable .react-flow__handle.connectable::before {
   position: absolute;
@@ -111,7 +107,7 @@
   stroke-width: 16;
 }
 
-/* The thread that Delete would remove lies in an indigo band. */
+/* The thread that Delete would remove lies in a blue band. */
 .canvas .react-flow__edge:focus-visible .thread-hit,
 .canvas .react-flow__edge.selected .thread-hit {
   stroke: var(--indigo);
@@ -129,124 +125,137 @@
   stroke-dasharray: 4 5;
 }
 
-.warp {
+.grid {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
 
-.warp-thread {
-  stroke: var(--warp);
+.grid-dot {
+  fill: var(--grid);
 }
 
-.cloth {
-  fill: var(--cloth);
-}
-
-/* A workflow as a swatch of cloth (Sketch.tsx). */
+/* A template's workflow in small (Sketch.tsx), on its own piece of canvas. */
 .sketch {
   display: block;
   flex: none;
   max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-node);
+  background: var(--canvas);
 }
 
-.sketch-cloth {
-  fill: var(--cloth);
+.sketch-tile {
+  color: var(--mark);
 }
 
-/* Each step stands clear of the threads and of the patch it lies on. */
+/* Each tile stands clear of the threads and of the one it lies on. */
+.sketch-tile > rect {
+  stroke: var(--canvas);
+  stroke-width: 2;
+}
+
 .sketch-agent {
-  fill: var(--dye);
-  stroke: var(--weave);
-  stroke-width: 1.5;
-}
+  --mark: var(--on-tile);
 
-.sketch-stitch {
-  stroke: var(--surface);
-  stroke-width: 1.5;
-  stroke-dasharray: 2 2;
-  opacity: 0.65;
+  fill: var(--dye);
 }
 
 .sketch-fixed {
-  fill: var(--label);
-  stroke: var(--thread-undyed);
-  stroke-width: 1.5;
+  --mark: var(--mark-fixed);
+  --dab: var(--dab-fixed);
+
+  fill: var(--tile-fixed);
 }
 
 .sketch-model {
-  fill: var(--indigo-soft);
-  stroke: var(--indigo);
-  stroke-width: 1.5;
+  --mark: var(--mark-model);
+  --dab: var(--dab-model);
+
+  fill: var(--tile-model);
 }
 
 .sketch-person {
-  fill: var(--saffron-soft);
-  stroke: var(--saffron);
-  stroke-width: 1.5;
-  stroke-dasharray: 3 2;
+  --mark: var(--mark-person);
+  --dab: var(--dab-person);
+
+  fill: var(--tile-person);
 }
 
-.weave {
-  fill: none;
-  stroke: var(--weave);
-}
+.sketch-solid {
+  --mark: var(--mark-router);
+  --dab: var(--dab-router);
 
-.cloth-edge {
-  fill: none;
-  stroke: var(--cloth-edge);
-}
-
-/* The woven edge: where the weft turns back. */
-.cloth-selvedge {
-  stroke: var(--cloth-edge);
-  stroke-width: 3;
-  stroke-dasharray: 3 3;
+  fill: var(--tile-router);
 }
 
 .thread {
   fill: none;
-  stroke: var(--dye);
+  stroke: var(--dye, var(--thread-undyed));
   stroke-width: var(--thread);
+  stroke-linejoin: round;
 }
 
-/* A gap in the cloth's colour beside each thread, so one that crosses another passes over it. */
-.thread-over {
-  fill: none;
-  stroke: var(--weave);
-  stroke-width: 8;
+/* Where a thread is plugged into a step: on the step's border, half in and half out. */
+.port {
+  position: absolute;
+  top: 50%;
+  width: 11px;
+  height: 11px;
+  margin: -5.5px;
+  border: 2.5px solid var(--dye);
+  border-radius: var(--radius-round);
+  background: var(--surface);
+  pointer-events: none;
 }
 
-/* Tied off where it meets a step. */
-.thread-knot {
-  fill: var(--dye);
-  stroke: var(--surface);
-  stroke-width: 1.5;
+.port-in {
+  left: 0;
 }
 
-.thread-waiting ~ .thread-knot {
+.port-out {
+  left: 100%;
+}
+
+.port-waiting {
+  border-color: var(--thread-undyed);
+}
+
+.port-live {
+  border-color: var(--live-deep);
+  background: var(--live);
+}
+
+.thread-port {
   fill: var(--surface);
-  stroke: var(--thread-undyed);
-}
-
-.thread-live ~ .thread-knot {
-  fill: var(--saffron);
+  stroke: var(--dye);
+  stroke-width: 2.5;
 }
 
 .thread-waiting {
   stroke: var(--thread-undyed);
-  stroke-dasharray: 4 5;
+  stroke-dasharray: 3 5;
+  stroke-linecap: round;
+}
+
+.thread-waiting ~ .thread-port {
+  stroke: var(--thread-undyed);
+  stroke-width: 2;
 }
 
 .thread-live {
-  stroke: var(--saffron-deep);
+  stroke: var(--live-deep);
   stroke-width: 5;
 }
 
-/* The signature moment: a length of bright saffron passing along a darker thread. */
+.thread-live ~ .thread-port {
+  stroke: var(--live-deep);
+}
+
+/* The signature moment: a bright length passing along a darker thread. */
 .thread-travel {
   fill: none;
-  stroke: var(--run);
+  stroke: var(--live);
   stroke-width: 3;
   stroke-linecap: round;
   stroke-dasharray: 30 70;
@@ -277,15 +286,16 @@
   z-index: 5;
   display: flex;
   align-items: center;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-node);
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius-control) + 4px);
   background: var(--surface);
   box-shadow: var(--rest);
 }
 
 .canvas-controls .button {
   border: 0;
-  border-radius: calc(var(--radius-node) - 1px);
   background: transparent;
 }
 
@@ -295,7 +305,7 @@
 
 /* As wide as "100%", so the buttons stay put while zooming. */
 .canvas-zoom {
-  min-width: 56px;
+  min-width: 52px;
   padding: 0;
   font-variant-numeric: tabular-nums;
 }

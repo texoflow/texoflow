@@ -7,8 +7,8 @@ import { plural } from "../lib/format";
 import { readable } from "../lib/graph";
 import type { Agent, NodeType, Template } from "../lib/types";
 import { FAMILIES, type Family, KIND_LIST } from "../nodes/kinds";
-import { KindIcon } from "../nodes/KindIcon";
-import { Button, Chip, Empty, ICON, IconButton, Monogram, SearchField, Tabs } from "../ui";
+import { AgentTile, KindIcon } from "../nodes/Tile";
+import { Button, Chip, Empty, ICON, IconButton, SearchField, Tabs } from "../ui";
 
 type Tab = "agents" | "steps" | "templates";
 const TABS: { value: Tab; label: string }[] = [
@@ -152,7 +152,7 @@ interface AgentEntryProps {
 }
 
 function AgentEntry({ agent: { id, spec }, selected, draggable, onSelect }: AgentEntryProps) {
-  const color = spec ? (spec.color ?? "indigo") : undefined;
+  const face = spec ? { color: "indigo", ...spec } : { name: readable(id) };
   const tools = spec?.tools?.length ?? 0;
   return (
     <button
@@ -163,7 +163,7 @@ function AgentEntry({ agent: { id, spec }, selected, draggable, onSelect }: Agen
       draggable={draggable}
       onDragStart={draggable ? carry({ agent: id }) : undefined}
     >
-      <Monogram name={spec?.name ?? readable(id)} color={color} />
+      <AgentTile agent={face} size={40} />
       <span className="entry-title">{spec?.name ?? readable(id)}</span>
       <span className="entry-about">
         {spec?.description ?? "This file has a problem. Select it to see what."}
@@ -197,7 +197,7 @@ function StepKinds({ editing }: { editing: LibraryEditing | null }) {
               draggable={draggable}
               onDragStart={draggable ? carry({ kind: type }) : undefined}
             >
-              <KindIcon type={type} />
+              <KindIcon type={type} size={40} />
               <span className="entry-title">{kind.label}</span>
               {addable ? (
                 <IconButton

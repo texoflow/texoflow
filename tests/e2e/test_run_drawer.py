@@ -13,20 +13,28 @@ from tests.e2e.test_screens import ANSWERS, start_run
 
 
 @pytest.mark.parametrize(
-    ("motion", "animation"), [("no-preference", "thread-travel"), ("reduce", "none")]
+    ("motion", "names"),
+    [("no-preference", ["thread-travel", "orbit", "rise"]), ("reduce", ["none"] * 3)],
 )
 def test_the_live_thread_follows_the_motion_setting(
-    open_studio: Open, studio_root: Path, motion: Any, animation: str
+    open_studio: Open, studio_root: Path, motion: Any, names: list[str]
 ) -> None:
     provider = PacedProvider(ANSWERS)
     provider.hold_at = 1  # the market researcher keeps working until the test ends
     page = open_studio(studio_root, provider, path="/?flow=weekly_brief")
     page.emulate_media(reduced_motion=motion)
     start_run(page)
-    expect(step(page, "Market researcher, Agent, running")).to_be_visible()
-    travel = page.locator(".thread-travel").first
-    expect(travel).to_be_attached()
-    assert travel.evaluate("p => getComputedStyle(p).animationName") == animation
+    working = step(page, "Market researcher, Agent, running")
+    expect(working).to_be_visible()
+    # The thread goes on around the agent's tile, and its icon does the agent's work.
+    moving = [
+        page.locator(".thread-travel").first,
+        working.locator(".orbit-thread"),
+        working.locator(".move-rise"),
+    ]
+    for part, name in zip(moving, names, strict=True):
+        expect(part).to_be_attached()
+        assert part.evaluate("part => getComputedStyle(part).animationName") == name
 
 
 def test_unsaved_changes_are_saved_before_a_run(open_studio: Open, studio_root: Path) -> None:

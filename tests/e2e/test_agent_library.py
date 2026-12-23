@@ -41,6 +41,28 @@ def test_editing_a_shared_agent_asks_first(open_studio: Open, studio_root: Path)
     assert load_agent(path).model.task == "Write the brief in five lines."
 
 
+def test_an_agents_look_is_chosen_by_eye(open_studio: Open, studio_root: Path) -> None:
+    page = open_studio(studio_root, path="/?flow=weekly_brief")
+    library(page).get_by_role("button", name=re.compile("^Brief writer")).click()
+    page.get_by_role("button", name="Edit agent").click()
+    form = page.get_by_role("form", name="Edit Brief writer")
+    icons = form.get_by_role("group", name="Icon")
+    # Without a choice the icon follows the name.
+    expect(icons.get_by_role("radio", name="Fits its name (pen)")).to_be_checked()
+
+    icons.get_by_title("Megaphone").click()
+    expect(icons.get_by_role("radio", name="Megaphone")).to_be_checked()
+    colours = form.get_by_role("group", name="Colour")
+    expect(colours.get_by_role("radio", name="Plum")).to_be_checked()
+    colours.get_by_role("radio", name="Plum").press("ArrowRight")
+    expect(colours.get_by_role("radio", name="Slate")).to_be_checked()
+    form.get_by_role("button", name="Save agent").click()
+    form.get_by_role("button", name="Save in 1 workflow").click()
+    expect(form).to_have_count(0)
+    agent = load_agent(studio_root / "agents" / "brief_writer.agent.yaml").model
+    assert (agent.icon, agent.color) == ("megaphone", "slate")
+
+
 def test_draft_from_description_fills_the_form(open_studio: Open, studio_root: Path) -> None:
     draft = {
         "name": "Price watcher",

@@ -2,17 +2,18 @@ import "../canvas/canvas.css";
 import "../panels/panels.css";
 import "./styleguide.css";
 
-import { Cpu, Play, Plus, Save, Settings } from "lucide-react";
+import { Cpu, Play, Plus, Settings } from "lucide-react";
 import { type CSSProperties, useState } from "react";
 
+import { Grid } from "../canvas/Grid";
 import { Thread } from "../canvas/Thread";
-import { Warp } from "../canvas/Warp";
 import type { EdgeState } from "../lib/graph";
 import type { Agent, AgentSpec, NodeSpec, RunStatus, StepStatus } from "../lib/types";
-import { KindIcon } from "../nodes/KindIcon";
-import { FAMILIES, KINDS } from "../nodes/kinds";
+import { AGENT_GLYPHS } from "../nodes/glyphs";
+import { KIND_LIST } from "../nodes/kinds";
 import { StepCard } from "../nodes/StepCard";
-import { Mark, Stitch, ThemeSwitch } from "../panels/TopBar";
+import { AgentTile, KindIcon } from "../nodes/Tile";
+import { Mark, ThemeSwitch } from "../panels/TopBar";
 import { THREADS } from "../theme/tokens";
 import {
   Button,
@@ -23,7 +24,6 @@ import {
   Field,
   ICON,
   IconButton,
-  Monogram,
   Notice,
   SearchField,
   Segments,
@@ -34,15 +34,15 @@ import {
 
 const COLOURS = [
   "ground",
-  "warp",
-  "cloth",
-  "weave",
-  "label",
-  "label-quiet",
+  "canvas",
+  "grid",
+  "track",
   "surface",
   "surface-quiet",
   "surface-hover",
+  "raised",
   "line",
+  "line-mid",
   "line-strong",
   "ink",
   "ink-muted",
@@ -58,9 +58,8 @@ const COLOURS = [
   "weld",
   "weld-soft",
   "run",
-  "beam",
-  "beam-surface",
-  "beam-accent",
+  "live",
+  "live-deep",
 ];
 const SIZES = ["28", "20", "16", "14", "12"];
 const STEP_STATES: StepStatus[] = [
@@ -103,12 +102,18 @@ const NODES: [string, NodeSpec, StepStatus | undefined][] = [
   ["billing", { type: "agent", agent: "billing" }, "running"],
   ["approve", { type: "human_approval", message: "Send this reply?" }, "pending"],
   ["classify", { type: "llm", model: "fast" }, undefined],
-  ["improve", { type: "loop", max_rounds: 3 }, "completed"],
+  [
+    "improve",
+    {
+      type: "loop",
+      max_rounds: 3,
+      nodes: { tech: { type: "agent", agent: "tech" }, billing: { type: "agent", agent: "billing" } },
+    },
+    undefined,
+  ],
+  ["merge", { type: "merge" }, "completed"],
   ["look_up", { type: "tool", tool: "tools.stock:look_up" }, undefined],
 ];
-
-/** Two warp threads around the steps, in the style guide's own bit of cloth. */
-const SWATCH = { x: 24, y: 24, width: 504, height: 480 };
 
 /** Every base component in light and dark, side by side. */
 export function Styleguide() {
@@ -144,18 +149,47 @@ function Foundations({ theme }: { theme: "light" | "dark" }) {
         </div>
       </section>
       <section>
-        <h2>Thread colours</h2>
-        <div className="swatches">
-          {[...THREADS, "undyed"].map((name) => (
-            <Swatch key={name} name={`thread-${name}`} />
+        <h2>Agents and steps</h2>
+        <div className="guide-surface">
+        <p className="muted">One icon for each kind of work, in any of eight colour pairs.</p>
+        <div className="guide-row">
+          {AGENT_GLYPHS.map((icon, index) => (
+            <span key={icon} className="guide-tile">
+              <AgentTile
+                agent={{ name: icon, icon, color: THREADS[index % THREADS.length] }}
+                size={48}
+              />
+              {icon}
+            </span>
           ))}
+        </div>
+        <h3>At work</h3>
+        <div className="guide-row">
+          {THREADS.map((color, index) => (
+            <AgentTile
+              key={color}
+              agent={{ name: color, icon: AGENT_GLYPHS[index * 3] ?? "spool", color }}
+              size={40}
+              working
+            />
+          ))}
+        </div>
+        <h3>Other steps</h3>
+        <div className="guide-row">
+          {KIND_LIST.filter(([type]) => type !== "agent").map(([type, { label }]) => (
+            <span key={type} className="guide-tile">
+              <KindIcon type={type} size={48} />
+              {label}
+            </span>
+          ))}
+        </div>
         </div>
       </section>
       <section>
         <h2>Type</h2>
         {SIZES.map((size) => (
           <p key={size} style={{ fontSize: `var(--text-${size})` }}>
-            Threads become cloth, {size} px
+            Threads become workflows, {size} px
           </p>
         ))}
         <p className="guide-row">
@@ -177,30 +211,10 @@ function Controls({ theme }: { theme: "light" | "dark" }) {
   return (
     <>
       <section>
-        <h2>The beam</h2>
-        <div className="guide-beam on-beam">
-          <Mark />
-          <span className="wordmark">Texo Flow</span>
-          <Button disabled>
-            <Save size={ICON} aria-hidden />
-            Saved
-          </Button>
-          <Button kind="primary">
-            <Save size={ICON} aria-hidden />
-            Save
-          </Button>
-          <Button kind="run">
-            <Play size={ICON} aria-hidden />
-            Run
-          </Button>
-          <Stitch />
-        </div>
-      </section>
-      <section>
         <h2>Buttons and switches</h2>
         <div className="guide-row">
           <Button kind="run">
-            <Play size={ICON} aria-hidden />
+            <Play size={ICON} className="run-mark" aria-hidden />
             Run
           </Button>
           <Button kind="primary">Approve</Button>
@@ -303,7 +317,7 @@ function Pieces() {
   return (
     <>
       <section>
-        <h2>Statuses, chips and monograms</h2>
+        <h2>Statuses and chips</h2>
         <div className="guide-surface">
           <div className="guide-row">
             {[...STEP_STATES, ...RUN_STATES, "error" as const, "warning" as const].map((status) => (
@@ -312,17 +326,7 @@ function Pieces() {
           </div>
           <div className="guide-row">
             <Chip icon={<Cpu size={12} aria-hidden />}>fast</Chip>
-            {THREADS.map((name) => (
-              <Monogram key={name} name={name} color={name} />
-            ))}
-          </div>
-          <div className="guide-row">
-            {(["tool", "llm", "agent", "human_approval"] as const).map((type) => (
-              <span key={type} className="guide-row">
-                <KindIcon type={type} />
-                {FAMILIES[KINDS[type].family].label}
-              </span>
-            ))}
+            <Chip icon={<Cpu size={12} aria-hidden />}>smart</Chip>
           </div>
         </div>
       </section>
@@ -336,9 +340,9 @@ function Pieces() {
         />
       </section>
       <section>
-        <h2>Steps on the cloth</h2>
-        <div className="guide-loom">
-          <Warp cloth={SWATCH} />
+        <h2>Steps on the canvas</h2>
+        <div className="guide-canvas">
+          <Grid />
           {NODES.map(([id, node, status]) => (
             <StepCard
               key={id}
@@ -358,7 +362,7 @@ function Pieces() {
           {THREAD_STATES.map(([state, words], index) => (
             <g key={state} transform={`translate(0 ${String(index * 32 + 6)})`}>
               <Thread
-                path="M8 4C90 4 90 20 172 20"
+                path="M8 4H78a8 8 0 0 1 8 8a8 8 0 0 0 8 8H172"
                 ends={[
                   { x: 8, y: 4 },
                   { x: 172, y: 20 },

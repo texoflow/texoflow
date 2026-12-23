@@ -1,4 +1,4 @@
-import { CARD, GAP, PILL, WARP_GAP } from "../theme/tokens";
+import { CARD, GAP, GRID, PILL } from "../theme/tokens";
 import { insideOf } from "./scope";
 import type {
   Agent,
@@ -45,6 +45,7 @@ export function agentOf(node: NodeSpec, agents: Agents) {
       description: spec?.description ?? "This agent is not in the library.",
       model: spec?.model,
       tools: node.tools === undefined ? (spec?.tools ?? []) : names(node.tools),
+      icon: spec?.icon,
       color: colourOf(value, agents),
     };
   }
@@ -54,6 +55,7 @@ export function agentOf(node: NodeSpec, agents: Agents) {
     description: text(inline.description),
     model: text(inline.model),
     tools: names(node.tools ?? inline.tools),
+    icon: text(inline.icon),
     color: colourOf(value, agents),
   };
 }
@@ -83,12 +85,21 @@ export function dyesOf(node: NodeSpec, agents: Dyes): (string | undefined)[] {
   return node.type === "router" ? names(node.agents).map((id) => colourOf(id, agents)) : [];
 }
 
-/** The colours of the agents at work inside a loop or a "for each", however deep. */
-export function dyesInside(node: NodeSpec, agents: Dyes): (string | undefined)[] {
-  return Object.values(insideOf(node)?.nodes ?? {}).flatMap((step) => [
-    ...dyesOf(step, agents),
-    ...dyesInside(step, agents),
-  ]);
+/** The colour of the threads that leave a step: its agent's, or none when it could be several. */
+export function threadOf(node: NodeSpec | undefined, agents: Dyes): string | undefined {
+  const [first, ...others] = node ? dyesOf(node, agents) : [];
+  return others.every((color) => color === first) ? first : undefined;
+}
+
+/** The agents a step works with: its own, those it picks from, or those inside it, however deep. */
+export function teamOf(node: NodeSpec, agents: Agents): ReturnType<typeof agentOf>[] {
+  if (node.type === "agent") {
+    return [agentOf(node, agents)];
+  }
+  if (node.type === "router") {
+    return names(node.agents).map((agent) => agentOf({ type: "agent", agent }, agents));
+  }
+  return Object.values(insideOf(node)?.nodes ?? {}).flatMap((step) => teamOf(step, agents));
 }
 
 /** Step ids in an order where every step comes after the ones it waits for. */
@@ -123,7 +134,7 @@ function depths(nodes: Record<string, NodeSpec>, edges: Edge[]): Map<string, num
 }
 
 export function sizeOf(node: NodeSpec): { width: number; height: number } {
-  return ["agent", "router", "human_approval"].includes(node.type) ? CARD : PILL;
+  return ["agent", "router", "human_approval", "loop", "map"].includes(node.type) ? CARD : PILL;
 }
 
 export interface Point {
@@ -131,14 +142,11 @@ export interface Point {
   y: number;
 }
 
-/** A piece of cloth on the loom, in canvas coordinates. */
-export type Piece = Point & { width: number; height: number };
+/** An area of the canvas. */
+export type Area = Point & { width: number; height: number };
 
-/**
- * The cloth under the steps. It reaches one warp thread past them on the left and right and two
- * above and below, and ends on a thread.
- */
-export function clothOf(spec: FlowSpec, placed: Map<string, Point>): Piece | null {
+/** The area the steps take up. */
+export function areaOf(spec: FlowSpec, placed: Map<string, Point>): Area | null {
   const steps = [...placed].map(([id, at]) => ({
     ...at,
     ...sizeOf(spec.nodes[id] ?? { type: "input" }),
@@ -146,37 +154,36 @@ export function clothOf(spec: FlowSpec, placed: Map<string, Point>): Piece | nul
   if (steps.length === 0) {
     return null;
   }
-  const down = (value: number, past: number) => (Math.floor(value / WARP_GAP) - past) * WARP_GAP;
-  const up = (value: number, past: number) => (Math.ceil(value / WARP_GAP) + past) * WARP_GAP;
-  const x = down(Math.min(...steps.map((step) => step.x)), 1);
-  const y = down(Math.min(...steps.map((step) => step.y)), 2);
+  const x = Math.min(...steps.map((step) => step.x));
+  const y = Math.min(...steps.map((step) => step.y));
   return {
     x,
     y,
-    width: up(Math.max(...steps.map((step) => step.x + step.width)), 1) - x,
-    height: up(Math.max(...steps.map((step) => step.y + step.height)), 2) - y,
+    width: Math.max(...steps.map((step) => step.x + step.width)) - x,
+    height: Math.max(...steps.map((step) => step.y + step.height)) - y,
   };
 }
 
 /** Below this, 14 px text on a step is too small to read. */
 const READABLE = 0.82;
-const EDGE = 12;
+/** Room kept between the steps and the edge of the canvas. */
+const EDGE = 24;
 
-/** Where to look: the whole cloth if it stays readable, otherwise from its first edge on. */
+/** Where to look: every step if they stay readable, otherwise from the first one on. */
 export function frame(
   spec: FlowSpec,
   placed: Map<string, Point>,
   screen: { width: number; height: number },
   whole: boolean,
 ): Point & { zoom: number } {
-  const cloth = clothOf(spec, placed) ?? { x: 0, y: 0, width: 1, height: 1 };
-  const { width, height } = cloth;
+  const area = areaOf(spec, placed) ?? { x: 0, y: 0, width: 1, height: 1 };
+  const { width, height } = area;
   const fit = Math.min((screen.width - 2 * EDGE) / width, (screen.height - 2 * EDGE) / height, 1);
   const zoom = Math.max(fit, whole ? 0.25 : READABLE);
   const centred = (room: number, size: number) => Math.max(EDGE, (room - size * zoom) / 2);
   return {
-    x: centred(screen.width, width) - cloth.x * zoom,
-    y: centred(screen.height, height) - cloth.y * zoom,
+    x: centred(screen.width, width) - area.x * zoom,
+    y: centred(screen.height, height) - area.y * zoom,
     zoom,
   };
 }
@@ -219,7 +226,7 @@ export function place(spec: FlowSpec, saved: Record<string, Point>): Map<string,
       placed.set(id, saved[id] ?? { x, y });
       y += (sizes[row]?.height ?? 0) + GAP.y;
     });
-    x += Math.ceil((width + GAP.x) / WARP_GAP) * WARP_GAP;
+    x += Math.ceil((width + GAP.x) / GRID) * GRID;
   }
   return placed;
 }
@@ -299,7 +306,7 @@ export function edgeState(source: StepStatus, target: StepStatus): EdgeState {
   return target === "waiting" || target === "unreached" ? "waiting" : "done";
 }
 
-/** Move `at` right, along the warp, until a card of `size` there touches no placed step. */
+/** Move `at` right, along the grid, until a card of `size` there touches no placed step. */
 export function clearOf(
   placed: Map<string, Point>,
   spec: FlowSpec,
@@ -319,7 +326,7 @@ export function clearOf(
   let x = at.x;
   for (let hit = near(x); hit; hit = near(x)) {
     const box = sizeOf(spec.nodes[hit[0]] ?? { type: "input" });
-    x = Math.ceil((hit[1].x + box.width + GAP.x) / WARP_GAP) * WARP_GAP;
+    x = Math.ceil((hit[1].x + box.width + GAP.x) / GRID) * GRID;
   }
   return { x, y: at.y };
 }

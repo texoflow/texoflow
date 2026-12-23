@@ -5,6 +5,7 @@ import { dollars, plural, seconds, shown, textOf, visible } from "../lib/format"
 import { type Agents, inOrder, readable, stepStatus, titleOf } from "../lib/graph";
 import type { FlowSpec, Json, Pending, Run, RunStatus } from "../lib/types";
 import type { RunState } from "../lib/useRun";
+import { StepMark } from "../nodes/StepCard";
 import { Button, ICON, IconButton, Notice, Problem, Status } from "../ui";
 import { InputForm } from "./InputForm";
 
@@ -111,6 +112,7 @@ function Steps({ spec, agents, run, step, onStep }: StepsProps) {
     <ol className="steps">
       {inOrder(spec.nodes, spec.edges).map((id) => {
         const result = run.nodes[id];
+        const node = spec.nodes[id];
         return (
           <li key={id}>
             <button
@@ -120,6 +122,7 @@ function Steps({ spec, agents, run, step, onStep }: StepsProps) {
                 onStep(id);
               }}
             >
+              {node && <StepMark node={node} agents={agents} size={24} />}
               <span>{nameOf(id, spec, agents)}</span>
               <span className="steps-cost mono">
                 {result?.status === "completed" && (

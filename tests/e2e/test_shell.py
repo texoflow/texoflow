@@ -202,14 +202,14 @@ def test_a_run_can_be_stopped(open_studio: Open, studio_root: Path) -> None:
     expect(canvas_step(page, "Approve, Approval, not run")).to_be_visible()
 
 
-# Every step of a drawing lies inside its swatch.
-OUTSIDE = """(swatches) => swatches.filter((svg) => {
-  const cloth = svg.getBoundingClientRect();
-  const steps = [...svg.querySelectorAll('circle, rect:not(pattern *)')];
+# Every step of a picture lies inside its frame.
+OUTSIDE = """(pictures) => pictures.filter((svg) => {
+  const frame = svg.getBoundingClientRect();
+  const steps = [...svg.querySelectorAll('.sketch-tile > rect')];
   return steps.length === 0 || steps.some((step) => {
     const box = step.getBoundingClientRect();
-    return box.left < cloth.left + 3 || box.right > cloth.right - 3
-      || box.top < cloth.top + 3 || box.bottom > cloth.bottom - 3;
+    return box.left < frame.left + 3 || box.right > frame.right - 3
+      || box.top < frame.top + 3 || box.bottom > frame.bottom - 3;
   });
 }).length"""
 

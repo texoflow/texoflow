@@ -55,32 +55,32 @@
   gap: var(--space-3);
 }
 
-.guide-beam {
-  position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3) var(--space-4);
-  background: var(--beam);
+.guide-side h3 {
+  font-size: var(--text-14);
 }
 
-.guide-beam > .wordmark {
-  flex: 1;
-  font-weight: var(--weight-strong);
+.guide-tile {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-1);
+  width: 72px;
+  color: var(--ink-muted);
+  font-size: var(--text-12);
+  text-align: center;
 }
 
-/* Steps as they lie on the canvas: 48 px in from the edge, a warp thread between them. */
-.guide-loom {
+.guide-canvas {
   position: relative;
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
+  align-items: flex-start;
   gap: var(--space-5);
-  max-width: 552px;
-  min-height: 528px;
-  padding: var(--space-7);
+  padding: var(--space-5);
   overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--canvas);
 }
 
 .guide-surface {
@@ -124,7 +124,11 @@
 
 .guide-threads {
   width: 100%;
-  height: 132px;
+  height: 148px;
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-node);
+  background: var(--canvas);
 }
 
 .guide-threads text {

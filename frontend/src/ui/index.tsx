@@ -27,7 +27,6 @@ import {
 
 import type { ApiError } from "../lib/api";
 import type { StepStatus } from "../lib/types";
-import { dye } from "../theme/tokens";
 
 export const ICON = 16;
 
@@ -267,21 +266,6 @@ export function Status({ value, word }: { value: keyof typeof STATUSES; word?: s
   );
 }
 
-/** Two letters on the agent's thread colour. The name is always next to it. */
-export function Monogram({ name, color }: { name: string; color: string | undefined }) {
-  const words = name.split(/\s+/).filter(Boolean);
-  const letters = words.length > 1 ? words.slice(0, 2).map((w) => w.charAt(0)) : [name.slice(0, 2)];
-  return (
-    <span
-      className="monogram"
-      aria-hidden
-      style={{ "--dye": color ? dye(color) : "var(--ink-muted)" } as React.CSSProperties}
-    >
-      {letters.map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join("")}
-    </span>
-  );
-}
-
 // ------------------------------------------------------------------ messages
 
 interface NoticeProps {
@@ -323,7 +307,7 @@ export function Empty({ children, action }: { children: ReactNode; action?: Reac
   );
 }
 
-/** A project file. Long paths wrap after a slash, never inside a name. */
+/** A project file. Long paths wrap after a slash, or before the ending, never inside a name. */
 export function FilePath({ path, line = null }: { path: string; line?: number | null }) {
   return (
     <span className="mono">
@@ -334,7 +318,12 @@ export function FilePath({ path, line = null }: { path: string; line?: number | 
               /<wbr />
             </>
           )}
-          {part}
+          {part.split(/(?=\.\w+\.yaml$)/).map((piece, at) => (
+            <Fragment key={at}>
+              {at > 0 && <wbr />}
+              {piece}
+            </Fragment>
+          ))}
         </Fragment>
       ))}
       {line !== null && (

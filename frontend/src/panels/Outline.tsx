@@ -6,7 +6,6 @@ import type { Stock } from "../lib/edit";
 import {
   agentOf,
   type Agents,
-  dyesOf,
   inOrder,
   readable,
   type Severity,
@@ -15,7 +14,7 @@ import {
 } from "../lib/graph";
 import { insideOf, pathOf } from "../lib/scope";
 import type { FlowSpec, NodeSpec, Run } from "../lib/types";
-import { detail, Selvedge, StepMark } from "../nodes/StepCard";
+import { detail, StepMark } from "../nodes/StepCard";
 import { ICON, Status } from "../ui";
 import { AddStep } from "./AddStep";
 
@@ -144,7 +143,6 @@ function Row(props: StepsProps & { id: string; node: NodeSpec; number: string })
           open ? "row-open" : "",
         ].join(" ")}
       >
-        <Selvedge dyes={dyesOf(node, agents)} />
         <button
           type="button"
           className="row-head"
@@ -155,7 +153,7 @@ function Row(props: StepsProps & { id: string; node: NodeSpec; number: string })
           }}
         >
           <span className="row-number">{number}</span>
-          <StepMark id={id} node={node} agents={agents} />
+          <StepMark node={node} agents={agents} />
           <span>
             <span className="row-title">{title}</span>
             <span className="entry-about">

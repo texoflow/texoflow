@@ -1,3 +1,5 @@
+import type { CSSProperties } from "react";
+
 /** Token names that TypeScript code needs. The values live in tokens.css. */
 
 export const THREADS = [
@@ -11,17 +13,27 @@ export const THREADS = [
   "moss",
 ] as const;
 
-export type Thread = (typeof THREADS)[number];
-
-/** The colour of a thread that belongs to no agent. */
-export const UNDYED = "var(--thread-undyed)";
-
-export function dye(thread: string | undefined): string {
-  return THREADS.some((t) => t === thread) ? `var(--thread-${thread ?? ""})` : UNDYED;
+/** The colour as the tokens name it; "undyed" when it belongs to no agent. */
+function named(thread: string | undefined): string {
+  return THREADS.find((known) => known === thread) ?? "undyed";
 }
 
-/** Canvas geometry in pixels. Positions snap to the warp lines. */
-export const WARP_GAP = 24;
-export const CARD = { width: 216, height: 128 } as const;
-export const PILL = { width: 168, height: 48 } as const;
+export function dye(thread: string | undefined): string {
+  return `var(--thread-${named(thread)})`;
+}
+
+/** An agent's three colours, for everything drawn inside the element that gets this style. */
+export function dyed(thread: string | undefined): CSSProperties {
+  const name = named(thread);
+  return {
+    "--dye": `var(--thread-${name})`,
+    "--dab": `var(--dab-${name})`,
+    "--wash": `var(--wash-${name})`,
+  } as CSSProperties;
+}
+
+/** Canvas geometry in pixels. Positions snap to the grid. */
+export const GRID = 24;
+export const CARD = { width: 216, height: 140 } as const;
+export const PILL = { width: 168, height: 56 } as const;
 export const GAP = { x: 48, y: 24 } as const;

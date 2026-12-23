@@ -4,7 +4,7 @@ import "./canvas.css";
 import {
   type Edge as FlowEdge,
   type EdgeProps,
-  getBezierPath,
+  getSmoothStepPath,
   Handle,
   type Node,
   type NodeProps,
@@ -28,15 +28,14 @@ import {
 import { plainRefusal } from "../lib/edit";
 import {
   type Agents,
-  clothOf,
-  dyesOf,
+  type Area,
+  areaOf,
   type EdgeState,
   edgeState,
   frame,
   inOrder,
   names,
   neighbour,
-  type Piece,
   place,
   type Point,
   type Severity,
@@ -44,15 +43,16 @@ import {
   slide,
   stepProblems,
   stepStatus,
+  threadOf,
   titleOf,
 } from "../lib/graph";
 import type { Flow, FlowSpec, NodeSpec, Run, StepStatus } from "../lib/types";
 import { KINDS } from "../nodes/kinds";
-import { WARP_GAP } from "../theme/tokens";
 import { StepCard } from "../nodes/StepCard";
+import { dyed, GRID } from "../theme/tokens";
 import { ICON, IconButton, statusWord } from "../ui";
+import { Grid } from "./Grid";
 import { Thread } from "./Thread";
-import { Warp } from "./Warp";
 
 type StepNode = Node<
   {
@@ -63,10 +63,16 @@ type StepNode = Node<
     chosen: boolean;
     related: boolean;
     editable: boolean;
+    /** Where threads are plugged in, in the colour and state of the first one. */
+    ports: { into: Joined | undefined; out: Joined | undefined };
   },
   "step"
 >;
-type ThreadEdge = FlowEdge<{ color: string | undefined; state: EdgeState }, "thread">;
+interface Joined {
+  color: string | undefined;
+  state: EdgeState;
+}
+type ThreadEdge = FlowEdge<Joined & Record<string, unknown>, "thread">;
 
 const NODE_TYPES = { step: Step };
 const EDGE_TYPES = { thread: ThreadLine };
@@ -86,6 +92,17 @@ function handlesOf(node: NodeSpec) {
     { type: "target" as const, position: Position.Left, x: 0, y, width: 1, height: 1 },
     { type: "source" as const, position: Position.Right, x: width - 1, y, width: 1, height: 1 },
   ];
+}
+
+/** How a port looks: like the thread that is live, or else like all of its threads. */
+function plugged(threads: ThreadEdge[]): Joined | undefined {
+  const joined = threads.flatMap(({ data }) => (data ? [data] : []));
+  const [first] = joined;
+  const alike = joined.every(({ color }) => color === first?.color);
+  return (
+    joined.find(({ state }) => state === "live") ??
+    (first && { ...first, color: alike ? first.color : undefined })
+  );
 }
 
 /** Changes the person makes on the canvas. Without them the canvas only shows the workflow. */
@@ -126,16 +143,16 @@ const ARROWS: Partial<Record<string, Point>> = {
   ArrowRight: { x: 1, y: 0 },
 };
 
-/** The workflow as cloth: steps joined by threads over the warp lines. */
+/** The workflow: steps joined by threads, over a grid they snap to. */
 export function Canvas(props: CanvasProps) {
   return (
     <ReactFlowProvider>
-      <Cloth {...props} />
+      <Board {...props} />
     </ReactFlowProvider>
   );
 }
 
-function Cloth({ flow, spec, agents, run, selected, agent, onSelect, onOpen, editing }: CanvasProps) {
+function Board({ flow, spec, agents, run, selected, agent, onSelect, onOpen, editing }: CanvasProps) {
   const saved = flow.layout.positions;
   const placed = useMemo(() => place(spec, saved), [spec, saved]);
   /** The thread chosen with a click or Enter, so Delete can remove it. */
@@ -145,6 +162,27 @@ function Cloth({ flow, spec, agents, run, selected, agent, onSelect, onOpen, edi
   const { screenToFlowPosition } = useReactFlow();
   const editable = editing !== null;
 
+  const edges: ThreadEdge[] = (spec.edges ?? []).map(([source, target]) => {
+    const from = spec.nodes[source];
+    const to = spec.nodes[target];
+    return {
+      id: `${source}-${target}`,
+      type: "thread",
+      source,
+      target,
+      focusable: editable,
+      selectable: editable,
+      deletable: editable,
+      selected: editable && thread === `${source}-${target}`,
+      ...(from && to
+        ? { ariaLabel: `Thread from ${titleOf(source, from, agents)} to ${titleOf(target, to, agents)}` }
+        : {}),
+      data: {
+        color: threadOf(from, agents),
+        state: run ? edgeState(stepStatus(source, run), stepStatus(target, run)) : "still",
+      },
+    };
+  });
   // In running order, which is also the order Tab goes through them.
   const nodes: StepNode[] = inOrder(spec.nodes, spec.edges).map((id) => {
     const node = spec.nodes[id] ?? { type: "input" };
@@ -167,32 +205,16 @@ function Cloth({ flow, spec, agents, run, selected, agent, onSelect, onOpen, edi
         chosen: id === selected,
         related: agent !== null && (node.agent === agent || names(node.agents).includes(agent)),
         editable,
+        // A live thread first: that is where the work is.
+        ports: {
+          into: plugged(edges.filter((edge) => edge.target === id)),
+          out: plugged(edges.filter((edge) => edge.source === id)),
+        },
       },
       selected: id === selected,
       ...sizeOf(node),
       handles: handlesOf(node),
       ariaLabel: name.filter(Boolean).join(", "),
-    };
-  });
-  const edges: ThreadEdge[] = (spec.edges ?? []).map(([source, target]) => {
-    const from = spec.nodes[source];
-    const to = spec.nodes[target];
-    return {
-      id: `${source}-${target}`,
-      type: "thread",
-      source,
-      target,
-      focusable: editable,
-      selectable: editable,
-      deletable: editable,
-      selected: editable && thread === `${source}-${target}`,
-      ...(from && to
-        ? { ariaLabel: `Thread from ${titleOf(source, from, agents)} to ${titleOf(target, to, agents)}` }
-        : {}),
-      data: {
-        color: from ? dyesOf(from, agents)[0] : undefined,
-        state: run ? edgeState(stepStatus(source, run), stepStatus(target, run)) : "still",
-      },
     };
   });
 
@@ -218,7 +240,7 @@ function Cloth({ flow, spec, agents, run, selected, agent, onSelect, onOpen, edi
       } else if (event.shiftKey) {
         const at = placed.get(id);
         if (at && editing) {
-          editing.onMove(id, { x: at.x + by.x * WARP_GAP, y: at.y + by.y * WARP_GAP });
+          editing.onMove(id, { x: at.x + by.x * GRID, y: at.y + by.y * GRID });
         }
       } else {
         const next = neighbour(spec, placed, id, by);
@@ -275,8 +297,6 @@ function Cloth({ flow, spec, agents, run, selected, agent, onSelect, onOpen, edi
     const dropped = JSON.parse(raw) as Dropped;
     editing.onDrop(dropped, screenToFlowPosition({ x: event.clientX, y: event.clientY }));
   };
-
-  const cloth = clothOf(spec, placed);
 
   return (
     <div
@@ -348,11 +368,11 @@ function Cloth({ flow, spec, agents, run, selected, agent, onSelect, onOpen, edi
           onSelect(null);
         }}
       >
-        <MovingWarp cloth={cloth} />
+        <MovingGrid />
       </ReactFlow>
       <Controls onWhole={showAll} onZoom={keep} />
       {editing && Object.values(spec.nodes).every((node) => node.type === "input") && (
-        <Hint cloth={cloth} />
+        <Hint area={areaOf(spec, placed)} />
       )}
     </div>
   );
@@ -453,6 +473,8 @@ function Step({ id, data }: NodeProps<StepNode>) {
         selected={data.chosen}
         related={data.related}
       />
+      <Port side="in" joined={data.ports.into} />
+      <Port side="out" joined={data.ports.out} />
       <Handle
         type="source"
         position={Position.Right}
@@ -462,15 +484,23 @@ function Step({ id, data }: NodeProps<StepNode>) {
   );
 }
 
+function Port({ side, joined }: { side: "in" | "out"; joined: Joined | undefined }) {
+  return (
+    joined && (
+      <span
+        className={`port port-${side} port-${joined.state}`}
+        style={dyed(joined.color)}
+        aria-hidden
+      />
+    )
+  );
+}
+
 function ThreadLine(props: EdgeProps<ThreadEdge>) {
-  const [path] = getBezierPath(props);
+  const [path] = getSmoothStepPath({ ...props, borderRadius: 14, offset: 16 });
   return (
     <Thread
       path={path}
-      ends={[
-        { x: props.sourceX, y: props.sourceY },
-        { x: props.targetX, y: props.targetY },
-      ]}
       color={props.data?.color}
       state={props.data?.state ?? "still"}
       selected={props.selected ?? false}
@@ -478,18 +508,17 @@ function ThreadLine(props: EdgeProps<ThreadEdge>) {
   );
 }
 
-/** The loom moves and scales with the canvas. */
-function MovingWarp({ cloth }: { cloth: Piece | null }) {
+function MovingGrid() {
   const { x, y, zoom } = useViewport();
-  return <Warp x={x} y={y} zoom={zoom} cloth={cloth} />;
+  return <Grid x={x} y={y} zoom={zoom} />;
 }
 
-/** What to do on a new workflow, just below its cloth at any zoom. */
-function Hint({ cloth }: { cloth: Piece | null }) {
+/** What to do on a new workflow, just below its first step at any zoom. */
+function Hint({ area }: { area: Area | null }) {
   const { x, y, zoom } = useViewport();
-  const under = cloth && {
-    left: x + (cloth.x + cloth.width / 2) * zoom,
-    top: y + (cloth.y + cloth.height) * zoom,
+  const under = area && {
+    left: x + (area.x + area.width / 2) * zoom,
+    top: y + (area.y + area.height) * zoom,
   };
   return (
     <p className="canvas-hint" style={under ?? undefined}>

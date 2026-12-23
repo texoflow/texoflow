@@ -6,10 +6,11 @@ files are not opened (Texo Flow keeps keys in the OS keychain), but their presen
 
 from __future__ import annotations
 
+import codecs
 import os
 import sys
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from texoflow.cli import output as out
@@ -57,39 +58,68 @@ def _is_env_file(name: str) -> bool:
     return lower.startswith(".env") or lower.endswith(".env")
 
 
-def _files(root: Path) -> Iterator[Path]:
+@dataclass
+class Scan:
+    """What a look through the project found, and what it could not look at."""
+
+    leaks: list[Leak] = field(default_factory=list)
+    env_files: list[str] = field(default_factory=list)
+    """Found, not opened."""
+    skipped: list[str] = field(default_factory=list)
+    """Files too large to read, or that could not be opened."""
+    cut_short: bool = False
+    """The project has more than ``MAX_FILES`` files; the rest were not read."""
+
+
+def _files(root: Path, found: Scan) -> Iterator[Path]:
     count = 0
     for folder, dirs, names in os.walk(root, followlinks=False):
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.endswith(".egg-info"))
         for name in sorted(names):
             count += 1
             if count > MAX_FILES:
+                found.cut_short = True
                 return
             yield Path(folder) / name
 
 
-def scan(root: Path) -> tuple[list[Leak], list[str]]:
-    """Leaked keys under ``root``, and the .env files found (not opened)."""
-    leaks: list[Leak] = []
-    env_files: list[str] = []
-    for path in _files(root):
+def _decode(data: bytes) -> str | None:
+    """The text in ``data``; None for a binary file.
+
+    Windows PowerShell writes UTF-16 for ``>`` and ``Out-File``, which is full of zero bytes.
+    """
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return data.decode("utf-16", errors="replace")
+    if b"\x00" in data[:_SNIFF_BYTES]:
+        return None
+    return data.decode("utf-8", errors="replace")
+
+
+def scan(root: Path) -> Scan:
+    """Look for leaked keys in the text files under ``root``."""
+    found = Scan()
+    for path in _files(root, found):
         relative = path.relative_to(root).as_posix()
         if _is_env_file(path.name):
-            env_files.append(relative)
+            found.env_files.append(relative)
             continue
         try:
-            if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
+            if path.is_symlink() or not path.is_file():
                 continue
-            data = path.read_bytes()
+            with path.open("rb") as file:
+                data = file.read(MAX_FILE_BYTES + 1)
         except OSError:
+            found.skipped.append(relative)
             continue
-        if b"\x00" in data[:_SNIFF_BYTES]:
-            continue  # binary
-        text = data.decode("utf-8", errors="replace")
+        text = _decode(data)
+        if text is None:
+            continue
+        if len(data) > MAX_FILE_BYTES:
+            found.skipped.append(relative)
         for number, line in enumerate(text.splitlines(), start=1):
             for match in key_matches(line):
-                leaks.append(Leak(relative, number, key_kind(match)))
-    return leaks, env_files
+                found.leaks.append(Leak(relative, number, key_kind(match)))
+    return found
 
 
 def doctor(path: Path | None) -> int:
@@ -118,14 +148,16 @@ def doctor(path: Path | None) -> int:
         problems += _check_keys(project)
         problems += _check_flows(project, flow_files(project))
         _check_gitignore(project.root)
-    leaks, env_files = scan(root)
-    for env in env_files:
+    found = scan(root)
+    leaks = found.leaks
+    for env in found.env_files:
         out.status(
             "note",
             "warning",
             f"{escape(env)} exists. Texo Flow never reads it; keep keys in the OS keychain "
             "(texo secrets set <name>) and keep .env files out of git.",
         )
+    _say_unread(found)
     if leaks:
         problems += len(leaks)
         for leak in leaks:
@@ -139,13 +171,36 @@ def doctor(path: Path | None) -> int:
             "be in git history), then store a new one with: texo secrets set <name>"
         )
     else:
-        out.status("ok", "ok", f"no API keys found in {escape(root.name or root.as_posix())}")
+        where = escape(root.name or root.as_posix())
+        whole = not (found.skipped or found.cut_short)
+        said = f"no API keys found in {where}" if whole else "no API keys in the files it read"
+        out.status("ok" if whole else "note", "ok" if whole else "warning", said)
     out.say()
     if problems:
         out.status("failed", "error", f"{problems} problem{'s' if problems != 1 else ''} found")
         return EXIT_PROBLEMS
     out.status("ok", "ok", "everything looks right")
     return EXIT_OK
+
+
+def _say_unread(found: Scan) -> None:
+    """Name what was not read, so that "no keys found" never claims too much."""
+    if found.skipped:
+        names = ", ".join(escape(n) for n in found.skipped[:5])
+        more = f" and {len(found.skipped) - 5} more" if len(found.skipped) > 5 else ""
+        out.status(
+            "note",
+            "warning",
+            f"not read to the end (over {MAX_FILE_BYTES // 1_000_000} MB, or could not be "
+            f"opened): {names}{more}",
+        )
+    if found.cut_short:
+        out.status(
+            "note",
+            "warning",
+            f"only the first {MAX_FILES:,} files were read; run texo doctor <folder> on parts "
+            "of the project",
+        )
 
 
 def _check_keys(project: Project) -> int:
@@ -217,4 +272,4 @@ def _check_gitignore(root: Path) -> None:
         )
 
 
-__all__ = ["Leak", "doctor", "scan"]
+__all__ = ["Leak", "Scan", "doctor", "scan"]

@@ -5,7 +5,8 @@ import { type ApiError, asApiError, post, put } from "../lib/api";
 import { plural, price, seconds } from "../lib/format";
 import { readable } from "../lib/graph";
 import type { Schema } from "../lib/schema";
-import type { Agent, AgentDraft, Json, Trial } from "../lib/types";
+import type { Agent, AgentDraft, Json } from "../lib/types";
+import type { Trials } from "../lib/useTrial";
 import { AgentTile } from "../nodes/Tile";
 import { Button, Field, ICON, Notice, Problem } from "../ui";
 import { type Choices, SchemaForm } from "../ui/SchemaForm";
@@ -250,19 +251,18 @@ function DraftFromDescription({ onDraft }: { onDraft: (draft: AgentDraft["draft"
 }
 
 /** "Try it": one test input to the saved agent, and what came back. */
-export function TryPanel({ agent }: { agent: Agent }) {
+export function TryPanel({ agent, trials }: { agent: Agent; trials: Trials }) {
   const fields = Object.entries(agent.spec?.input_schema ?? {});
-  const [text, setText] = useState("");
-  const [values, setValues] = useState<Record<string, string>>({});
-  const [working, setWorking] = useState(false);
-  const [answer, setAnswer] = useState<Trial | null>(null);
+  const { text, values, working, answer, revision, problem } = trials.of(agent.id);
   const shown = useRef<HTMLDivElement>(null);
+  const seen = useRef(answer);
   useEffect(() => {
-    if (answer) {
+    // Only a new answer: one kept from before must not move the panel when it opens.
+    if (answer && answer !== seen.current) {
       shown.current?.scrollIntoView({ block: "nearest" });
     }
+    seen.current = answer;
   }, [answer]);
-  const [problem, setProblem] = useState<ApiError | null>(null);
   const heading = useId();
 
   const input = (): Json => {
@@ -295,7 +295,7 @@ export function TryPanel({ agent }: { agent: Agent }) {
               rows={3}
               value={text}
               onChange={(event) => {
-                setText(event.target.value);
+                trials.type(agent.id, { text: event.target.value });
               }}
             />
           )}
@@ -309,7 +309,7 @@ export function TryPanel({ agent }: { agent: Agent }) {
                 className="input"
                 value={values[key] ?? ""}
                 onChange={(event) => {
-                  setValues({ ...values, [key]: event.target.value });
+                  trials.type(agent.id, { values: { ...values, [key]: event.target.value } });
                 }}
               />
             )}
@@ -320,18 +320,7 @@ export function TryPanel({ agent }: { agent: Agent }) {
         <Button
           disabled={working}
           onClick={() => {
-            setWorking(true);
-            setProblem(null);
-            post<Trial>(`agents/${encodeURIComponent(agent.id)}/try`, { input: input() }).then(
-              (trial) => {
-                setAnswer(trial);
-                setWorking(false);
-              },
-              (error: unknown) => {
-                setProblem(asApiError(error));
-                setWorking(false);
-              },
-            );
+            trials.send(agent.id, agent.revision, input());
           }}
         >
           {working ? (
@@ -361,6 +350,9 @@ export function TryPanel({ agent }: { agent: Agent }) {
               {answer.tool_calls.length > 0 &&
                 ` · tools used: ${answer.tool_calls.map((c) => c.name).join(", ")}`}
             </p>
+            {revision !== agent.revision && (
+              <p className="muted">The agent has changed since it gave this answer.</p>
+            )}
             {answer.blocked.length > 0 && (
               <Notice
                 kind="warning"

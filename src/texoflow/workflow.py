@@ -57,9 +57,13 @@ from texoflow.security.net import Resolver
 from texoflow.security.permissions import Grant
 from texoflow.security.redact import redact_value
 from texoflow.security.secrets import Secrets, SecretSource, source_from
+from texoflow.spec.agent import AgentBody
 from texoflow.spec.flow import FlowSpec
-from texoflow.spec.nodes import OutputNode
+from texoflow.spec.nodes import OutputNode, ToolNode
 from texoflow.spec.yamlio import load_flow
+
+MIN_SEAL = 12
+"""How much of a seal an answer must give (the terminal shows a shortened one)."""
 
 NodeResult = NodeRecord
 """What one node did in a run: status, output, cost, attempts, time and details."""
@@ -103,11 +107,13 @@ class RunResult:
 
 def _fingerprint(spec: FlowSpec, plan: Plan, runtime: Runtime) -> str:
     """Changes when anything that decides what a run does changes: the flow, texo.toml (models,
-    providers, tools), any library agent, or any prompt or instructions file it uses. A paused
-    run must not continue with behaviour the person approving it never saw."""
+    providers, tools), any library agent, any prompt or instructions file it uses, or the Python
+    code of its tools (``Tools.pin`` says what that covers). A paused run must not continue with
+    behaviour the person approving it never saw."""
     project = runtime.project
     library = {k: d.model.model_dump(mode="json") for k, d in sorted(project.agents().items())}
     texts: list[str] = []
+    tools: set[str] = set()
     stack = [plan]
     inline: dict[str, Any] = {}
     while stack:
@@ -118,8 +124,11 @@ def _fingerprint(spec: FlowSpec, plan: Plan, runtime: Runtime) -> str:
                 value = getattr(node_spec, name, None)
                 if isinstance(value, str):
                     texts.append(value)
+            if isinstance(node_spec, ToolNode):
+                tools.add(node_spec.tool)
             for agent in (node.agent, *node.agents.values()):
                 if agent is not None:
+                    tools |= _agent_tools(agent, project)
                     inline[f"{current.name}.{node.id}"] = agent.model_dump(mode="json")
                     if agent.instructions:
                         texts.append(agent.instructions)
@@ -131,10 +140,28 @@ def _fingerprint(spec: FlowSpec, plan: Plan, runtime: Runtime) -> str:
         "project": project.config.model_dump(mode="json"),
         "library": library,
         "agents": inline,
-        "texts": sorted({runtime.text(x) for x in texts}),
+        # By name: two files that swap their texts are a change too.
+        "texts": {x: runtime.text(x) for x in texts},
+        "tools": runtime.tools.pin(sorted(tools)),
     }
     text = json.dumps(data, sort_keys=True, ensure_ascii=True)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _agent_tools(agent: AgentBody, project: Project) -> set[str]:
+    """Every tool an agent can cause to run: its own and those of its delegates, at any depth."""
+    tools = set(agent.tools)
+    seen: set[str] = set()
+    waiting = list(agent.delegates)
+    while waiting:
+        agent_id = waiting.pop()
+        if agent_id in seen or agent_id not in project.agents():
+            continue
+        seen.add(agent_id)
+        delegate = project.agents()[agent_id].model
+        tools.update(delegate.tools)
+        waiting += delegate.delegates
+    return tools
 
 
 def _check_inputs(spec: FlowSpec, given: Mapping[str, Any]) -> dict[str, Any]:
@@ -265,14 +292,19 @@ class Workflow:
         *,
         note: str | None = None,
         node: str | None = None,
+        seal: str | None = None,
         approve: ApproveCallback | None = None,
     ) -> RunResult:
         """Continue a paused, failed or interrupted run from its last checkpoint.
 
         Finished nodes are not run again. For a paused run, ``approved`` decides the waiting
-        approval (name it with ``node`` when several are waiting).
+        approval (name it with ``node`` when several are waiting). When the answer comes from a
+        person who saw the value earlier, pass that request's ``seal`` too: if something else is
+        waiting by now, the answer is refused.
         """
-        return _sync(self.aresume(run_id, approved, note=note, node=node, approve=approve))
+        return _sync(
+            self.aresume(run_id, approved, note=note, node=node, seal=seal, approve=approve)
+        )
 
     async def aresume(
         self,
@@ -281,6 +313,7 @@ class Workflow:
         *,
         note: str | None = None,
         node: str | None = None,
+        seal: str | None = None,
         approve: ApproveCallback | None = None,
     ) -> RunResult:
         """The async form of ``resume()``."""
@@ -305,7 +338,7 @@ class Workflow:
                 "Start a new run instead.",
                 code="finished",
             )
-        decisions = self._decisions(record, approved, note, node)
+        decisions = self._decisions(record, approved, note, node, seal)
         if not store.claim(run_id, record.status):
             raise RunError(
                 f"Run {run_id} is being continued somewhere else, or is still running.",
@@ -322,8 +355,30 @@ class Workflow:
             spent=record.cost_usd,
         )
 
+    def waiting(self, run_id: str) -> list[ApprovalRequest]:
+        """The approvals a paused run waits for, with their values, also from another process."""
+        check_run_id(run_id)
+        record = self.runtime.store.get(run_id)
+        if record is None or record.flow != self.name or record.status != "paused":
+            return []
+        saved = self.runtime.store.nodes(run_id)
+        return [
+            ApprovalRequest(
+                run_id=run_id,
+                node=str(p["node"]),
+                message=str(p["message"]),
+                value=saved[p["node"]].output if p["node"] in saved else None,
+            )
+            for p in record.pending or []
+        ]
+
     def _decisions(
-        self, record: RunRecord, approved: bool | None, note: str | None, node: str | None
+        self,
+        record: RunRecord,
+        approved: bool | None,
+        note: str | None,
+        node: str | None,
+        seal: str | None,
     ) -> dict[str, Decision]:
         if approved is not None and not isinstance(approved, bool):
             raise RunError(
@@ -338,6 +393,19 @@ class Workflow:
                 "Call resume(run_id) without approved= to continue it.",
                 code="not_paused",
             )
+        if seal is not None:
+            sealed = [
+                r.node
+                for r in self.waiting(record.run_id)
+                if len(seal) >= MIN_SEAL and r.seal.startswith(seal) and node in {None, r.node}
+            ]
+            if not sealed:
+                raise RunError(
+                    f"This answer is not for the value that run {record.run_id} waits with now.",
+                    f"Read what is waiting (at {', '.join(waiting)}), then answer again.",
+                    code="stale_answer",
+                )
+            node = sealed[0]
         target = node if node is not None else (waiting[0] if len(waiting) == 1 else None)
         if target is None:
             raise RunError(
@@ -386,6 +454,8 @@ class Workflow:
             approve=approve,
             decisions=dict(decisions or {}),
             on_spend=lambda: store.save_spend(run_id, budget.spent),
+            max_steps=self.spec.limits.max_steps,
+            max_delegations=self.spec.limits.max_delegations,
         )
         scope = Scope(inputs=inputs)
         prior = {k: v for k, v in (done or {}).items() if v.status in {"completed", "skipped"}}
@@ -508,7 +578,9 @@ def load(
     - ``tools`` maps tool names to Python functions (instead of importing them).
     - ``secrets`` is a mapping or function for secret values (default: the OS keychain).
     - ``http_transport`` (httpx) is used by http nodes, ``provider_http_client`` (an
-      ``httpx2.AsyncClient``) by the provider SDKs; both exist for tests and proxies.
+      ``httpx2.AsyncClient``) by the provider SDKs; both exist for tests and proxies. A client
+      you pass is yours to close, and works on one event loop: with it, use ``arun()`` from your
+      own loop, not several ``run()`` calls.
     - Runs are kept in ``.texo/runs.sqlite``; ``checkpoints=False`` keeps them in memory only.
     - ``record`` saves every model answer to a recording file (for ``texo test`` and replay:
       ``provider=Replayer(path)``). Secret values in answers are masked.

@@ -9,6 +9,7 @@ processes such as the Studio) can share the file safely; WAL mode keeps readers 
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import time
@@ -151,11 +152,21 @@ class SqliteStore:
 
     def _create(self) -> None:
         folder = self.path.parent
-        if not folder.exists():
-            # Run history holds inputs and results: readable by this user only (on POSIX).
-            folder.mkdir(parents=True, mode=0o700)
-            # .texo holds run history: keep it out of git without touching the user's .gitignore.
-            (folder / ".gitignore").write_text("*\n", encoding="utf-8")
+        real = os.path.normcase(folder.parent.resolve() / folder.name)
+        if os.path.normcase(folder.resolve()) != real or self.path.is_symlink():
+            # A shared project could point it at a folder that is committed or synced.
+            raise RunError(
+                f"{folder.name}/ is a link, and run history (inputs and results) is not written "
+                "through links.",
+                f"Delete the link {folder}; a normal folder is made on the next run.",
+                code="path_outside",
+            )
+        # Run history holds inputs and results: readable by this user only (on POSIX).
+        folder.mkdir(parents=True, mode=0o700, exist_ok=True)
+        ignore = folder / ".gitignore"
+        if folder.name == ".texo" and not ignore.exists() and not ignore.is_symlink():
+            # Keep it out of git without touching the user's .gitignore.
+            ignore.write_text("*\n", encoding="utf-8")
         new = not self.path.exists()
         with closing(sqlite3.connect(self.path, timeout=30)) as conn:
             conn.execute("PRAGMA journal_mode = WAL")

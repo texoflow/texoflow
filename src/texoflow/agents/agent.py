@@ -31,6 +31,7 @@ from texoflow.security.permissions import Grant
 from texoflow.security.redact import redact_value
 from texoflow.security.secrets import Secrets, SecretSource, source_from
 from texoflow.spec.agent import AgentBody, AgentSpec
+from texoflow.spec.fields import field_labels
 from texoflow.spec.yamlio import AGENT_SUFFIX, Document, load_agent, new_document, validate
 
 if TYPE_CHECKING:
@@ -223,7 +224,14 @@ class Agent:
         )
         try:
             async with runtime.providers.session():
-                result = await run_agent(ctx, self.body, value, budget=ctx.budget)
+                result = await run_agent(
+                    ctx,
+                    self.body,
+                    value,
+                    budget=ctx.budget,
+                    # No flow says where the input comes from: the agent's own labels do.
+                    untrusted_input=bool(field_labels(self.body.input_schema).untrusted),
+                )
         finally:
             if store is not None:
                 store.save_spend(run_id, budget.spent)

@@ -31,9 +31,9 @@ pytestmark = [
 
 KINDS = {
     # kind: (secret name, default model, base_url variable)
-    "openai_compat": ("openai", "gpt-4.1-mini", "TEXO_LIVE_OPENAI_BASE_URL"),
+    "openai_compat": ("openai", "gpt-6-luna", "TEXO_LIVE_OPENAI_BASE_URL"),
     "anthropic": ("anthropic", "claude-haiku-5-5", ""),
-    "gemini": ("gemini", "gemini-2.5-flash", ""),
+    "gemini": ("gemini", "gemini-3.5-flash-lite", ""),
 }
 MODEL_VARS = {
     "openai_compat": "TEXO_LIVE_OPENAI_MODEL",
@@ -79,7 +79,7 @@ async def test_text_and_cost(tmp_path: Path, kind: str) -> None:
     request = ChatRequest(
         model=ref.model,
         messages=(Message("user", "Reply with the single word: ready"),),
-        max_tokens=200,
+        max_tokens=2000,  # models that think first spend some of it on that
     )
     response = await _ask(providers, ref, request)
     assert "ready" in response.text.lower()

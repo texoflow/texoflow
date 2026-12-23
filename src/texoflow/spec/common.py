@@ -155,7 +155,12 @@ InputValue = Annotated[Any, AfterValidator(_check_value)]
 
 
 class Limits(SpecModel):
-    """Caps on a run, a node or an agent. A smaller number is always stricter."""
+    """Caps on a run, a node or an agent. A smaller number is always stricter.
+
+    On an agent, ``max_steps`` counts its own model calls and its delegates'. On a flow it counts
+    every model call of the run (agents, routers and llm nodes), and ``max_delegations`` every
+    hand-off between agents; both start again when a run is resumed.
+    """
 
     max_steps: int | None = Field(default=None, ge=1, le=200)
     max_cost_usd: float | None = Field(default=None, ge=0)

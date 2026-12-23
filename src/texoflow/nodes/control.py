@@ -76,11 +76,12 @@ async def run_approval(call: NodeCall) -> Any:
                 run_id=ctx.run_id, node=call.id, message=_message(spec, call.id), value=value
             )
         )
-    output: dict[str, Any] = {"approved": decision.approved, "value": value}
+    approved = decision.approved is True
+    output: dict[str, Any] = {"approved": approved, "value": value}
     if decision.note:
         output["note"] = decision.note
-    call.meta["approved"] = decision.approved
-    if not decision.approved and spec.on_reject == "stop":
+    call.meta["approved"] = approved
+    if not approved and spec.on_reject == "stop":
         raise Rejected(call.id, output)
     return output
 

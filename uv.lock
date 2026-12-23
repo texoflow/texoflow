@@ -2457,12 +2457,12 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anthropic", marker = "extra == 'anthropic'", specifier = ">=0.40" },
-    { name = "google-genai", marker = "extra == 'gemini'", specifier = ">=1.0" },
+    { name = "anthropic", marker = "extra == 'anthropic'", specifier = ">=2.23" },
+    { name = "google-genai", marker = "extra == 'gemini'", specifier = ">=3.12" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "jinja2", specifier = ">=3.1.6" },
     { name = "keyring", specifier = ">=25" },
-    { name = "openai", marker = "extra == 'openai'", specifier = ">=1.50" },
+    { name = "openai", marker = "extra == 'openai'", specifier = ">=3.74" },
     { name = "pydantic", specifier = ">=2.9" },
     { name = "rich", specifier = ">=13.7" },
     { name = "ruamel-yaml", specifier = ">=0.18.6" },

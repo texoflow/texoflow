@@ -523,6 +523,11 @@ input[type="checkbox"]:disabled {
   white-space: pre-wrap;
 }
 
+/* A value to approve: the answer buttons stay in sight below it. */
+.value-asked {
+  max-height: 148px;
+}
+
 /* Something written for a person, not code. */
 .value-prose,
 .value-text {

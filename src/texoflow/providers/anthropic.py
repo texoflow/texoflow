@@ -52,6 +52,8 @@ def _messages(messages: tuple[Message, ...]) -> tuple[str, list[dict[str, Any]]]
             else:
                 out.append({"role": "user", "content": [block]})
             continue
+        if message.role == "assistant" and not message.content and not message.tool_calls:
+            continue  # an empty reply, before a repair request: the API refuses empty text
         if message.role == "assistant" and message.tool_calls:
             saved = message.tool_calls[0].provider_data.get(BLOCKS)
             if saved:  # thinking blocks must go back unchanged, in their original order
@@ -68,6 +70,19 @@ def _messages(messages: tuple[Message, ...]) -> tuple[str, list[dict[str, Any]]]
             continue
         out.append({"role": message.role, "content": message.content})
     return system, out
+
+
+def _enforceable(schema: dict[str, Any]) -> bool:
+    """Whether every object lists its properties, which Anthropic needs to enforce a schema.
+
+    Objects there may not have extra properties, so one that lists none would always be empty.
+    Such a schema goes in the prompt instead; Texo Flow checks every reply either way.
+    """
+    if schema.get("type") == "object" and "properties" not in schema:
+        return False
+    items = schema.get("items")
+    inside = [*schema.get("properties", {}).values(), *([items] if isinstance(items, dict) else [])]
+    return all(map(_enforceable, inside))
 
 
 class AnthropicProvider(OwnsClient):
@@ -111,17 +126,21 @@ class AnthropicProvider(OwnsClient):
             # No temperature: current Claude models reject sampling parameters.
             "max_tokens": request.max_tokens or MAX_TOKENS,
         }
+        schema = request.output_schema
+        if schema is not None and not _enforceable(schema):
+            system += (
+                "\n\nReply with only a JSON object that matches this JSON Schema:\n"
+                + json.dumps(schema, ensure_ascii=False)
+            )
+        elif schema is not None:
+            kwargs["output_config"] = {"format": {"type": "json_schema", "schema": schema}}
         if system:
-            kwargs["system"] = system
+            kwargs["system"] = system.lstrip()
         if request.tools:
             kwargs["tools"] = [
                 {"name": t.name, "description": t.description, "input_schema": t.parameters}
                 for t in request.tools
             ]
-        if request.output_schema is not None:
-            kwargs["output_config"] = {
-                "format": {"type": "json_schema", "schema": request.output_schema}
-            }
         return kwargs
 
     async def complete(self, request: ChatRequest) -> ChatResponse:

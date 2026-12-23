@@ -56,6 +56,44 @@ def test_run_pauses_at_an_approval_and_resumes(make_flow: FlowFactory) -> None:
     assert done.nodes["check"].output == {"approved": True, "value": "Hello", "note": "looks fine"}
 
 
+def test_an_answer_with_a_seal_is_for_one_value(make_flow: FlowFactory) -> None:
+    flow = make_flow(APPROVAL)
+    seen = flow.run(draft="Hello").pending[0]
+    other = flow.run(draft="Pay the invoice")
+    (waiting,) = flow.waiting(other.run_id)
+    assert (waiting.value, waiting.message) == ("Pay the invoice", "Send this reply?")
+    assert waiting.seal == other.pending[0].seal
+    for wrong in [seen.seal, "", waiting.seal[:8]]:
+        with pytest.raises(RunError, match="not for the value"):
+            flow.resume(other.run_id, approved=True, seal=wrong)
+    assert flow.resume(other.run_id, approved=True, seal=waiting.seal).status == "completed"
+    assert flow.waiting(other.run_id) == []
+
+
+@pytest.mark.parametrize("answer", ["false", "no", 1, None])
+def test_only_true_or_false_make_a_decision(make_flow: FlowFactory, answer: Any) -> None:
+    with pytest.raises(RunError, match="must be True or False"):
+        Decision(approved=answer)
+    result = make_flow(APPROVAL).run(
+        inputs={"draft": "Hello"}, approve=lambda _: Decision(approved=answer)
+    )
+    assert result.status == "failed"
+    assert "send" not in result.nodes
+
+
+def test_an_interrupted_rejection_still_means_no(make_flow: FlowFactory) -> None:
+    flow = make_flow(APPROVAL)
+    run_id = flow.run(draft="Hello").run_id
+    assert flow.resume(run_id, approved=False).status == "rejected"
+    # As if the process had died between saving the answer and ending the run.
+    record = flow.runtime.store.get(run_id)
+    assert record is not None
+    flow.runtime.store.update(replace(record, status="failed", error="Stopped."))
+    again = flow.resume(run_id)
+    assert again.status == "rejected"
+    assert "send" not in again.nodes
+
+
 def test_rejection_stops_the_run(make_flow: FlowFactory) -> None:
     flow = make_flow(APPROVAL)
     paused = flow.run(draft="Hello")

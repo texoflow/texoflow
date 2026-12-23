@@ -1,7 +1,7 @@
 import { PanelRightClose } from "lucide-react";
 import { Fragment, type ReactNode, type Ref, useState } from "react";
 
-import { plural, price } from "../lib/format";
+import { plural, price, visible } from "../lib/format";
 import {
   agentOf,
   type Agents,
@@ -25,6 +25,7 @@ import type {
   Permissions,
 } from "../lib/types";
 import type { Schema } from "../lib/schema";
+import type { Trials } from "../lib/useTrial";
 import { AgentTile, KindIcon } from "../nodes/Tile";
 import { KINDS } from "../nodes/kinds";
 import { dyed } from "../theme/tokens";
@@ -59,12 +60,13 @@ interface InspectorProps {
   editing: StepEditing | null;
   /** A new or changed agent file was saved; ``from`` names a one-off step it came from. */
   onAgentSaved: (id: string, from?: string) => Promise<void>;
+  trials: Trials;
 }
 
 /** Details of whatever is selected; of the whole workflow when nothing is. */
 export function Inspector(props: InspectorProps) {
   const { flow, agents, selection, onSelect, onStep, onClose, onLeave, headingRef } = props;
-  const { schemas, choices, editing, onAgentSaved } = props;
+  const { schemas, choices, editing, onAgentSaved, trials } = props;
   const agent = selection?.kind === "agent" ? agents.get(selection.id) : undefined;
   const node =
     flow?.spec && selection?.kind === "step" ? stepAt(flow.spec, selection.id) : undefined;
@@ -95,6 +97,7 @@ export function Inspector(props: InspectorProps) {
         agent={agent}
         schemas={schemas}
         choices={choices}
+        trials={trials}
         onSaved={(id) => {
           void onAgentSaved(id);
         }}
@@ -414,11 +417,12 @@ interface AgentViewProps {
   agent: Agent;
   schemas: Schemas | null;
   choices: Choices;
+  trials: Trials;
   onSaved: (id: string) => void;
 }
 
 /** A library agent: its details and "Try it", or the form to change it. */
-function AgentView({ agent, schemas, choices, onSaved }: AgentViewProps) {
+function AgentView({ agent, schemas, choices, trials, onSaved }: AgentViewProps) {
   const [editing, setEditing] = useState(false);
   if (editing && schemas && agent.spec) {
     return (
@@ -448,7 +452,7 @@ function AgentView({ agent, schemas, choices, onSaved }: AgentViewProps) {
           />
         </div>
       )}
-      {agent.spec && <TryPanel agent={agent} />}
+      {agent.spec && <TryPanel agent={agent} trials={trials} />}
     </>
   );
 }
@@ -472,10 +476,10 @@ function AgentDetails({ agent }: { agent: Agent }) {
       <Facts>
         {spec && (
           <>
-            <Fact label="Task">{spec.task}</Fact>
+            <Fact label="Task">{visible(spec.task)}</Fact>
             {spec.instructions && (
               <Fact label="Instructions">
-                <Value value={spec.instructions} />
+                <Value value={visible(spec.instructions)} />
               </Fact>
             )}
             <Fact label="Model">
@@ -554,6 +558,7 @@ function Reach({ permissions }: { permissions: Permissions | undefined }) {
     ...(permissions?.files?.read ?? []).map((path) => `read ${path}`),
     ...(permissions?.files?.write ?? []).map((path) => `write ${path}`),
     ...(permissions?.secrets ?? []).map((name) => `${name} key`),
+    ...(permissions?.private_network ? ["private and local addresses"] : []),
   ];
   return places.length === 0 ? "No hosts, files or keys" : <Chips items={places} />;
 }

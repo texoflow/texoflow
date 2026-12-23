@@ -8,4 +8,4 @@ cases:
     expect:
       status: completed
       outputs:
-        sources: [notes/refunds.md]
+        sources: [example_notes/refunds.md]

@@ -56,3 +56,22 @@ def test_unsaved_changes_are_not_left_behind(open_studio: Open, studio_root: Pat
     page.get_by_role("button", name="Add Hello").click()
     expect(page.get_by_role("button", name="Stay here")).to_be_visible()
     expect(step(page, "Approve")).to_be_visible()
+
+
+def test_files_a_template_found_already_there_are_named(
+    open_studio: Open, studio_root: Path
+) -> None:
+    mine = studio_root / "agents" / "folder_answerer.agent.yaml"
+    mine.write_text(
+        "version: 1\nid: folder_answerer\nname: Mine\ndescription: Mine.\n"
+        "task: Mine.\nmodel: fast\n",
+        "utf-8",
+    )
+    page = open_studio(studio_root, path="/?flow=weekly_brief")
+    page.get_by_role("tab", name="Templates").click()
+    page.get_by_role("button", name="Add Questions over a folder").click()
+    notice = page.get_by_role("alert").filter(has_text="were in the project already")
+    expect(notice).to_contain_text("agents/folder_answerer.agent.yaml")
+    assert "name: Mine" in mine.read_text("utf-8")
+    notice.get_by_role("button", name="Close").click()
+    expect(notice).to_have_count(0)

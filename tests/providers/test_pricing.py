@@ -26,12 +26,27 @@ def test_bundled_table_is_well_formed() -> None:
             assert price.input >= 0
             assert math.isfinite(price.output)
             assert price.output >= price.input
-    assert as_of() == "2026-12-19"
+            if price.long_from is not None:
+                assert price.long_from >= 100_000
+                assert price.long_input >= price.input
+                assert price.long_output >= price.output
+    assert as_of() == "2026-12-23"
 
 
 def test_cost_arithmetic() -> None:
     assert Price(2.0, 8.0).cost(Usage(1000, 500)) == pytest.approx(0.006)
     assert FREE.cost(MILLION) == 0
+
+
+def test_long_prompts_cost_more_for_the_whole_call() -> None:
+    haiku = price_for("anthropic", "p", "claude-haiku-5-5").price
+    assert haiku.cost(Usage(100_000, 1000)) == pytest.approx(0.0105)
+    assert haiku.cost(Usage(100_001, 1000)) == pytest.approx(0.0525, rel=1e-4)
+    unknown = price_for("anthropic", "p", "claude-unknown-10").price
+    for models in bundled().values():
+        for price in models.values():
+            for usage in [Usage(1000, 1000), Usage(150_000, 1000), Usage(900_000, 9000)]:
+                assert unknown.cost(usage) >= price.cost(usage)
 
 
 @pytest.mark.parametrize(
@@ -42,7 +57,7 @@ def test_cost_arithmetic() -> None:
         ("openai_compat", "gpt-4.1-2025-04-14", Price(2.0, 8.0)),  # longest prefix wins
         ("anthropic", "claude-opus-5-5", Price(4.0, 20.0)),
         ("anthropic", "claude-opus-5", Price(5.0, 25.0)),
-        ("anthropic", "claude-haiku-5-5", Price(0.10, 0.50)),
+        ("anthropic", "claude-haiku-5-5", Price(0.10, 0.50, 100_000, 0.50, 2.50)),
         ("gemini", "gemini-2.5-flash-lite", Price(0.10, 0.40)),
     ],
 )
@@ -85,9 +100,8 @@ def test_unknown_models_cost_the_most_and_warn_once(caplog: pytest.LogCaptureFix
     priced = price_for("anthropic", "claude", "claude-unknown-9")
     everything = [p for t in bundled().values() for p in t.values()]
     assert not priced.known
-    assert priced.price == Price(
-        max(p.input for p in everything), max(p.output for p in everything)
-    )
+    assert priced.price.input == max(p.input for p in everything)
+    assert priced.price.output == max(p.output for p in everything)
     price_for("anthropic", "claude", "claude-unknown-9")
     assert caplog.text.count("claude-unknown-9") == 1
     assert "[prices" in caplog.text  # says how to fix it

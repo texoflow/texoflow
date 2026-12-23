@@ -28,7 +28,7 @@ base_url = "http://127.0.0.1:11434/v1"
 [models]
 fast = "ollama:llama3.2"
 smart = "ollama:llama3.2"
-# fast = "openai:gpt-4.1-mini"
+# fast = "openai:gpt-6-luna"
 # smart = "anthropic:claude-sonnet-5-5"
 
 [limits]

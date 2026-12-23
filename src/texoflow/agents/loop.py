@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from texoflow.errors import BudgetError, PermissionDenied, RunError
-from texoflow.project import ModelRef
+from texoflow.project import ModelRef, ToolConfig
 from texoflow.providers.base import ChatRequest, Message, ToolCall, ToolSpec
 from texoflow.runtime.budget import Budget
 from texoflow.runtime.context import RunContext, as_text
@@ -22,12 +22,16 @@ from texoflow.runtime.schema import object_schema, problems
 from texoflow.security.permissions import Grant
 from texoflow.security.untrusted import with_note, wrap
 from texoflow.spec.agent import AgentBody
-from texoflow.spec.fields import object_of
+from texoflow.spec.fields import field_labels, object_of
 
 MAX_DEPTH = 3
 """How deep delegation may go: an agent's delegate's delegate's delegate."""
 MAX_CALLS_PER_STEP = 16
+"""Tool calls run for one answer of the model. It is told to ask again for the others."""
 MAX_TOOL_RESULT_CHARS = 20_000
+TOO_MANY_CALLS = json.dumps(
+    {"error": "Too many tool calls in one step; ask for this again. It was not run."}
+)
 DELEGATE_PREFIX = "agent__"
 DEFAULT_MAX_STEPS = 8
 DEFAULT_MAX_DELEGATIONS = 4
@@ -150,10 +154,7 @@ class _Loop:
         if self.untrusted_input or self.agent.delegates:
             return True
         configs = self.ctx.runtime.project.config.tools
-        return any(
-            (config := configs.get(name)) is not None and config.output_trust == "untrusted"
-            for name in self.agent.tools
-        )
+        return any(name in configs and _untrusted(configs[name]) for name in self.agent.tools)
 
     async def dispatch(self, call: ToolCall) -> str:
         """Run one tool call and return what the model sees (errors included, as data)."""
@@ -171,13 +172,15 @@ class _Loop:
         except BudgetError:
             raise
         except RunError as exc:
+            if exc.diagnostic.code == "tool_changed":
+                raise  # nothing the model can do about it: the person has to restart
             if isinstance(exc, PermissionDenied):
                 record["blocked"] = exc.message  # our wording: what the permissions refused
             # Only our own wording reaches the model: a tool's exception text could hold a key.
             return json.dumps({"error": exc.model_message or exc.message})
         record["ok"] = True
         text = _clip(json.dumps(value, ensure_ascii=False))
-        if self.ctx.runtime.tools.config(call.name).output_trust == "untrusted":
+        if _untrusted(self.ctx.runtime.tools.config(call.name)):
             self.result.untrusted = True
             return wrap(text, f"tool {call.name}")
         return text
@@ -193,6 +196,9 @@ class _Loop:
             cap = DEFAULT_MAX_DELEGATIONS
         if self.delegations >= cap:
             return json.dumps({"error": f"The delegation limit ({cap}) is reached."})
+        if not self.ctx.may_delegate():
+            flow_cap = self.ctx.max_delegations
+            return json.dumps({"error": f"The flow's delegation limit ({flow_cap}) is reached."})
         self.delegations += 1
         delegate = self.library[agent_id].model
         arguments: Any = call.arguments
@@ -211,12 +217,14 @@ class _Loop:
             depth=self.depth + 1,
             steps=self.steps,
             grant=self.grant,  # a delegate never reaches more than its caller
-            untrusted_input=self.result.untrusted,  # the request may have been steered
+            # The request may have been steered, or the delegate says its input is not trusted.
+            untrusted_input=self.result.untrusted
+            or bool(field_labels(delegate.input_schema).untrusted),
         )
         self.result.steps += result.steps
         record["ok"] = True
         text = _clip(json.dumps(result.output, ensure_ascii=False))
-        if result.untrusted:
+        if result.untrusted or field_labels(delegate.output_schema).untrusted:
             self.result.untrusted = True
             return wrap(text, f"agent {agent_id}")
         return text
@@ -243,10 +251,13 @@ class _Loop:
             )
             response = await self.ctx.call_model(self.model, request, self.budget, self.node)
             if response.tool_calls:
-                calls = response.tool_calls[:MAX_CALLS_PER_STEP]
+                calls = response.tool_calls
                 messages.append(Message(role="assistant", content=response.text, tool_calls=calls))
-                for call in calls:
-                    content = await self.dispatch(call)
+                for number, call in enumerate(calls):
+                    # Every call needs an answer: providers refuse a turn that leaves one open.
+                    content = (
+                        await self.dispatch(call) if number < MAX_CALLS_PER_STEP else TOO_MANY_CALLS
+                    )
                     messages.append(
                         Message(role="tool", content=content, tool_call_id=call.id, name=call.name)
                     )
@@ -263,6 +274,11 @@ class _Loop:
             repaired = True
             messages.append(Message(role="assistant", content=response.text))
             messages.append(repair_message(checked.problems))
+
+
+def _untrusted(config: ToolConfig) -> bool:
+    """Whether a tool's result holds anything that must be tagged for the model."""
+    return config.output_trust == "untrusted" or bool(field_labels(config.output_schema).untrusted)
 
 
 def _clip(text: str) -> str:

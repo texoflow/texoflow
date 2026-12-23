@@ -111,6 +111,43 @@ def test_two_steps_with_one_agent_can_be_told_apart(open_studio: Open, studio_ro
     expect(step(page, "Brief writer, Agent, write")).to_contain_text("write")
 
 
+def test_a_paid_answer_outlives_the_panel(open_studio: Open, studio_root: Path) -> None:
+    provider = PacedProvider(["Slow delivery.", "Rude support."])
+    page = open_studio(studio_root, provider, path="/?flow=weekly_brief")
+    customer = library(page).get_by_role("button", name=re.compile("^Customer researcher"))
+    customer.click()
+    trial = page.get_by_role("region", name="Try it")
+    trial.get_by_label("Test input").fill("Reviews")
+    trial.get_by_role("button", name="Try it").click()
+    expect(trial).to_contain_text("Slow delivery.")
+
+    # Another agent has its own, empty panel; a narrow window closes the inspector altogether.
+    library(page).get_by_role("button", name=re.compile("^Brief writer")).click()
+    expect(trial.get_by_label("Test input")).to_have_value("")
+    expect(trial.get_by_role("heading", name="Answer")).to_have_count(0)
+    page.set_viewport_size({"width": 1024, "height": 900})
+    expect(trial).to_have_count(0)
+    page.set_viewport_size({"width": 1440, "height": 900})
+    customer.click()
+    expect(trial).to_contain_text("Slow delivery.")
+    expect(trial.get_by_label("Test input")).to_have_value("Reviews")
+
+    # An answer that arrives while the panel is closed is there when it opens again.
+    provider.hold_at = 1
+    trial.get_by_role("button", name="Try it").click()
+    expect(trial.get_by_role("button", name="Waiting for the answer")).to_be_disabled()
+    page.get_by_role("button", name="Hide inspector").click()
+    provider.hold_at = None
+    page.get_by_role("button", name="Show inspector").click()
+    expect(trial).to_contain_text("Rude support.")
+
+    # The agent file changes: the answer stays, marked as the older version's.
+    path = studio_root / "agents" / "customer_researcher.agent.yaml"
+    path.write_text(path.read_text("utf-8") + "# edited by hand\n", "utf-8")
+    expect(trial).to_contain_text("The agent has changed since it gave this answer.")
+    expect(trial).to_contain_text("Rude support.")
+
+
 def test_a_one_off_agent_goes_to_the_library(open_studio: Open, studio_root: Path) -> None:
     page = open_studio(studio_root, path="/?flow=weekly_brief")
     page.get_by_role("tab", name="Steps").click()

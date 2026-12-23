@@ -105,6 +105,19 @@ def test_a_failed_step_is_reported_and_the_run_can_continue(
     assert len(studio.provider.calls) == 3  # the finished step was not paid for again
 
 
+def test_a_large_number_to_approve_is_also_sent_as_text(triage: Studio) -> None:
+    """A browser reads 1234567890123456789 as 1234567890123456800: not what would be passed on."""
+    (triage.root / "workflows" / "pay.flow.yaml").write_text(
+        "version: 1\nname: pay\ninputs: {account: {type: integer}}\nnodes:\n"
+        "  ok: {type: human_approval, input: {account: $inputs.account}, message: Pay?}\n",
+        encoding="utf-8",
+    )
+    body = {"flow": "pay", "inputs": {"account": 1234567890123456789}}
+    run_id = triage.send("POST", "/api/runs", body).json()["run_id"]
+    (waiting,) = wait_for_run(triage, run_id, "paused")["pending"]
+    assert waiting["text"] == '{\n  "account": 1234567890123456789\n}'
+
+
 def test_a_run_can_be_stopped(triage: Studio) -> None:
     triage.provider.delay_s = 30
     run_id = _start(triage)

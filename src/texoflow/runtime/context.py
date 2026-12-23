@@ -7,26 +7,46 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import importlib
+import importlib.util
 import inspect
 import json
 import math
 import sys
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Mapping,
+)
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
+from functools import cache, partial
 from pathlib import Path
 from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 
-from texoflow.errors import PermissionDenied, RunError
-from texoflow.project import ModelRef, Project, ProviderConfig, ToolConfig
+from texoflow.errors import BudgetError, PermissionDenied, RunError
+from texoflow.project import (
+    BUILTIN_TOOLS,
+    PYTHON_MODULES,
+    ModelRef,
+    Project,
+    ProviderConfig,
+    ToolConfig,
+    not_in_project,
+    opt_in_fix,
+)
 from texoflow.providers._sdk import DEFAULT_URLS
-from texoflow.providers.base import ChatRequest, ChatResponse, Provider, ProviderError
-from texoflow.providers.pricing import Price, is_local, price_for
+from texoflow.providers.base import ChatRequest, ChatResponse, Provider, ProviderError, Usage
+from texoflow.providers.fake import FakeProvider, Recorder, Replayer
+from texoflow.providers.pricing import FREE, Price, is_local, price_for
 from texoflow.runtime.budget import Budget
 from texoflow.runtime.checkpoints import MemoryStore, RunStore
 from texoflow.runtime.schema import problems
+from texoflow.runtime.templates import render as render  # noqa: PLC0414 - others import it here
 from texoflow.runtime.values import ensure_json
 from texoflow.security.net import Resolver
 from texoflow.security.permissions import Grant, always_blocked
@@ -42,8 +62,9 @@ from texoflow.security.untrusted import wrap, wrap_strings
 from texoflow.spec.fields import object_of
 from texoflow.spec.yamlio import read_text
 
-MAX_RENDERED_CHARS = 1_000_000
 MAX_TOOL_ERROR_CHARS = 300
+EXPECTED_OUTPUT_TOKENS = 1_000
+"""How long an answer is taken to be before it arrives, when the request sets no max_tokens."""
 
 EventKind = Literal[
     "run_started",
@@ -81,11 +102,33 @@ class ApprovalRequest:
     def __post_init__(self) -> None:
         object.__setattr__(self, "value", redact_value(self.value))
 
+    @property
+    def seal(self) -> str:
+        """Names exactly this value at this step of this run (see ``Workflow.resume``)."""
+        return approval_seal(self.run_id, self.node, self.value)
+
+
+def approval_seal(run_id: str, node: str, value: Any) -> str:
+    """A hash of what a person was shown, so an answer cannot land on something else."""
+    written = json.dumps([run_id, node, value], sort_keys=True, default=str)
+    return hashlib.sha256(written.encode()).hexdigest()
+
 
 @dataclass(frozen=True)
 class Decision:
+    """An answer to an approval. Only a literal ``True`` approves."""
+
     approved: bool
     note: str | None = None
+
+    def __post_init__(self) -> None:
+        # "false" from a web form is a true value in Python: never guess what was meant.
+        if not isinstance(self.approved, bool):
+            raise RunError(
+                "Decision(approved=...) must be True or False.",
+                "Convert the answer first, for example approved=form['answer'] == 'yes'.",
+                code="bad_decision",
+            )
 
 
 ApproveCallback = Callable[[ApprovalRequest], "bool | Decision | Awaitable[bool | Decision]"]
@@ -163,14 +206,33 @@ class Providers:
         """What a call cost: as reported, or priced from models.toml / texo.toml."""
         if response.cost_usd is not None:
             return response.cost_usd
+        return self._price(ref).cost(response.usage)
+
+    def estimate(
+        self,
+        ref: ModelRef,
+        request: ChatRequest,
+        provider: Provider,
+        answer: ChatResponse | None = None,
+    ) -> float:
+        """What a call may cost, before it is made or when its answer does not say.
+
+        Zero for the providers that cost nothing: fakes, replays and servers on this computer.
+        """
+        while isinstance(provider, Recorder):
+            provider = provider.provider
+        if isinstance(provider, FakeProvider | Replayer):
+            return 0.0
+        return self._price(ref).cost(_expected_usage(request, answer))
+
+    def _price(self, ref: ModelRef) -> Price:
         config = self.project.config.providers.get(ref.provider)
         if config is not None and config.kind == "fake":
-            return 0.0
+            return FREE
         if config is not None and is_local(config.base_url) and config.secret is None:
-            return 0.0  # a local server without a key; a keyed local proxy may forward to paid APIs
+            return FREE  # with a key it may be a proxy that forwards to paid APIs
         kind = config.kind if config is not None else ""
-        priced = price_for(kind, ref.provider, ref.model, self._overrides)
-        return priced.price.cost(response.usage)
+        return price_for(kind, ref.provider, ref.model, self._overrides).price
 
     def resolve(self, name: str) -> ModelRef:
         """The provider and model for an alias or ``provider:model``."""
@@ -209,14 +271,10 @@ class Providers:
     def _recorded(self, provider: Provider) -> Provider:
         if self.record is None:
             return provider
-        from texoflow.providers.fake import Recorder  # noqa: PLC0415 - lazy
-
         return Recorder(provider, self.record)
 
     def _build(self, name: str, config: ProviderConfig) -> Provider:
         if config.kind == "fake":
-            from texoflow.providers.fake import FakeProvider  # noqa: PLC0415 - lazy
-
             return FakeProvider()
         adapter: type[Any]
         if config.kind == "openai_compat":
@@ -258,10 +316,89 @@ class Providers:
         return value
 
 
+def _tokens(text: str) -> int:
+    """About how many tokens a text is: 4 bytes each, which also suits non-Latin scripts."""
+    return len(text.encode("utf-8", "replace")) // 4
+
+
+def _expected_usage(request: ChatRequest, answer: ChatResponse | None = None) -> Usage:
+    """The tokens a call should take, for when the provider has not said (or never will)."""
+    sent = [m.content for m in request.messages]
+    sent += [json.dumps(call.arguments) for m in request.messages for call in m.tool_calls]
+    sent += [t.name + t.description + json.dumps(t.parameters) for t in request.tools]
+    if request.output_schema is not None:
+        sent.append(json.dumps(request.output_schema))
+    output = request.max_tokens or EXPECTED_OUTPUT_TOKENS
+    if answer is not None:
+        calls = [call.name + json.dumps(call.arguments) for call in answer.tool_calls]
+        output = max(output, sum(_tokens(text) for text in (answer.text, *calls)))
+    return Usage(sum(_tokens(text) for text in sent), output)
+
+
+_TIMED_OUT = frozenset({408, 504, 524})
+"""Answers from a gateway that stopped waiting: the model behind it may have done the work."""
+_NEVER_SENT = frozenset(
+    {"ConnectError", "ConnectTimeout", "PoolTimeout", "ConnectionRefusedError", "gaierror"}
+)
+
+
+def _not_billed(error: ProviderError, handled: BaseException | None) -> bool:
+    """Whether the provider certainly did no paid work: it was never reached, or said no.
+
+    The adapters hide the SDK's exception (``raise ... from None``), but Python keeps it as the
+    error's context. ``handled`` was already being handled before the call (the app may run a
+    flow in an ``except`` block), so it says nothing. Anything unclear counts as billed.
+    """
+    cause = error.__context__ if error.__context__ is not handled else None
+    while cause is not None:
+        status = getattr(cause, "status_code", None) or getattr(cause, "code", None)
+        if isinstance(status, int):
+            return status >= 400 and status not in _TIMED_OUT
+        if type(cause).__name__ in _NEVER_SENT:
+            return True
+        cause = cause.__cause__
+    return False
+
+
+@cache
+def _warn_no_usage(provider: str, model: str) -> None:
+    log.warning(
+        "texoflow: %s:%s answers without saying how many tokens it used; an estimate is charged, "
+        "so cost limits still hold.",
+        provider,
+        model,
+    )
+
+
 async def _close(provider: Provider) -> None:
     close = getattr(provider, "aclose", None)
     if close is not None:
         await close()
+
+
+_SEEN: dict[Path, tuple[Any, str]] = {}
+"""For each project file that a tool's code may come from: the import that loaded it (None before
+that) and the hash it had then. By full path, so projects in one program stay apart."""
+
+
+def _loaded_code(root: Path, file: str, digest: str) -> str:
+    """The hash of the version of a project file that this program runs, or would import now.
+
+    ``digest`` is the file's hash now. Python loads a module once, so a file that is edited later
+    does not change what runs. A module the app imported before Texo Flow first looked at its file
+    counts as that version: Python does not say what it read.
+    """
+    path = (root / file).resolve()
+    parts = file.removesuffix(".py").removesuffix("/__init__").split("/")
+    module = sys.modules.get(".".join(parts))
+    if module is None or Path(getattr(module, "__file__", None) or "").resolve() != path:
+        _SEEN[path] = (None, digest)
+        return digest
+    spec, known = _SEEN.get(path, (None, digest))
+    if spec is not None and spec is not module.__spec__:  # the app reloaded it
+        known = digest
+    _SEEN[path] = (module.__spec__, known)
+    return known
 
 
 class Tools:
@@ -271,7 +408,9 @@ class Tools:
         self, project: Project, functions: Mapping[str, ToolFunction] | None = None
     ) -> None:
         self.project = project
-        self._functions = dict(functions or {})
+        self._given = dict(functions or {})
+        self._functions = dict(self._given)
+        self._pinned: dict[str, dict[str, str]] = {}
 
     def config(self, name: str) -> ToolConfig:
         tool = self.project.config.tools.get(name)
@@ -281,34 +420,57 @@ class Tools:
             )
         return tool
 
+    def pin(self, names: Iterable[str]) -> dict[str, dict[str, str]]:
+        """What the code of these tools is now, for a flow's fingerprint; nothing is imported.
+
+        From here on, ``function`` refuses to import a tool whose code has changed since. Two
+        things are not covered: a function given to ``load(tools=...)`` counts by its module and
+        name only, and an installed package by its name only, not by their code.
+        """
+        for name in names:
+            if name not in self._pinned:
+                self._pinned[name] = self._current(name)
+        return {name: self._pinned[name] for name in names}
+
+    def _current(self, name: str) -> dict[str, str]:
+        """``_code``, refused when this program still runs an older version of one of the files."""
+        code = self._code(name)
+        if name not in self._given:
+            for file, digest in code.items():
+                if _loaded_code(self.project.root, file, digest) != digest:
+                    raise RunError(
+                        f"Tool '{name}': {file} changed after this program loaded it.",
+                        "Restart the program (for Texo Studio: stop it and run texo studio again) "
+                        "to use the new code.",
+                        code="tool_changed",
+                    )
+        return code
+
+    def _code(self, name: str) -> dict[str, str]:
+        given = self._given.get(name)
+        if given is not None:
+            called = getattr(given, "__qualname__", type(given).__qualname__)
+            return {"function": f"{getattr(given, '__module__', None)}:{called}"}
+        config = self.project.config.tools.get(name)
+        if config is None or config.function in BUILTIN_TOOLS:
+            return {}
+        return self.project.module_hashes(config.module)
+
     def function(self, name: str) -> ToolFunction:
+        """The tool's Python function, imported on first use after checking where it is from."""
         if name in self._functions:
             return self._functions[name]
-        module_name, func_name = self.config(name).function.split(":", 1)
-        root = str(self.project.root)
-        if root not in sys.path:
-            # Appended, not prepended: a project file can never shadow the standard library.
-            sys.path.append(root)
-        top = module_name.split(".", 1)[0]
-        local = self.project.root / f"{top}.py"
-        local_package = self.project.root / top / "__init__.py"
+        config = self.config(name)
+        module_name, func_name = config.function.split(":", 1)
         try:
-            module = importlib.import_module(module_name)
+            module = self._import(name, config)
+            self._current(name)  # also notes which import loaded each file
         except ImportError as exc:
             raise RunError(
                 f"Tool '{name}': module '{module_name}' could not be imported ({exc}).",
                 f"Check [tools.{name}] function in texo.toml, or pass tools= when loading.",
                 code="tool_import",
             ) from None
-        origin = Path(getattr(sys.modules.get(top), "__file__", "") or "")
-        if (local.is_file() or local_package.is_file()) and not origin.resolve().is_relative_to(
-            self.project.root.resolve()
-        ):
-            raise PermissionDenied(
-                f"Tool '{name}': an installed package named '{top}' hides your project's "
-                f"{top} module.",
-                f"Rename the project module (for example to {top}_tools.py) and update texo.toml.",
-            )
         function = getattr(module, func_name, None)
         if not callable(function):
             raise RunError(
@@ -316,8 +478,88 @@ class Tools:
                 f"Check [tools.{name}] function in texo.toml.",
                 code="tool_import",
             )
+        self._check_author(name, config, function)
         self._functions[name] = function
         return cast(ToolFunction, function)
+
+    def _import(self, name: str, config: ToolConfig) -> Any:
+        """Import a tool's module, package by package, checking each one before its code runs."""
+        root = str(self.project.root)
+        if root not in sys.path:
+            # Appended, not prepended: a project file can never shadow the standard library.
+            sys.path.append(root)
+            importlib.invalidate_caches()
+        if config.function in BUILTIN_TOOLS:
+            return importlib.import_module(config.module)
+        own_file = self.project.module_file(config.module)
+        top = config.module.split(".", 1)[0]
+        if own_file is None and self.project.needs_opt_in(config):
+            raise PermissionDenied(f"Tool '{name}': {not_in_project(top)}", opt_in_fix(name))
+        parts = config.module.split(".")
+        for depth in range(1, len(parts) + 1):
+            dotted = ".".join(parts[:depth])
+            # The parent is imported and checked by now, so this finds the module and no more.
+            if own_file is not None and not self._is_own(dotted):
+                raise PermissionDenied(
+                    f"Tool '{name}': another module named '{top}' hides your project's "
+                    f"{top} module.",
+                    f"Rename the project module (for example to {top}_tools.py) and update "
+                    "texo.toml.",
+                )
+            if depth == 1:
+                self._check_pinned(name)
+            importlib.import_module(dotted)
+        return sys.modules[config.module]
+
+    def _check_pinned(self, name: str) -> None:
+        code = self._current(name)
+        if self._pinned.get(name, code) != code:
+            raise RunError(
+                f"Tool '{name}': its code changed after this flow was loaded.",
+                "Load the flow again and start a new run. A run that was already going must not "
+                "continue with code nobody saw when it was approved.",
+                code="tool_changed",
+            )
+
+    def _is_own(self, module: str) -> bool:
+        """Whether importing ``module`` runs this project's file of that name, and no other."""
+        try:
+            spec = importlib.util.find_spec(module)
+        except ValueError:  # already loaded, but it does not say from where
+            return False
+        if spec is None:
+            raise ModuleNotFoundError(f"No module named '{module}'")
+        own_file = self.project.module_file(module)
+        if own_file is not None:
+            return spec.has_location and Path(spec.origin or "").resolve() == own_file.resolve()
+        # A folder without __init__.py: its modules are checked one by one after this.
+        return not spec.has_location and spec.submodule_search_locations is not None
+
+    def _check_author(self, name: str, config: ToolConfig, function: Any) -> None:
+        """Refuse a function that the tool's module only imported from somewhere else.
+
+        ``from subprocess import run`` in tools.py is no decision to give agents
+        ``tools:run``, and that takes one line of texo.toml.
+        """
+        while isinstance(function, partial):
+            function = function.func
+        if not (inspect.isroutine(function) or isinstance(function, type)):
+            return  # an object the module made
+        author = function.__module__ or type(getattr(function, "__self__", None)).__module__
+        top = author.split(".", 1)[0]
+        if top in PYTHON_MODULES:
+            raise PermissionDenied(
+                f"Tool '{name}': '{config.function}' is {author}.{function.__name__}, which is "
+                "part of Python itself and could run any code.",
+                "Write a function of your own that calls it with fixed or checked arguments.",
+            )
+        ours = config.function in BUILTIN_TOOLS or self.project.module_file(author) is not None
+        if not ours and not config.installed:
+            raise PermissionDenied(
+                f"Tool '{name}': '{config.function}' comes from the package '{top}', not from "
+                "this project.",
+                opt_in_fix(name),
+            )
 
 
 @dataclass
@@ -356,6 +598,11 @@ class Runtime:
             self._texts[stripped] = read_text(path)
         return self._texts[stripped]
 
+    @property
+    def prompt_files(self) -> frozenset[str]:
+        """The prompt and instructions files loaded so far, named as in the flow or agent file."""
+        return frozenset(self._texts)
+
 
 @dataclass
 class RunContext:
@@ -373,6 +620,13 @@ class RunContext:
     on_spend: Callable[[], None] | None = None
     """Called after every paid call (saves the run's spend, so a crash cannot reset it)."""
     threads_started: set[str] = field(default_factory=set)
+    max_steps: int | None = None
+    """The flow's ``limits.max_steps``: model calls in this run, whichever node makes them."""
+    max_delegations: int | None = None
+    """The flow's ``limits.max_delegations``: hand-offs between agents in this run."""
+    steps: int = 0
+    delegations: int = 0
+    _call_ended: asyncio.Event = field(default_factory=asyncio.Event)
 
     def emit(self, kind: EventKind, node: str | None = None, **data: Any) -> None:
         callback = self.runtime.on_event
@@ -386,22 +640,58 @@ class RunContext:
     async def call_model(
         self, ref: ModelRef, request: ChatRequest, budget: Budget, node: str | None
     ) -> ChatResponse:
-        """One provider call, after the budget check. The spend is saved at once."""
+        """One provider call inside the budget. The spend is saved at once.
+
+        The call's estimated cost is set aside first, so calls running at the same time count
+        against each other. It becomes the call's cost unless the real one is known: a call that
+        is cancelled, times out or breaks off may still be billed, and nobody will say how much.
+        """
         budget.check(node)
-        provider = self.runtime.providers.get(ref)
+        self._take_step(node)
+        providers = self.runtime.providers
+        provider = providers.get(ref)
+        request = replace(request, model=ref.model)
+        estimate = providers.estimate(ref, request, provider)
+        while not budget.reserve(estimate, node):
+            await self._call_ended.wait()
+        cost = estimate
+        handled = sys.exc_info()[1]
         try:
-            response = await provider.complete(replace(request, model=ref.model))
+            response = await provider.complete(request)
+            cost = self._cost(ref, request, provider, response, node)
         except ProviderError as error:
             if error.usage is not None:  # answered, but unusably: still paid for
-                self._charge(ref, ChatResponse(usage=error.usage), budget, node)
+                unusable = ChatResponse(usage=error.usage)
+                cost = self._cost(ref, request, provider, unusable, node)
+            elif _not_billed(error, handled):
+                cost = 0.0
             raise
-        self._charge(ref, response, budget, node)
+        finally:  # also when this call is cancelled (a timeout, or the run being stopped)
+            budget.settle(estimate, cost)
+            self._call_ended.set()  # wakes the calls that wait for room
+            self._call_ended = asyncio.Event()
+            if self.on_spend is not None:
+                self.on_spend()
         return response
 
-    def _charge(
-        self, ref: ModelRef, response: ChatResponse, budget: Budget, node: str | None
-    ) -> None:
-        cost = self.runtime.providers.cost(ref, response)
+    def _cost(
+        self,
+        ref: ModelRef,
+        request: ChatRequest,
+        provider: Provider,
+        response: ChatResponse,
+        node: str | None,
+    ) -> float:
+        """What an answered call cost; an estimate if the answer does not say."""
+        providers = self.runtime.providers
+        # Some gateways send null, or no usage at all (which arrives here as zero tokens).
+        usage = Usage(response.usage.input_tokens or 0, response.usage.output_tokens or 0)
+        if response.cost_usd is None and usage == Usage():
+            cost = providers.estimate(ref, request, provider, response)
+            if cost:
+                _warn_no_usage(ref.provider, ref.model)
+        else:
+            cost = providers.cost(ref, replace(response, usage=usage))
         if not math.isfinite(cost) or cost < 0:
             raise RunError(
                 f"The provider reported an impossible cost ({cost!r}).",
@@ -409,9 +699,23 @@ class RunContext:
                 node=node,
                 code="bad_cost",
             )
-        budget.add(cost)
-        if self.on_spend is not None:
-            self.on_spend()
+        return cost
+
+    def _take_step(self, node: str | None) -> None:
+        if self.max_steps is not None and self.steps >= self.max_steps:
+            raise BudgetError(
+                f"The run used all {self.max_steps} model calls that the flow allows.",
+                "Raise limits.max_steps in the flow, or give it less to do.",
+                node=node,
+            )
+        self.steps += 1
+
+    def may_delegate(self) -> bool:
+        """Count one hand-off between agents; False when the flow's limit is reached."""
+        if self.max_delegations is not None and self.delegations >= self.max_delegations:
+            return False
+        self.delegations += 1
+        return True
 
     async def call_tool(
         self, name: str, arguments: Any, node: str | None, grant: Grant | None = None
@@ -463,84 +767,6 @@ class RunContext:
                 model_message=f"Tool '{name}' failed ({type(exc).__name__}).",
             ) from None
         return ensure_json(result, f"Tool '{name}' result")
-
-
-MAX_TEMPLATE_RANGE = 10_000
-MAX_POWER = 64
-
-
-def _bounded_binop(left: Any, right: Any, operator: str) -> None:
-    """Refuse ``*`` and ``**`` results that would eat memory or CPU."""
-    if operator == "**":
-        if isinstance(right, int | float) and abs(right) > MAX_POWER:
-            raise ValueError(f"powers above {MAX_POWER} are not allowed in templates")
-        return
-    for seq, count in ((left, right), (right, left)):
-        too_big = isinstance(seq, str | list | tuple) and isinstance(count, int)
-        if too_big and len(seq) * count > MAX_RENDERED_CHARS:
-            raise ValueError("this repetition is too large for a template")
-
-
-def _environment() -> Any:
-    from jinja2 import StrictUndefined  # noqa: PLC0415 - lazy (lightweight)
-    from jinja2.sandbox import SandboxedEnvironment  # noqa: PLC0415
-
-    class BoundedSandbox(SandboxedEnvironment):
-        """Jinja2's sandbox, with size limits on repetition, powers and range()."""
-
-        intercepted_binops = frozenset({"*", "**"})
-
-        def call_binop(self, context: Any, operator: str, left: Any, right: Any) -> Any:
-            _bounded_binop(left, right, operator)
-            return super().call_binop(context, operator, left, right)
-
-    env = BoundedSandbox(autoescape=False, undefined=StrictUndefined)
-    env.filters["json"] = lambda v: json.dumps(v, ensure_ascii=False)
-
-    def bounded_range(*args: int) -> range:
-        values = range(*args)
-        if len(values) > MAX_TEMPLATE_RANGE:
-            raise ValueError(f"range() in templates is limited to {MAX_TEMPLATE_RANGE:,} items")
-        return values
-
-    env.globals["range"] = bounded_range
-    return env
-
-
-def render(template: str, variables: Mapping[str, Any], what: str) -> str:
-    """Fill a template in Jinja2's sandbox: no access to Python internals, files or imports.
-
-    Output is produced piece by piece and stopped as soon as it passes the size limit.
-    """
-    from jinja2 import TemplateError  # noqa: PLC0415 - lazy (lightweight)
-
-    parts: list[str] = []
-    size = 0
-    try:
-        for piece in _environment().from_string(template).generate(**variables):
-            size += len(piece)
-            if size > MAX_RENDERED_CHARS:
-                raise RunError(
-                    f"{what} produced more than {MAX_RENDERED_CHARS:,} characters.",
-                    "Pass less data into the template.",
-                    code="too_large",
-                )
-            parts.append(piece)
-    except TemplateError as exc:
-        raise RunError(
-            f"{what} could not be filled in: {exc.message or type(exc).__name__}.",
-            "Check that every {{ name }} in the template is an input field.",
-            code="template",
-        ) from None
-    except (ValueError, OverflowError) as exc:
-        raise RunError(
-            f"{what} could not be filled in: {exc}.", "Simplify the template.", code="template"
-        ) from None
-    except (RecursionError, MemoryError):
-        raise RunError(
-            f"{what} is too complex to fill in.", "Simplify it.", code="template"
-        ) from None
-    return "".join(parts)
 
 
 def template_variables(value: Any) -> dict[str, Any]:

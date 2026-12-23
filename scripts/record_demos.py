@@ -110,7 +110,7 @@ ANSWERS: dict[str, Any] = {
             "in the billing team can approve up to EUR 500; larger refunds need the head of "
             "finance."
         ),
-        "sources": ["notes/refunds.md"],
+        "sources": ["example_notes/refunds.md"],
     },
 }
 

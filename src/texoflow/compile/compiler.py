@@ -23,7 +23,9 @@ from texoflow.compile.expr import Expr, parse_expr
 from texoflow.compile.plan import Plan, PlanNode
 from texoflow.errors import CompileError, Diagnostic, ExprError, Severity, SpecError
 from texoflow.project import ModelRef, Project
-from texoflow.security.permissions import always_blocked
+from texoflow.providers._openai_models import TOOL_MODELS, is_openai, tools_refused
+from texoflow.security.hidden import hidden_in
+from texoflow.security.permissions import always_blocked, is_provider_key
 from texoflow.spec.agent import AgentBody, AgentSpec
 from texoflow.spec.common import Limits, Ref, parse_ref
 from texoflow.spec.fields import (
@@ -52,7 +54,7 @@ from texoflow.spec.nodes import (
     ToolNode,
     TransformNode,
 )
-from texoflow.spec.yamlio import Document, line_of
+from texoflow.spec.yamlio import Document, line_of, read_text
 
 _FILE_SUFFIXES = (".md", ".txt")
 MAX_DIAGNOSTICS = 200
@@ -138,6 +140,15 @@ class _Scope:
     """False outside a loop; otherwise the loop input type (None if unknown)."""
     loop_types: dict[str, FieldSpec | None] = field(default_factory=dict)
 
+    def seen_inside(self, name: str) -> dict[str, FieldSpec | None]:
+        """Steps the body of ``name`` may read: those before it, here and further out.
+
+        A step beside it hides one further out with the same id: which of the two the body got
+        would depend on which had finished.
+        """
+        further = {k: v for k, v in self.outer_types.items() if k == name or k not in self.ids}
+        return {**further, **{a: self.types.get(a) for a in self.ancestors.get(name, set())}}
+
 
 def _suggest(word: str, options: Iterable[str]) -> str:
     choices = list(options)
@@ -167,6 +178,7 @@ class _Compiler:
         self.diagnostics: list[Diagnostic] = []
         self.used_secrets: dict[str, str] = {}
         self.checked_agents: set[str] = set()
+        self.read_prompts: set[str] = set()
         try:
             self.library: dict[str, AgentSpec] = {k: d.model for k, d in project.agents().items()}
         except SpecError as exc:
@@ -567,6 +579,29 @@ class _Compiler:
                 loc,
                 node,
             )
+        elif text not in self.read_prompts:
+            self.read_prompts.add(text)
+            try:
+                self.check_hidden(read_text(path), f"{field_name} file '{text.strip()}'", loc, node)
+            except SpecError as exc:  # not text, or too large: it could not be used either
+                self.diagnostics.extend(exc.diagnostics)
+
+    def check_hidden(
+        self, value: Any, where: str, loc: tuple[str | int, ...], node: str | None = None
+    ) -> None:
+        """Warn about characters nobody reading the file would see, but a model would."""
+        codes = hidden_in("\n".join(_strings(value)))
+        if codes:
+            listed = ", ".join(codes[:5]) + (f" and {len(codes) - 5} more" if codes[5:] else "")
+            self.report(
+                "hidden_characters",
+                f"The {where} holds characters that do not show on screen ({listed}).",
+                "Remove them. Hidden text can give a model instructions that nobody reading the "
+                "file sees.",
+                loc,
+                node,
+                severity="warning",
+            )
 
     # --------------------------------------------------------------- agents
 
@@ -587,11 +622,14 @@ class _Compiler:
         if agent_id not in self.checked_agents:
             self.checked_agents.add(agent_id)
             self.check_agent_body(agent, node, scope, f"agent '{agent_id}'")
+            self.check_hidden(agent.model_dump(), f"agent '{agent_id}'", (*scope.loc, node), node)
             self._check_delegate_cycle(agent_id, node, scope)
         return agent
 
     def check_agent_body(self, agent: AgentBody, node: str, scope: _Scope, label: str) -> None:
-        self.model(agent.model, node, scope, "agent")
+        ref = self.model(agent.model, node, scope, "agent")
+        if ref is not None and (agent.tools or agent.delegates):
+            self.check_takes_tools(ref, node, scope, label)
         self.text_or_file(agent.instructions, node, scope, "instructions")
         for tool in agent.tools:
             if tool not in self.project.config.tools:
@@ -617,6 +655,21 @@ class _Compiler:
                 )
             else:
                 self.check_library_agent(delegate, node, scope)
+
+    def check_takes_tools(self, ref: ModelRef, node: str, scope: _Scope, label: str) -> None:
+        """Warn about an OpenAI model whose first call would be refused, after earlier steps ran."""
+        config = self.project.config.providers[ref.provider]
+        openai = config.kind == "openai_compat" and is_openai(config.base_url)
+        if openai and tools_refused(ref.model):
+            self.report(
+                "model_without_tools",
+                f"{label} has tools or delegates, but OpenAI's {ref.model} takes no tools "
+                "through Chat Completions, the API Texo Flow uses.",
+                f"Use {TOOL_MODELS} for it.",
+                (*scope.loc, node),
+                node,
+                severity="warning",
+            )
 
     def _check_delegate_cycle(self, start: str, node: str, scope: _Scope) -> None:
         stack: list[tuple[str, list[str]]] = [(start, [start])]
@@ -916,6 +969,15 @@ class _Compiler:
             self.value_type(part, name, scope, f"node '{name}'")
         if spec.auth is not None:
             self.used_secrets.setdefault(spec.auth.secret, f"HTTP node '{name}'")
+            if is_provider_key(self.project, spec.auth.secret):
+                self.report(
+                    "model_key",
+                    f"HTTP node '{name}' would send '{spec.auth.secret}', a model provider's key.",
+                    "Model keys are only sent to their model provider. Store a separate key for "
+                    "this request with: texo secrets set <name> --host <host>",
+                    (*scope.loc, name, "auth"),
+                    name,
+                )
 
     def branch_edges(self, name: str, spec: BranchNode, scope: _Scope) -> None:
         targets = [c.goto for c in spec.cases] + ([spec.default] if spec.default else [])
@@ -975,10 +1037,7 @@ class _Compiler:
             loc=(*scope.loc, name),
             ids=["node"],
             item=item,
-            outer_types={
-                **scope.outer_types,
-                **{a: scope.types.get(a) for a in scope.ancestors.get(name, set())},
-            },
+            outer_types=scope.seen_inside(name),
             outer_all={*scope.outer_all, *scope.ids},
             loop_input=scope.loop_input,
             loop_types=scope.loop_types,
@@ -994,10 +1053,7 @@ class _Compiler:
         inner = _Scope(
             loc=(*scope.loc, name, "nodes"),
             ids=list(spec.nodes),
-            outer_types={
-                **scope.outer_types,
-                **{a: scope.types.get(a) for a in scope.ancestors.get(name, set())},
-            },
+            outer_types=scope.seen_inside(name),
             outer_all={*scope.outer_all, *scope.ids},
             item=scope.item,
             loop_input=loop_input if loop_input is not None else True,
@@ -1090,6 +1146,11 @@ class _Compiler:
         self.check_secrets()
         plan.secrets = frozenset(flow.permissions.secrets)
         self.check_trifecta(plan)
+        for node_id, node in flow.nodes.items():
+            self.check_hidden(node.model_dump(), f"step '{node_id}'", ("nodes", node_id), node_id)
+        self.check_hidden(
+            flow.model_dump(exclude={"nodes"}), "workflow's settings", ("description",)
+        )
         for name, field_spec in flow.inputs.items():
             if field_spec.default is not None and not value_matches(field_spec.default, field_spec):
                 self.report(
@@ -1222,6 +1283,20 @@ def _ref_key(node: ast.expr) -> str:
             return "$" + ".".join([node.id, *reversed(parts)])
         else:
             return ""
+
+
+def _strings(value: Any) -> Iterable[str]:
+    """Every string in a value, the names in mappings included."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            yield item
+        elif isinstance(item, Mapping):
+            stack.extend(item)
+            stack.extend(item.values())
+        elif isinstance(item, list | tuple):
+            stack.extend(item)
 
 
 def _literals(node: ast.expr) -> list[Any]:

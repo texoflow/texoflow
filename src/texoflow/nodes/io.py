@@ -10,10 +10,11 @@ from texoflow.errors import RunError
 from texoflow.nodes.base import NodeCall
 from texoflow.runtime.schema import problems
 from texoflow.runtime.values import ensure_json, resolve
-from texoflow.security.net import DEFAULT_TIMEOUT_S, check_url, fetch
-from texoflow.security.permissions import host_allowed
+from texoflow.security.net import DEFAULT_TIMEOUT_S, fetch
+from texoflow.security.permissions import denied, host_allowed, is_provider_key
+from texoflow.security.redact import redact_value
 from texoflow.spec.fields import object_of
-from texoflow.spec.nodes import HttpNode, ToolNode
+from texoflow.spec.nodes import HttpAuth, HttpNode, ToolNode
 
 
 async def run_tool(call: NodeCall) -> Any:
@@ -35,6 +36,21 @@ async def run_tool(call: NodeCall) -> Any:
     return result
 
 
+def _auth_header(call: NodeCall, auth: HttpAuth, host: str, local: bool) -> dict[str, str]:
+    """The header with the node's secret, if that secret may go to ``host``."""
+    if is_provider_key(call.ctx.runtime.project, auth.secret):  # lint says so too
+        denied(
+            f"HTTP node '{call.id}' would send '{auth.secret}', a model provider's key.",
+            "Model keys are only sent to their model provider. Store a separate key for this "
+            f"request with: texo secrets set <name> --host {host}",
+            call.id,
+        )
+    secret = call.ctx.secrets.get_for(auth.secret, host, local=local, node=call.id)
+    if auth.scheme == "bearer":
+        return {"Authorization": f"Bearer {secret}"}
+    return {auth.header: secret}
+
+
 async def run_http(call: NodeCall) -> Any:
     spec = cast(HttpNode, call.pn.spec)
     what = f"HTTP node '{call.id}'"
@@ -46,15 +62,7 @@ async def run_http(call: NodeCall) -> Any:
             "Write query: {name: value}.",
             node=call.id,
         )
-    # The url is checked before the secret is even fetched.
-    check_url(spec.url, has_secret=spec.auth is not None, node=call.id, what=what)
-    headers = dict(spec.headers or {})
-    if spec.auth is not None:
-        secret = call.ctx.secrets.get(spec.auth.secret)
-        if spec.auth.scheme == "bearer":
-            headers["Authorization"] = f"Bearer {secret}"
-        else:
-            headers[spec.auth.header] = secret
+    auth = spec.auth
     fetched = await fetch(
         spec.url,
         grant=call.ctx.grant,
@@ -63,8 +71,10 @@ async def run_http(call: NodeCall) -> Any:
         method=spec.method,
         params=query,
         json_body=body if body is not None and spec.method != "GET" else None,
-        headers=headers,
-        has_secret=spec.auth is not None,
+        headers=spec.headers,
+        has_secret=auth is not None,
+        # Called by fetch with the host it is about to connect to, after every other check.
+        authorize=(lambda host, local: _auth_header(call, auth, host, local)) if auth else None,
         max_bytes=spec.max_bytes,
         timeout_s=spec.timeout_s or DEFAULT_TIMEOUT_S,
         node=call.id,
@@ -84,8 +94,9 @@ async def run_http(call: NodeCall) -> Any:
                 node=call.id,
                 code="http",
             ) from None
+    # A server may send back the key it was given; a later step could then pass it to any host.
     return ensure_json(
-        {"status": fetched.status, "headers": fetched.headers, "body": parsed},
+        redact_value({"status": fetched.status, "headers": fetched.headers, "body": parsed}),
         f"{what} response",
     )
 

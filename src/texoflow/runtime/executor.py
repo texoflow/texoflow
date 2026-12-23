@@ -28,7 +28,7 @@ from texoflow.runtime.checkpoints import NodeRecord
 from texoflow.runtime.context import ApprovalRequest, RunContext
 from texoflow.runtime.values import Scope, ensure_json
 from texoflow.security.redact import redact, redact_value
-from texoflow.spec.nodes import BranchNode
+from texoflow.spec.nodes import BranchNode, HumanApprovalNode
 
 Recorder = Callable[[NodeRecord], None]
 
@@ -212,6 +212,10 @@ class _Scheduler:
                 self.scope.results[node_id] = prior.output
                 if prior.status == "skipped":
                     self.scope.skipped.add(node_id)
+                elif self.was_rejected(node_id):
+                    # Interrupted between saving the "no" and ending the run: it still means no.
+                    self.outcome.rejected = node_id
+                    return self.outcome
         try:
             self.schedule()
             while self.running:
@@ -226,6 +230,14 @@ class _Scheduler:
             if self.running:
                 await asyncio.gather(*self.running, return_exceptions=True)
         return self.outcome
+
+    def was_rejected(self, node_id: str) -> bool:
+        """Whether a saved approval step was answered with anything but yes, and ends the run."""
+        spec = self.plan.nodes[node_id].spec
+        if not isinstance(spec, HumanApprovalNode) or spec.on_reject != "stop":
+            return False
+        saved = self.scope.results.get(node_id)
+        return not (isinstance(saved, dict) and saved.get("approved") is True)
 
     def active(self, pred: str, node: str) -> bool:
         """Whether the edge ``pred -> node`` carries control (branches choose one target)."""

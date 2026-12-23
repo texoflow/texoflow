@@ -224,6 +224,8 @@ export interface Pending {
   node: string;
   message: string;
   value: Json;
+  /** The value as written by the server: a browser rounds large whole numbers. */
+  text: string;
   /** Proves which value was on screen when the answer was given. */
   seal: string;
 }

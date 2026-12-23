@@ -13,6 +13,12 @@ from texoflow.spec.nodes import Edge, Node
 MIN_RISK_REASON = 20
 
 
+def is_labelled(spec: FieldSpec) -> bool:
+    """Whether a field, or anything inside it, has a ``trust`` or ``sensitivity`` label."""
+    inside = [*(spec.properties or {}).values(), *([spec.items] if spec.items else [])]
+    return bool(spec.trust or spec.sensitivity) or any(map(is_labelled, inside))
+
+
 class FlowSpec(SpecModel):
     """A workflow: typed inputs and outputs, nodes, and the edges between them."""
 
@@ -26,6 +32,18 @@ class FlowSpec(SpecModel):
     limits: Limits = Field(default_factory=Limits)
     permissions: Permissions = Field(default_factory=Permissions)
     accept_risk: dict[Literal["trifecta"], str] | None = None
+
+    @field_validator("outputs")
+    @classmethod
+    def _no_output_labels(cls, value: dict[str, OutputSpec]) -> dict[str, OutputSpec]:
+        for name, spec in value.items():
+            if is_labelled(spec):
+                raise ValueError(
+                    f"outputs.{name} has a trust or sensitivity label, which means nothing on a "
+                    "flow's output; put it where the content comes in: on the flow's input, or on "
+                    "the output_schema of the agent or step that produces it"
+                )
+        return value
 
     @field_validator("accept_risk")
     @classmethod

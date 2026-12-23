@@ -10,8 +10,8 @@ from __future__ import annotations
 import ipaddress
 import re
 import tomllib
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, replace
 from functools import cache
 from importlib import resources
 from typing import Any
@@ -25,13 +25,23 @@ PER_TOKENS = 1_000_000
 
 @dataclass(frozen=True)
 class Price:
-    """US dollars per million input and output tokens."""
+    """US dollars per million input and output tokens.
+
+    Some models cost more for long prompts: above ``long_from`` input tokens the whole call is
+    charged at ``long_input`` and ``long_output``.
+    """
 
     input: float
     output: float
+    long_from: int | None = None
+    long_input: float = 0.0
+    long_output: float = 0.0
 
     def cost(self, usage: Usage) -> float:
-        return (usage.input_tokens * self.input + usage.output_tokens * self.output) / PER_TOKENS
+        long = self.long_from is not None and usage.input_tokens > self.long_from
+        per_input = self.long_input if long else self.input
+        per_output = self.long_output if long else self.output
+        return (usage.input_tokens * per_input + usage.output_tokens * per_output) / PER_TOKENS
 
 
 FREE = Price(0.0, 0.0)
@@ -52,10 +62,33 @@ def bundled() -> dict[str, dict[str, Price]]:
     table: dict[str, dict[str, Price]] = {}
     for kind, models in data.items():
         if isinstance(models, dict):
-            table[kind] = {
-                name: Price(float(p["input"]), float(p["output"])) for name, p in models.items()
-            }
+            table[kind] = {name: _price(row) for name, row in models.items()}
     return table
+
+
+def _price(row: Mapping[str, Any]) -> Price:
+    price = Price(float(row["input"]), float(row["output"]))
+    if "long" not in row:
+        return price
+    long = row["long"]
+    return replace(
+        price,
+        long_from=int(long["from"]),
+        long_input=float(long["input"]),
+        long_output=float(long["output"]),
+    )
+
+
+def _highest(prices: Iterable[Price]) -> Price:
+    """At least as dear as every one of ``prices``, for short and for long prompts."""
+    known = list(prices)
+    return Price(
+        max(p.input for p in known),
+        max(p.output for p in known),
+        min((p.long_from for p in known if p.long_from is not None), default=None),
+        max(max(p.input, p.long_input) for p in known),
+        max(max(p.output, p.long_output) for p in known),
+    )
 
 
 def as_of() -> str:
@@ -83,6 +116,11 @@ _SNAPSHOT = re.compile(
 """Suffixes that name a snapshot of the same model: -2025-04-14, -20251001, -001, -latest.
 
 Anything else (-pro, -audio-preview, -deep-research) may be a different, dearer model."""
+
+
+def base_name(model: str) -> str:
+    """The model a snapshot name stands for: ``gpt-4.1-2025-04-14`` is ``gpt-4.1``."""
+    return _SNAPSHOT.sub("", model)
 
 
 def _match(models: Mapping[str, Price], model: str) -> Price | None:
@@ -114,8 +152,7 @@ def price_for(
     if known is not None:
         return Priced(known, known=True)
     # Not just this kind's table: an openai_compat gateway (OpenRouter...) serves every vendor.
-    candidates = [p for t in table.values() for p in t.values()]
-    highest = Price(max(p.input for p in candidates), max(p.output for p in candidates))
+    highest = _highest(p for t in table.values() for p in t.values())
     _warn_unknown(provider, model)
     return Priced(highest, known=False)
 

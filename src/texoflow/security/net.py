@@ -6,7 +6,7 @@ link-local and other non-public addresses need ``private_network: true``; cloud 
 addresses are always refused); then the connection goes to the checked address, with the
 original name kept for the Host header and TLS (so a second, different DNS answer cannot be
 used). Redirects are never followed, proxies and ``.netrc`` are ignored, bodies are capped
-before and after decompression.
+before and after decompression, and ``timeout_s`` limits the whole request, not each read.
 """
 
 from __future__ import annotations
@@ -25,6 +25,11 @@ from texoflow.security.permissions import Grant, denied
 
 Resolver = Callable[[str, int], Awaitable[list[str]]]
 """``(host, port) -> addresses``. Injectable so tests never touch real DNS."""
+Authorize = Callable[[str, bool], Mapping[str, str]]
+"""``(host, local) -> headers``: decides whether the caller's secrets may go to ``host``.
+
+Called once, after every other check, with the host the request is about to go to. Raises to
+refuse; returns the headers that carry a secret, if any. ``local`` is a server on this computer."""
 
 DEFAULT_TIMEOUT_S = 30.0
 RESOLVE_TIMEOUT_S = 10.0
@@ -132,6 +137,16 @@ def _public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     return ip.is_global and not (ip.is_multicast or ip.is_reserved or ip.is_unspecified)
 
 
+def _on_this_computer(host: str, address: str) -> bool:
+    """Named as this computer (localhost, 127.0.0.1) and found here too.
+
+    The name alone could be answered by a DNS server; the address alone could be a public name
+    that points here today and elsewhere tomorrow.
+    """
+    named = host.rstrip(".") == "localhost" or _is_ip(host)
+    return named and all(ip.is_loopback for ip in _addresses(address))
+
+
 def _is_ip(host: str) -> bool:
     try:
         ipaddress.ip_address(host.strip("[]"))
@@ -191,65 +206,111 @@ async def fetch(
     json_body: Any = None,
     headers: Mapping[str, str] | None = None,
     has_secret: bool = False,
+    authorize: Authorize | None = None,
     max_bytes: int = 1_000_000,
     timeout_s: float = DEFAULT_TIMEOUT_S,
     node: str | None = None,
     what: str = "A request",
 ) -> Fetched:
-    """Send one request with every check above; raise RunError or PermissionDenied."""
+    """Send one request with every check above; raise RunError or PermissionDenied.
+
+    A caller with a secret passes ``has_secret`` (https only) and ``authorize`` (which hosts).
+    """
     import httpx  # noqa: PLC0415 - lazy
 
     parsed = check_url(url, has_secret=has_secret, node=node, what=what)
     host = parsed.host.lower()
     grant.check_host(host, node=node, what=what)
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    address = await checked_address(
-        host, port, grant=grant, resolver=resolver or system_resolver, node=node, what=what
-    )
+    try:
+        # httpx only limits each read: a server sending a byte now and then would never end.
+        async with asyncio.timeout(timeout_s):
+            address = await checked_address(
+                host, port, grant=grant, resolver=resolver or system_resolver, node=node, what=what
+            )
+            secret = authorize(host, _on_this_computer(host, address)) if authorize else {}
+            fetched = await _send(
+                parsed,
+                address,
+                transport=transport,
+                method=method,
+                params=params,
+                json_body=json_body,
+                headers={**(headers or {}), **secret},
+                max_bytes=max_bytes,
+                timeout_s=timeout_s,
+                node=node,
+                what=what,
+            )
+    except (TimeoutError, httpx.TimeoutException):
+        raise RunError(
+            f"{what}: {host} did not answer within {timeout_s:g} s.",
+            "Try again later, or raise timeout_s.",
+            node=node,
+            code="timeout",
+            retryable=True,
+        ) from None
+    except httpx.HTTPError as exc:
+        raise RunError(
+            f"{what}: the request to {host} failed ({type(exc).__name__}).",
+            "Check the address and your network connection.",
+            node=node,
+            code="http",
+            retryable=True,
+        ) from None
+    _check_status(fetched.status, host, node, what)
+    return fetched
+
+
+async def _send(
+    parsed: Any,
+    address: str,
+    *,
+    transport: Any,
+    method: str,
+    params: Mapping[str, Any] | None,
+    json_body: Any,
+    headers: Mapping[str, str],
+    max_bytes: int,
+    timeout_s: float,
+    node: str | None,
+    what: str,
+) -> Fetched:
+    """The exchange itself, with a destination that was already checked."""
+    import httpx  # noqa: PLC0415 - lazy
+
     pinned = parsed.copy_with(host=address)  # connect to the address that was checked
     # The caller may not set headers that decide where or how the request is framed.
-    own = {k: v for k, v in (headers or {}).items() if k.lower() not in _FIXED_HEADERS}
+    own = {k: v for k, v in headers.items() if k.lower() not in _FIXED_HEADERS}
     sent = {"Accept-Encoding": "gzip, deflate", **own}
     sent["Host"] = parsed.netloc.decode("ascii")  # the name the server and TLS expect
-    async with httpx.AsyncClient(
-        transport=transport,
-        follow_redirects=False,  # a redirect could lead to a host outside the allowlist
-        timeout=timeout_s,
-        trust_env=False,  # no proxies or .netrc credentials picked up from the environment
-    ) as client:
-        try:
-            async with client.stream(
-                method,
-                pinned,
-                params=params,
-                json=json_body,
-                headers=sent,
-                extensions={"sni_hostname": host},
-            ) as response:
-                raw = await _read_limited(response, max_bytes, node, what)
-                status = response.status_code
-                kept = {
-                    k.lower(): v
-                    for k, v in response.headers.items()
-                    if k.lower() not in _DROPPED_RESPONSE_HEADERS
-                }
-                encoding = response.encoding or "utf-8"
-        except httpx.TimeoutException:
-            raise RunError(
-                f"{what}: {host} did not answer within {timeout_s:g} s.",
-                "Try again later, or raise timeout_s.",
-                node=node,
-                code="timeout",
-                retryable=True,
-            ) from None
-        except httpx.HTTPError as exc:
-            raise RunError(
-                f"{what}: the request to {host} failed ({type(exc).__name__}).",
-                "Check the address and your network connection.",
-                node=node,
-                code="http",
-                retryable=True,
-            ) from None
+    async with (
+        httpx.AsyncClient(
+            transport=transport,
+            follow_redirects=False,  # a redirect could lead to a host outside the allowlist
+            timeout=timeout_s,
+            trust_env=False,  # no proxies or .netrc credentials picked up from the environment
+        ) as client,
+        client.stream(
+            method,
+            pinned,
+            params=params,
+            json=json_body,
+            headers=sent,
+            extensions={"sni_hostname": parsed.host.lower()},
+        ) as response,
+    ):
+        body = await _read_limited(response, max_bytes, node, what)
+        kept = {
+            k.lower(): v
+            for k, v in response.headers.items()
+            if k.lower() not in _DROPPED_RESPONSE_HEADERS
+        }
+        return Fetched(response.status_code, kept, body, response.encoding or "utf-8")
+
+
+def _check_status(status: int, host: str, node: str | None, what: str) -> None:
+    """Only a success is a result: redirects and errors are raised."""
     if 300 <= status < 400:
         raise RunError(
             f"{what}: {host} answered with a redirect ({status}), which is not followed.",
@@ -266,7 +327,6 @@ async def fetch(
             code="http",
             retryable=retryable,
         )
-    return Fetched(status, kept, raw, encoding)
 
 
 def _too_large(node: str | None, what: str, limit: int) -> RunError:
@@ -295,9 +355,14 @@ async def _read_limited(response: Any, limit: int, node: str | None, what: str) 
         )
     # wbits 47 reads both gzip and zlib streams.
     inflate = zlib.decompressobj(47) if encoding in {"gzip", "deflate"} else None
+    # Data that does not compress grows a little (headers, block marks): that is not too large.
+    raw_limit = limit if inflate is None else limit + limit // 1_000 + 1_024
     chunks: list[bytes] = []
-    size = 0
+    size = raw_size = 0
     async for raw in response.aiter_raw():
+        raw_size += len(raw)  # compressed data can be endless and still hold nothing
+        if raw_size > raw_limit:
+            raise _too_large(node, what, limit)
         if inflate is None:
             data = raw
         else:
@@ -312,6 +377,14 @@ async def _read_limited(response: Any, limit: int, node: str | None, what: str) 
                 ) from None
             if inflate.unconsumed_tail:
                 raise _too_large(node, what, limit)
+            if inflate.unused_data:  # padding, or a second gzip member: never dropped silently
+                raise RunError(
+                    f"{what}: the response has data after the end of its compressed content.",
+                    "Ask the API for an uncompressed response, with the request header "
+                    "Accept-Encoding: identity.",
+                    node=node,
+                    code="http",
+                )
         size += len(data)
         if size > limit:
             raise _too_large(node, what, limit)
@@ -321,6 +394,7 @@ async def _read_limited(response: Any, limit: int, node: str | None, what: str) 
 
 __all__ = [
     "METADATA_ADDRESSES",
+    "Authorize",
     "Fetched",
     "Resolver",
     "checked_address",

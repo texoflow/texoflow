@@ -37,11 +37,29 @@ export function shown(value: Json): string {
   return textOf(value) ?? JSON.stringify(value, null, 2);
 }
 
-/** Invisible and direction-changing characters as codes, so text cannot pose as something else. */
+/**
+ * Invisible and direction-changing characters as codes, so text cannot pose as something else.
+ * The one kept is the ordinary "show this symbol as an emoji" mark. The terminal does the same in
+ * `src/texoflow/security/hidden.py`: keep the two alike.
+ */
 export function visible(written: string): string {
-  return written.replace(
-    /[^\P{C}\n\t]|\u034f|\u17b4|\u17b5|[\u115f\u1160\u2028\u2029\u2800\u3164\uffa0]/gu,
-    (character) =>
-      `[U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}]`,
-  );
+  return written
+    .replaceAll("\r\n", "\n")
+    .replace(
+      /[^\P{C}\n\t]|\p{Default_Ignorable_Code_Point}|[\u2028\u2029\u2800]/gu,
+      (character, at: number, all: string) =>
+        character === "\ufe0f" && /[\p{So}\p{Sm}]$/u.test(all.slice(Math.max(0, at - 2), at))
+          ? character
+          : `[U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}]`,
+    );
+}
+
+/** `visible`, with long empty stretches named: they would push text out of sight. */
+export function exact(written: string): string {
+  return visible(written)
+    .replace(
+      /\n(?:[^\S\n]*\n){5,}/g,
+      (gap) => `\n[${String(gap.split("\n").length - 2)} empty lines]\n`,
+    )
+    .replace(/[^\S\n]{40,}/g, (gap) => ` [${String(gap.length)} spaces] `);
 }

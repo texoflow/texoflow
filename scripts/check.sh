@@ -5,6 +5,7 @@
 #   bash scripts/check.sh            # everything
 #   SKIP_FRONTEND=1 bash scripts/check.sh
 #   RELEASE=1 bash scripts/check.sh      # before building a release: reinstall the frontend
+#   SKIP_E2E=1 bash scripts/check.sh     # without the browser tests
 #   SKIP_AUDIT=1 bash scripts/check.sh   # offline: skip pip-audit and npm audit
 
 set -u
@@ -55,7 +56,7 @@ fi
 
 step "pytest + coverage"         "$UV" run python -m pytest -q --cov --cov-report=term -m "not live and not e2e"
 
-if [ -d tests/e2e ] && [ -z "${SKIP_FRONTEND:-}" ]; then
+if [ -z "${SKIP_E2E:-}" ] && [ -z "${SKIP_FRONTEND:-}" ]; then
   step "e2e (Playwright)"        "$UV" run python -m pytest -q -m e2e tests/e2e
 fi
 

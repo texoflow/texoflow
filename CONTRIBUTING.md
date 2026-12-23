@@ -46,6 +46,13 @@ two reference pages of the guide.
 
 Add a line to `CHANGELOG.md` if people who use Texo Flow would notice the change.
 
+## Releases
+
+For the lead maintainer. Set the version in `src/texoflow/_version.py`, give it a section in
+`CHANGELOG.md`, and push. When the checks on GitHub pass, publish a release there with the tag
+`v<version>`. A version such as `0.2.0rc1` has to be marked as a pre-release and goes to TestPyPI; `0.2.0`
+goes to PyPI. The workflow builds the packages, tries them and uploads them without a stored token.
+
 ## Sign off your commits
 
 We use the [Developer Certificate of Origin](https://developercertificate.org/). With it you say that you

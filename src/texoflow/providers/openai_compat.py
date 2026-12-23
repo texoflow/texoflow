@@ -8,8 +8,14 @@ from __future__ import annotations
 
 import json
 from typing import Any
-from urllib.parse import urlsplit
 
+from texoflow.providers._openai_models import (
+    TOOL_MODELS,
+    is_openai,
+    takes_temperature,
+    tool_effort,
+    tools_refused,
+)
 from texoflow.providers._sdk import (
     DEFAULT_URLS,
     NO_KEY,
@@ -80,13 +86,13 @@ class OpenAICompatProvider(OwnsClient):
         refuse_env_headers("OPENAI_CUSTOM_HEADERS", name)
         address = base_url or DEFAULT_URL  # explicit, so OPENAI_BASE_URL is never used
         # OPENAI_ORG_ID / OPENAI_PROJECT_ID are read by the SDK; only OpenAI itself gets them.
-        foreign = urlsplit(address).hostname != urlsplit(DEFAULT_URL).hostname
+        self._is_openai = is_openai(base_url)
         self._owned = (
             None
             if http_client
             else safe_client(
                 timeout_s,
-                strip_headers=("openai-organization", "openai-project") if foreign else (),
+                strip_headers=() if self._is_openai else ("openai-organization", "openai-project"),
             )
         )
         self._client = openai.AsyncOpenAI(
@@ -104,11 +110,17 @@ class OpenAICompatProvider(OwnsClient):
         kwargs: dict[str, Any] = {
             "model": request.model,
             "messages": [_message(m) for m in request.messages],
-            "temperature": request.temperature,
         }
+        if takes_temperature(request.model):
+            kwargs["temperature"] = request.temperature
         if request.max_tokens is not None:
-            kwargs["max_tokens"] = request.max_tokens
+            # OpenAI's reasoning models refuse max_tokens; older local servers know nothing else.
+            limit = "max_completion_tokens" if self._is_openai else "max_tokens"
+            kwargs[limit] = request.max_tokens
         if request.tools:
+            effort = tool_effort(request.model) if self._is_openai else None
+            if effort is not None:
+                kwargs["reasoning_effort"] = effort
             kwargs["tools"] = [
                 {
                     "type": "function",
@@ -131,10 +143,19 @@ class OpenAICompatProvider(OwnsClient):
             }
         return kwargs
 
+    def _no_tools(self, request: ChatRequest) -> bool:
+        return self._is_openai and bool(request.tools) and tools_refused(request.model)
+
     async def complete(self, request: ChatRequest) -> ChatResponse:
         try:
             response = await self._client.chat.completions.create(**self._arguments(request))
         except self._errors as exc:
+            if getattr(exc, "status_code", None) in {400, 404} and self._no_tools(request):
+                raise ProviderError(
+                    f"OpenAI's {request.model} takes no tools through Chat Completions, the API "
+                    "Texo Flow uses.",
+                    f"For an agent with tools or delegates, use {TOOL_MODELS}.",
+                ) from None
             raise provider_error(exc, self.name, local=is_local(self.base_url)) from None
         raw = response.usage
         usage = Usage(raw.prompt_tokens, raw.completion_tokens) if raw else Usage()

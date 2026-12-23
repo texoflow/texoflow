@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import hashlib
 import json
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
@@ -23,7 +22,7 @@ from texoflow.runtime.checkpoints import (
     SqliteStore,
     check_run_id,
 )
-from texoflow.runtime.context import Event
+from texoflow.runtime.context import Event, approval_seal
 from texoflow.security.redact import log
 from texoflow.studio.workspace import ConflictError, NotFoundError, Workspace
 from texoflow.workflow import RunResult, Workflow, load
@@ -82,7 +81,11 @@ class Runs:
                     "node": p["node"],
                     "message": p["message"],
                     "value": value,
-                    "seal": _seal(run_id, p["node"], value),
+                    # As the seal sees it: a browser rounds whole numbers above 2**53.
+                    "text": value
+                    if isinstance(value, str)
+                    else json.dumps(value, ensure_ascii=False, indent=2),
+                    "seal": approval_seal(run_id, p["node"], value),
                 }
                 for p in record.pending or []
                 for value in [nodes[p["node"]].output if p["node"] in nodes else None]
@@ -127,7 +130,9 @@ class Runs:
                 code="stale_answer",
             )
         path = self.workspace.flow_path(self._file_of(shown["flow"]))
-        return await self._begin(path, lambda w: w.aresume(run_id, approved, node=node, note=note))
+        return await self._begin(
+            path, lambda w: w.aresume(run_id, approved, node=node, note=note, seal=seal)
+        )
 
     async def stop(self, run_id: str) -> None:
         """End a run now. Steps already finished are kept; it can be continued later."""
@@ -253,11 +258,6 @@ def _collect(task: asyncio.Task[RunResult]) -> None:
     """Take a task's exception, so asyncio never logs its traceback (it could hold a key)."""
     if not task.cancelled():
         task.exception()
-
-
-def _seal(run_id: str, node: str, value: Any) -> str:
-    written = json.dumps([run_id, node, value], sort_keys=True, default=str)
-    return hashlib.sha256(written.encode()).hexdigest()
 
 
 def _summary(record: RunRecord) -> dict[str, Any]:

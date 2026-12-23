@@ -11,36 +11,42 @@ leak that data. This check follows data through the flow's references and report
 
 Labels, per value: ``untrusted`` (from ``trust: untrusted`` inputs, ``output_trust: untrusted``
 tools, http responses), ``private`` (``sensitivity: private`` inputs, ``reads_private`` tools,
-file access, authenticated http responses) and ``steered`` (written by a model that saw
-untrusted content). A ``human_approval`` node clears ``steered``: a person has seen the value.
+file access, authenticated http responses), ``steered`` (written by a model that saw untrusted
+content) and ``unchecked`` (untrusted, and no person has approved it). ``trust`` and
+``sensitivity`` count at any depth, and in an agent's ``input_schema`` and an agent's, model's or
+tool's ``output_schema`` too.
+
+A ``human_approval`` node clears ``steered`` and ``unchecked``: a person has seen the value, so it
+may be sent. It stays ``untrusted``: a model that reads it later may still be steered by it.
+Labels only ever add up, so mixing an approved value with another one never hides the other's.
 Deterministic steps pass labels through. Model provider calls are not outbound channels here.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from texoflow.compile.plan import Plan, PlanNode
 from texoflow.project import Project
 from texoflow.spec.agent import AgentBody, AgentSpec
 from texoflow.spec.common import Ref, parse_ref
-from texoflow.spec.fields import FieldSpec
+from texoflow.spec.fields import FieldSpec, Labels, field_labels
 from texoflow.spec.nodes import (
     AgentNode,
     HttpNode,
     HumanApprovalNode,
     InputNode,
     LlmNode,
-    LoopNode,
     MapNode,
     MergeNode,
     RouterNode,
     ToolNode,
 )
 
-UNTRUSTED, PRIVATE, STEERED = "untrusted", "private", "steered"
+UNTRUSTED, PRIVATE = "untrusted", "private"
+STEERED, UNCHECKED = "steered", "unchecked"
 Taint = dict[str, frozenset[str]]
 """Label -> where it came from ("input 'ticket'", "tool 'read_email'")."""
 
@@ -81,6 +87,29 @@ def _merge(*parts: Mapping[str, Iterable[str]]) -> Taint:
     return {k: frozenset(v) for k, v in out.items() if v}
 
 
+def _source(untrusted: Collection[str], private: Collection[str]) -> Taint:
+    """The labels of content from these origins, before any person has checked it."""
+    return _merge({UNTRUSTED: untrusted, UNCHECKED: untrusted, PRIVATE: private})
+
+
+def _schema_labels(
+    fields: Mapping[str, FieldSpec] | None, owner: str, path: tuple[str, ...] = ()
+) -> Labels:
+    """A schema's labels, named for messages: ``agent 'Mailer' input 'mail.body'``."""
+    found = field_labels(fields, path)
+    return Labels(
+        frozenset(f"{owner} '{name}'" for name in found.untrusted),
+        frozenset(f"{owner} '{name}'" for name in found.private),
+    )
+
+
+def _agent_input(agents: Iterable[AgentBody]) -> Taint:
+    """What the agents' own ``input_schema`` says about the content they are given."""
+    return _merge(
+        *(_source(*_schema_labels(a.input_schema, f"agent '{a.name}' input")) for a in agents)
+    )
+
+
 def _names(origins: Iterable[str]) -> str:
     items = sorted(origins)
     return ", ".join(items[:3]) + (f" and {len(items) - 3} more" if len(items) > 3 else "")
@@ -93,6 +122,19 @@ class _Caps:
     outbound: frozenset[str] = frozenset()
 
 
+@dataclass(frozen=True)
+class _Scope:
+    """What references mean inside one graph, as ``runtime.values.Scope`` resolves them."""
+
+    results: dict[str, Taint | None] = field(default_factory=dict)
+    """Steps by id, a graph's own replacing outer ones. None is an input node: reading its
+    fields is reading the flow's inputs, which are labelled one by one."""
+    item: Taint = field(default_factory=dict)
+    """``$item``: replaced by a map only."""
+    loop: Taint = field(default_factory=dict)
+    """``$loop``: replaced by a loop only."""
+
+
 class _Checker:
     def __init__(
         self, inputs: Mapping[str, FieldSpec], project: Project, library: Mapping[str, AgentSpec]
@@ -101,24 +143,17 @@ class _Checker:
         self.project = project
         self.library = library
         self.findings: list[Finding] = []
-        self.input_nodes: set[str] = set()
+        self.settled: dict[tuple[str | int, ...], Taint] = {}
+        """What ``$loop`` held when a loop was last checked, by the loop's path."""
         self.provider_secrets = {
             p.secret for p in project.config.providers.values() if p.secret is not None
         }
 
     # ------------------------------------------------------------ sources
 
-    def input_taint(self, name: str | None) -> Taint:
-        # `$inputs` on its own (or an unknown name) means every input.
-        names = [name] if name is not None and name in self.inputs else list(self.inputs)
-        fields = [self.inputs[n] for n in names]
-        out: dict[str, set[str]] = {}
-        for field_name, spec in zip(names, fields, strict=True):
-            if spec.trust == UNTRUSTED:
-                out.setdefault(UNTRUSTED, set()).add(f"input '{field_name}'")
-            if spec.sensitivity == "private":
-                out.setdefault(PRIVATE, set()).add(f"input '{field_name}'")
-        return _merge(out)
+    def input_taint(self, path: tuple[str, ...]) -> Taint:
+        """Labels of ``$inputs.<path>``; no path (or an unknown name) means every input."""
+        return _source(*_schema_labels(self.inputs, "input", path))
 
     def tool_caps(self, names: Iterable[str]) -> _Caps:
         untrusted: set[str] = set()
@@ -128,6 +163,9 @@ class _Checker:
             config = self.project.config.tools.get(name)
             if config is None:
                 continue
+            labels = _schema_labels(config.output_schema, f"tool '{name}' output")
+            untrusted |= labels.untrusted
+            private |= labels.private
             if config.output_trust == UNTRUSTED:
                 untrusted.add(f"tool '{name}'")
             if config.reads_private:
@@ -160,93 +198,109 @@ class _Checker:
             for delegate in body.delegates:
                 if delegate not in seen and delegate in self.library:
                     seen.add(delegate)
-                    stack.append(self.library[delegate])
+                    helper = self.library[delegate]
+                    stack.append(helper)
+                    # The caller writes what a delegate is given and reads what it returns.
+                    given = _schema_labels(helper.input_schema, f"agent '{helper.name}' input")
+                    back = _schema_labels(helper.output_schema, f"agent '{helper.name}' output")
+                    untrusted |= given.untrusted | back.untrusted
+                    private |= given.private | back.private
         return _Caps(frozenset(untrusted), frozenset(private), frozenset(outbound))
 
     # ------------------------------------------------------------ flow
 
-    def plan(
-        self,
-        plan: Plan,
-        path: tuple[str | int, ...],
-        outer: Taint,
-        out: dict[str, Taint] | None = None,
-    ) -> dict[str, Taint]:
-        """Taint of every node's output; ``outer`` is what ``$item`` / ``$loop`` refer to."""
-        out = {} if out is None else out
+    def plan(self, plan: Plan, path: tuple[str | int, ...], around: _Scope) -> list[Taint]:
+        """The taint of every node's output, in run order; ``around`` is what the graph sees."""
+        scope = replace(around, results=dict(around.results))
+        before: dict[str, set[str]] = {}
+        taints: list[Taint] = []
         for node_id in plan.order:
-            if isinstance(plan.nodes[node_id].spec, InputNode):
-                self.input_nodes.add(node_id)
             pn = plan.nodes[node_id]
-            incoming = self.incoming(pn, out, outer)
-            out[node_id] = self.node(pn, incoming, (*path, node_id), out)
-        return out
+            before[node_id] = {step for p in pn.preds for step in (p, *before[p])}
+            incoming = self.incoming(pn, scope)
+            if pn.body is None:
+                taint = self.node(pn, incoming, (*path, node_id))
+            else:
+                body = self.around_body(plan, node_id, before[node_id], around, scope)
+                taint = self.repeat(pn, pn.body, incoming, (*path, node_id), body)
+            scope.results[node_id] = None if isinstance(pn.spec, InputNode) else taint
+            taints.append(taint)
+        return taints
 
-    def incoming(self, pn: PlanNode, out: Mapping[str, Taint], outer: Taint) -> Taint:
-        spec = pn.spec
-        data = spec.model_dump(exclude={"node", "nodes", "edges", "agent"})
-        parts: list[Taint] = []
-        for ref in _refs(data):
-            if ref.root == "inputs":
-                parts.append(self.input_taint(ref.path[0] if ref.path else None))
-            elif ref.root in {"item", "loop"}:
-                parts.append(outer)
-            elif ref.root in self.input_nodes:  # an input node returns the flow inputs
-                parts.append(self.input_taint(ref.path[0] if ref.path else None))
-            elif ref.root in out:
-                parts.append(out[ref.root])
-        if isinstance(spec, MergeNode):
-            parts.extend(out[p] for p in pn.preds if p in out)
-        return _merge(*parts)
+    def around_body(
+        self, plan: Plan, node_id: str, before: set[str], around: _Scope, scope: _Scope
+    ) -> _Scope:
+        """What the body of the loop or map ``node_id`` sees: the steps that ran before it.
 
-    def node(  # noqa: PLR0911, PLR0912 - one branch per node kind reads best
-        self,
-        pn: PlanNode,
-        incoming: Taint,
-        path: tuple[str | int, ...],
-        scope: Mapping[str, Taint],
+        A step beside it may share its id with one further out. Which of the two the body reads
+        depends on which has finished, so the name carries the labels of both: ``$loop`` holds
+        those of every step in this graph (only a loop body can have steps further out).
+        """
+        results = {**around.results, **{step: scope.results[step] for step in before}}
+        for name in (plan.nodes.keys() - before - {node_id}) & around.results.keys():
+            results[name] = _merge(self.read(Ref(name), around), scope.loop)
+        return replace(scope, results=results)
+
+    def read(self, ref: Ref, scope: _Scope) -> Taint:
+        """The labels on the value of one reference."""
+        if ref.root == "item":
+            return scope.item
+        if ref.root == "loop":
+            return scope.loop
+        if ref.root != "inputs":
+            taint = scope.results.get(ref.root, {})
+            if taint is not None:
+                return taint
+        return self.input_taint(ref.path)
+
+    def incoming(self, pn: PlanNode, scope: _Scope) -> Taint:
+        data = pn.spec.model_dump(exclude={"node", "nodes", "edges", "agent"})
+        refs = _refs(data)
+        if isinstance(pn.spec, MergeNode):
+            refs.extend(Ref(p) for p in pn.preds)
+        return _merge(*(self.read(ref, scope) for ref in refs))
+
+    def node(  # noqa: PLR0911 - one branch per node kind reads best
+        self, pn: PlanNode, incoming: Taint, path: tuple[str | int, ...]
     ) -> Taint:
         spec = pn.spec
         if isinstance(spec, AgentNode | RouterNode | LlmNode):
+            agents = [pn.agent] if pn.agent is not None else list(pn.agents.values())
+            incoming = _merge(incoming, _agent_input(agents))
             # Read by the runtime: the model gets this node's input inside <untrusted> tags.
             pn.untrusted_input = UNTRUSTED in incoming or STEERED in incoming
-        if isinstance(spec, AgentNode) and pn.agent is not None:
-            return self.agent(pn.id, [pn.agent], incoming, path)
-        if isinstance(spec, RouterNode):
-            return self.agent(pn.id, list(pn.agents.values()), incoming, path)
-        if isinstance(spec, LlmNode):
-            return self.model_output(pn.id, incoming)
+            if isinstance(spec, LlmNode):
+                labels = _schema_labels(spec.output_schema, f"node '{pn.id}' output")
+                return self.model_output(pn.id, _merge(incoming, _source(*labels)))
+            return self.agent(pn.id, agents, incoming, path)
         if isinstance(spec, ToolNode):
             return self.tool(pn.id, spec, incoming, path)
         if isinstance(spec, HttpNode):
             return self.http(pn.id, spec, incoming, path)
         if isinstance(spec, InputNode):
-            return self.input_taint(None)
-        if isinstance(spec, HumanApprovalNode):
-            if spec.on_reject != "stop":  # a rejected value still flows on
-                return incoming
-            return {k: v for k, v in incoming.items() if k != STEERED}
-        if isinstance(spec, MapNode) and pn.body is not None:
-            inner = self.body(pn.body, (*path, "node"), incoming, scope)
-            return _merge(incoming, *inner)
-        if isinstance(spec, LoopNode) and pn.body is not None:
-            outer = incoming
-            rounds: list[Taint] = []
-            for _ in range(3):  # $loop.last feeds a round's output into the next round
-                rounds = self.body(pn.body, (*path, "nodes"), outer, scope)
-                widened = _merge(outer, *rounds)
-                if widened == outer:
-                    break
-                outer = widened
-            return _merge(outer, *rounds)
+            return self.input_taint(())
+        if isinstance(spec, HumanApprovalNode) and spec.on_reject == "stop":
+            # With on_reject: continue, a value the person refused would still flow on.
+            return {k: v for k, v in incoming.items() if k not in {STEERED, UNCHECKED}}
         return incoming
 
-    def body(
-        self, plan: Plan, path: tuple[str | int, ...], outer: Taint, scope: Mapping[str, Taint]
-    ) -> list[Taint]:
-        """Taints of a loop or map body's nodes; the body may also read outer nodes."""
-        seen = self.plan(plan, path, outer, dict(scope))
-        return [seen[node_id] for node_id in plan.order]
+    def repeat(
+        self, pn: PlanNode, body: Plan, incoming: Taint, path: tuple[str | int, ...], scope: _Scope
+    ) -> Taint:
+        """A loop or map: everything its body can produce, over all rounds or items."""
+        if isinstance(pn.spec, MapNode):  # its one step is called 'node', as in the file
+            return _merge(incoming, *self.plan(body, path, replace(scope, item=incoming)))
+        # $loop.last feeds a round's output into the next round. An enclosing loop comes here
+        # again and again: carrying on from the last result keeps that from doubling the work
+        # with every level of nesting.
+        seen = _merge(incoming, self.settled.get(path, {}))
+        while True:  # this ends: labels only ever add up, and there are only so many
+            inner = replace(scope, loop=seen)
+            widened = _merge(seen, *self.plan(body, (*path, "nodes"), inner))
+            if widened == seen:
+                self.settled[path] = seen
+                return seen
+            seen = widened
 
     def model_output(self, node: str, incoming: Taint) -> Taint:
         if UNTRUSTED in incoming or STEERED in incoming:
@@ -285,9 +339,9 @@ class _Checker:
                     "accept_risk: {trifecta: <why>} on the flow.",
                 )
             )
+        labels = [_schema_labels(a.output_schema, f"agent '{a.name}' output") for a in agents]
         result = _merge(
-            incoming,
-            {UNTRUSTED: caps.untrusted, PRIVATE: caps.private},
+            incoming, _source(caps.untrusted, caps.private), *(_source(*found) for found in labels)
         )
         return self.model_output(node, result)
 
@@ -315,8 +369,8 @@ class _Checker:
         caps = self.tool_caps([spec.tool])
         if caps.outbound:
             private = incoming.get(PRIVATE, frozenset()) | caps.private
-            untrusted = incoming.get(UNTRUSTED, frozenset())
-            if STEERED in incoming or not (private and untrusted):
+            unchecked = incoming.get(UNCHECKED, frozenset())
+            if STEERED in incoming or not (private and unchecked):
                 self.sink(node, "Tool node", incoming, set(caps.private), path)
             else:
                 # No model between them, but a tool argument (an address, a recipient) may
@@ -326,21 +380,19 @@ class _Checker:
                         node,
                         path,
                         f"Tool node '{node}' sends private data ({_names(private)}) out "
-                        f"together with untrusted content ({_names(untrusted)}), which may "
+                        f"together with untrusted content ({_names(unchecked)}), which may "
                         "decide where the data goes.",
-                        f"Add a human_approval node before '{node}', or keep untrusted content "
-                        "out of this tool's input. If the risk is understood, set "
-                        "accept_risk: {trifecta: <why>} on the flow.",
+                        f"Add a human_approval node before '{node}' and pass the approved value, "
+                        "or keep untrusted content out of this tool's input. If the risk is "
+                        "understood, set accept_risk: {trifecta: <why>} on the flow.",
                     )
                 )
-        return _merge(incoming, {UNTRUSTED: caps.untrusted, PRIVATE: caps.private})
+        return _merge(incoming, _source(caps.untrusted, caps.private))
 
     def http(self, node: str, spec: HttpNode, incoming: Taint, path: Any) -> Taint:
         self.sink(node, "HTTP node", incoming, set(), path)
-        response: dict[str, set[str]] = {UNTRUSTED: {f"http node '{node}' response"}}
-        if spec.auth is not None:
-            response[PRIVATE] = {f"http node '{node}' (authenticated)"}
-        return _merge(incoming, response)
+        private = [f"http node '{node}' (authenticated)"] if spec.auth is not None else []
+        return _merge(incoming, _source([f"http node '{node}' response"], private))
 
 
 def agent_trifecta(
@@ -348,7 +400,7 @@ def agent_trifecta(
 ) -> Finding | None:
     """For an agent run on its own: whether it holds all three legs by itself."""
     checker = _Checker({}, project, library)
-    checker.agent(agent.name, [agent], {}, ())
+    checker.agent(agent.name, [agent], _agent_input([agent]), ())
     return checker.findings[0] if checker.findings else None
 
 
@@ -363,7 +415,7 @@ def find_trifecta(
     Also marks each model node whose input is untrusted (``PlanNode.untrusted_input``).
     """
     checker = _Checker(inputs, project, library)
-    checker.plan(plan, ("nodes",), {})
+    checker.plan(plan, ("nodes",), _Scope())
     unique: dict[tuple[str | int, ...], Finding] = {}
     for finding in checker.findings:  # a loop body is checked once per round: keep the widest
         unique[finding.path] = finding

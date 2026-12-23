@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import httpx2
@@ -135,6 +136,101 @@ async def test_structured_output(server: Server, schema: dict, strict: bool) -> 
         "type": "json_schema",
         "json_schema": {"name": "output", "schema": schema, "strict": strict},
     }
+
+
+OPENAI = "https://api.openai.com/v1"
+TOOL = ToolSpec("search", "Search the web", {"type": "object", "properties": {}})
+
+
+@pytest.mark.parametrize(
+    ("model", "taken"),
+    [
+        ("gpt-6-luna", False),
+        ("gpt-6.3-astra", False),
+        ("gpt-7", False),
+        ("gpt-6-luna-2026-09-01", False),
+        ("openai/gpt-6.2-sol:free", False),  # through a gateway
+        ("gpt-5.6-terra", False),
+        ("gpt-5.5", False),
+        ("gpt-5.4-pro", False),
+        ("gpt-5", False),
+        ("gpt-5-mini", False),
+        ("o3", False),
+        ("o4-mini", False),
+        ("gpt-5.4", True),
+        ("gpt-5.4-mini", True),
+        ("gpt-5.1-2025-11-13", True),
+        ("gpt-5-chat-latest", True),
+        ("gpt-4.1-mini", True),
+        ("gpt-4o", True),
+        ("gpt-oss:20b", True),
+        ("llama3.2", True),
+        ("openai/gpt-oss-120b", True),
+        ("o3x-local", True),
+    ],
+)
+async def test_temperature_is_only_sent_to_models_that_take_it(
+    server: Server, model: str, taken: bool
+) -> None:
+    server.answer(completion())
+    request = ChatRequest(model=model, messages=(Message("user", "Hi"),), temperature=0.4)
+    await provider(server).complete(request)
+    assert server.body.get("temperature") == (0.4 if taken else None)
+    assert ("temperature" in server.body) is taken
+
+
+async def test_openai_itself_gets_the_new_name_of_the_token_limit(server: Server) -> None:
+    server.answer(completion(), completion())
+    await provider(server, base_url=OPENAI).complete(ask(max_tokens=50))
+    assert server.body["max_completion_tokens"] == 50
+    assert "max_tokens" not in server.body
+    await provider(server, base_url="http://127.0.0.1:11434/v1").complete(ask(max_tokens=50))
+    assert server.body["max_tokens"] == 50  # an older Ollama ignores the new name
+    assert "max_completion_tokens" not in server.body
+
+
+@pytest.mark.parametrize(
+    ("model", "base_url", "tools", "effort"),
+    [
+        ("gpt-6-luna", OPENAI, (TOOL,), "none"),
+        ("gpt-5.6-sol-2026-05-01", OPENAI, (TOOL,), "none"),
+        ("gpt-6-luna", OPENAI, (), None),  # without tools it may reason
+        ("gpt-5.4", OPENAI, (TOOL,), None),
+        ("gpt-6-luna", "https://llm.test/v1", (TOOL,), None),
+    ],
+)
+async def test_tools_on_reasoning_models(
+    server: Server, model: str, base_url: str, tools: Any, effort: str | None
+) -> None:
+    server.answer(completion())
+    request = ChatRequest(model=model, messages=(Message("user", "Hi"),), tools=tools)
+    await provider(server, base_url=base_url).complete(request)
+    assert server.body.get("reasoning_effort") == effort
+
+
+@pytest.mark.parametrize("status", [400, 404])
+async def test_a_model_without_tools_says_which_to_use(server: Server, status: int) -> None:
+    refused = httpx2.Response(status, json={"error": {"message": "use /v1/responses"}})
+    server.answer(refused, refused, refused)
+    asked = ChatRequest(model="gpt-6.2-sol", messages=(Message("user", "Hi"),), tools=(TOOL,))
+    with pytest.raises(ProviderError, match=r"gpt-6\.2-sol takes no tools") as caught:
+        await provider(server, base_url=OPENAI).complete(asked)
+    assert "gpt-6-luna" in caught.value.fix
+    for base_url, request in ((None, asked), (OPENAI, replace(asked, tools=()))):
+        with pytest.raises(ProviderError) as other:  # another server, or a call without tools
+            await provider(server, base_url=base_url).complete(request)
+        assert "takes no tools" not in str(other.value)
+
+
+@pytest.mark.parametrize(
+    ("param", "named"), [("temperature", True), (f"x {KEY}", False), (None, False), (3, False)]
+)
+async def test_a_rejected_setting_is_named(server: Server, param: Any, named: bool) -> None:
+    server.answer(httpx2.Response(400, json={"error": {"message": KEY, "param": param}}))
+    with pytest.raises(ProviderError, match="rejected the request") as caught:
+        await provider(server).complete(ask())
+    assert ("because of its 'temperature'" in str(caught.value)) is named
+    assert KEY not in str(caught.value)
 
 
 async def test_local_servers_need_no_key(server: Server) -> None:

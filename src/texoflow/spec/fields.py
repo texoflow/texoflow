@@ -9,7 +9,8 @@ A small, JSON-Schema-like vocabulary that people can write by hand::
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from collections.abc import Mapping
+from typing import Any, Literal, NamedTuple
 
 from pydantic import Field, model_validator
 
@@ -75,6 +76,14 @@ class FieldSpec(SpecModel):
             current = current.properties[part]
         return current
 
+    def inside(self, part: str) -> FieldSpec | None:
+        """The declared type one step in (a property or a list item); None when not declared."""
+        if self.kind == "array":
+            return self.items if part.isdigit() else None
+        if self.kind == "object" and self.properties is not None:
+            return self.properties.get(part)
+        return None
+
 
 class OutputSpec(FieldSpec):
     """A flow output: a field type plus where its value comes from."""
@@ -101,6 +110,44 @@ def object_of(fields: dict[str, FieldSpec]) -> FieldSpec:
 
 TEXT_OUTPUT = object_of({"text": FieldSpec(type="string")})
 """Output type of an agent or llm node that declares no ``output_schema``."""
+
+
+class Labels(NamedTuple):
+    """Names of the fields labelled ``trust: untrusted`` and ``sensitivity: private``."""
+
+    untrusted: frozenset[str] = frozenset()
+    private: frozenset[str] = frozenset()
+
+
+def field_labels(fields: Mapping[str, FieldSpec] | None, path: tuple[str, ...] = ()) -> Labels:
+    """Every label in ``fields``, however deep, by dotted name (``customer.notes``).
+
+    With a ``path``, the labels on that one value: on the value itself, on anything inside it and
+    on everything around it. List items have no name of their own, so they go by their list's.
+    """
+    fields = fields or {}
+    found: list[tuple[str, FieldSpec]] = []
+    below = list(fields.items())
+    if path and path[0] in fields:
+        name, spec = path[0], fields[path[0]]
+        for part in path[1:]:
+            inner = spec.inside(part)
+            if inner is None:  # the type is not known from here on: keep every label below
+                break
+            found.append((name, spec))
+            name = f"{name}.{part}" if spec.kind == "object" else name
+            spec = inner
+        below = [(name, spec)]
+    while below:
+        name, spec = below.pop()
+        found.append((name, spec))
+        below.extend((f"{name}.{key}", inner) for key, inner in (spec.properties or {}).items())
+        if spec.items is not None:
+            below.append((name, spec.items))
+    return Labels(
+        frozenset(name for name, spec in found if spec.trust == "untrusted"),
+        frozenset(name for name, spec in found if spec.sensitivity == "private"),
+    )
 
 
 def compatible(produced: FieldSpec | None, expected: FieldSpec) -> bool:

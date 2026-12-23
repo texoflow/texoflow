@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import httpx2
@@ -117,6 +118,33 @@ async def test_structured_output(server: Server) -> None:
     response = await provider(server).complete(ask(output_schema=schema))
     assert response.text == '{"a": 1}'
     assert server.body["output_config"] == {"format": {"type": "json_schema", "schema": schema}}
+
+
+OPEN_OBJECT = {
+    "type": "object",
+    "properties": {"rows": {"type": "array", "items": {"type": "object"}}},
+    "required": ["rows"],
+    "additionalProperties": False,
+}
+
+
+async def test_a_schema_with_an_open_object_goes_in_the_prompt(server: Server) -> None:
+    server.answer(message(text('{"rows": [{"a": 1}]}')), message(text('{"rows": []}')))
+    await provider(server).complete(ask(output_schema=OPEN_OBJECT))
+    assert "output_config" not in server.body  # enforced, every row would be empty
+    assert json.dumps(OPEN_OBJECT) in server.body["system"]
+    await provider(server).complete(
+        ask(Message("system", "Be brief."), Message("user", "Hi"), output_schema=OPEN_OBJECT)
+    )
+    assert server.body["system"].startswith("Be brief.\n\nReply with only a JSON object")
+
+
+async def test_an_empty_reply_is_left_out_of_a_repair_request(server: Server) -> None:
+    server.answer(message(text("ok")))
+    await provider(server).complete(
+        ask(Message("user", "Hi"), Message("assistant", ""), Message("user", "Reply again"))
+    )
+    assert [m["role"] for m in server.body["messages"]] == ["user", "user"]
 
 
 async def test_custom_base_url_and_no_key(server: Server) -> None:

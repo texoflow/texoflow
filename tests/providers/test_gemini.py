@@ -110,6 +110,27 @@ async def test_function_calls_round_trip(server: Server) -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("model", "taken"),
+    [
+        ("gemini-2.5-flash", True),
+        ("gemini-3.1-flash-lite", True),
+        ("gemini-3-flash-preview", True),
+        ("gemini-3.5-flash-lite", False),
+        ("gemini-3.8-flash", False),
+        ("gemini-4-neon", False),
+        ("gemini-helium", False),
+    ],
+)
+async def test_temperature_is_left_out_where_it_has_no_effect(
+    server: Server, model: str, taken: bool
+) -> None:
+    server.answer(answer({"text": "ok"}))
+    request = ChatRequest(model=model, messages=(Message("user", "Hi"),), temperature=0.4)
+    await provider(server).complete(request)
+    assert server.body.get("generationConfig", {}).get("temperature") == (0.4 if taken else None)
+
+
 async def test_structured_output_only_without_tools(server: Server) -> None:
     schema = {"type": "object", "properties": {"a": {"type": "integer"}}}
     server.answer(answer({"text": '{"a": 1}'}), answer({"text": "{}"}))
@@ -150,6 +171,14 @@ async def test_errors(server: Server, status: int, fragment: str, retryable: boo
 async def test_timeouts_are_retryable(server: Server) -> None:
     server.answer(httpx2.ReadTimeout("slow"))
     with pytest.raises(ProviderError, match="timed out") as caught:
+        await provider(server).complete(ask())
+    assert caught.value.retryable
+
+
+@pytest.mark.parametrize("error", [httpx2.ConnectError, httpx2.RemoteProtocolError])
+async def test_a_lost_connection_is_retryable(server: Server, error: type[Exception]) -> None:
+    server.answer(error("down"))
+    with pytest.raises(ProviderError, match="could not be reached") as caught:
         await provider(server).complete(ask())
     assert caught.value.retryable
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -147,7 +148,13 @@ def test_tool_node_calls_an_injected_function(make_flow: FlowFactory) -> None:
     assert seen == ["texo"]
 
 
-def test_tool_node_imports_its_function_from_the_project(make_flow: FlowFactory) -> None:
+def test_tool_node_imports_its_function_from_the_project(
+    make_flow: FlowFactory, project_copy: Path
+) -> None:
+    # There before the flow is loaded: code that appears or changes later is refused.
+    (project_copy / "fixture_tools.py").write_text(
+        "def web_search(query):\n    return {'results': [query.upper()]}\n", encoding="utf-8"
+    )
     flow = make_flow(
         """
         outputs:
@@ -155,9 +162,6 @@ def test_tool_node_imports_its_function_from_the_project(make_flow: FlowFactory)
         nodes:
           search: {type: tool, tool: web_search, input: {query: x}}
         """
-    )
-    (flow.project.root / "fixture_tools.py").write_text(
-        "def web_search(query):\n    return {'results': [query.upper()]}\n", encoding="utf-8"
     )
     assert flow.run().outputs == {"hits": ["X"]}
 

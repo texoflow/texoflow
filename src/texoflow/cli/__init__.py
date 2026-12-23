@@ -122,6 +122,12 @@ def run(  # noqa: PLR0917 - Typer maps each parameter to one command-line option
         show_default=False,
     ),
     resume: str = typer.Option(None, "--resume", help="Continue a paused or failed run by id."),
+    seal: str = typer.Option(
+        None,
+        "--seal",
+        help="With --approve or --reject: the code shown with the value, so the answer counts "
+        "for that value only.",
+    ),
     note: str = typer.Option(None, "--note", help="A note to keep with your approval."),
     record: Path = typer.Option(
         None,
@@ -147,8 +153,8 @@ def run(  # noqa: PLR0917 - Typer maps each parameter to one command-line option
             TexoError(
                 "--approve and --reject answer a run that is waiting, after you have seen what "
                 "it asks.",
-                f"Run it first: texo run {flow}. If it pauses, read the value, then: "
-                f"texo run {flow} --resume <run id> --approve (or --reject).",
+                f"Run it first: texo run {flow}. If it pauses, it shows the value and the command "
+                f"that answers for it (texo run {flow} --resume <run id> --approve --seal <code>).",
                 code="approve_without_resume",
             )
         )
@@ -159,6 +165,7 @@ def run(  # noqa: PLR0917 - Typer maps each parameter to one command-line option
         input_file=input_file,
         approve=approve,
         resume=resume,
+        seal=seal,
         note=note,
         record=record,
         replay=replay,

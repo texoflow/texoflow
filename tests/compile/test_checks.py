@@ -160,6 +160,29 @@ def test_loop_body_cannot_use_outer_node_that_runs_later(project: Project) -> No
     assert "does not run before this step" in d.message
 
 
+def test_a_step_beside_a_loop_hides_an_outer_one_with_its_name(project: Project) -> None:
+    """Which 'data' the inner loop read would depend on whether the one beside it had finished."""
+    inner = {"type": "loop", "max_rounds": 1, "nodes": {"w": llm(input={"x": "$data.text"})}}
+    outer = {"type": "loop", "max_rounds": 1, "nodes": {"data": llm(), "inner": inner}}
+    spec = flow({"data": llm(), "outer": outer}, [["data", "outer"]])
+    only(check(project, spec), "not_before")
+    each = {"type": "map", "over": "$inputs.rows", "node": llm(input={"x": "$data.text"})}
+    outer["nodes"] = {"data": llm(), "inner": each}
+    spec = flow(
+        {"data": llm(), "outer": outer}, [["data", "outer"]], inputs={"rows": {"type": "array"}}
+    )
+    only(check(project, spec), "not_before")
+    outer["edges"] = [["data", "inner"]]  # now it is clear: the one in this loop
+    spec = flow(
+        {"data": llm(), "outer": outer}, [["data", "outer"]], inputs={"rows": {"type": "array"}}
+    )
+    assert check(project, spec).ok
+    # A loop may share the name of an outer step that its body reads: it cannot have finished.
+    outer["nodes"] = {"data": {**inner}}
+    outer["edges"] = []
+    assert check(project, flow({"data": llm(), "outer": outer}, [["data", "outer"]])).ok
+
+
 def test_loop_body_can_use_outer_nodes_that_ran_before(project: Project) -> None:
     loop = {
         "type": "loop",
@@ -231,6 +254,36 @@ def test_alias_to_unknown_provider(tmp_path: Path) -> None:
     d = only(check(proj, flow({"a": llm()}, permissions={})), "unknown_provider")
     assert d.message == "Model 'fast' points to provider 'nowhere', which is not configured."
     assert d.fix == "Add [providers.nowhere] to texo.toml."
+
+
+@pytest.mark.parametrize(
+    ("target", "extra", "warned"),
+    [
+        ("openai:gpt-6.2-sol", {"delegates": ["researcher"]}, True),
+        ("openai:gpt-6.2-sol-2026-11-01", {"tools": ["web_search"]}, True),
+        ("openai:gpt-6.2-sol", {}, False),
+        ("openai:gpt-6-luna", {"tools": ["web_search"]}, False),
+        ("gateway:gpt-6.2-sol", {"tools": ["web_search"]}, False),
+    ],
+)
+def test_an_openai_model_that_takes_no_tools_is_pointed_out(
+    project_copy: Path, target: str, extra: dict[str, Any], warned: bool
+) -> None:
+    toml = project_copy / "texo.toml"
+    toml.write_text(
+        toml.read_text(encoding="utf-8")
+        + '\n[providers.gateway]\nkind = "openai_compat"\nbase_url = "https://gateway.test/v1"\n',
+        encoding="utf-8",
+    )
+    agent = {"name": "A", "description": "d", "task": "t", "model": target, **extra}
+    node = {"type": "agent", "agent": agent, "input": {"q": "x"}}
+    result = check(Project.load(project_copy), flow({"a": node}))
+    found = [d for d in result.diagnostics if d.code == "model_without_tools"]
+    assert len(found) == int(warned)
+    if warned:
+        assert found[0].severity == "warning"
+        assert "inline agent has tools or delegates" in found[0].message
+        assert "gpt-6-luna" in found[0].fix
 
 
 def test_fallback_model_is_checked(project: Project) -> None:

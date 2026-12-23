@@ -50,8 +50,32 @@ def test_ignored_folders_are_skipped(workdir: Path) -> None:
         (workdir / folder).mkdir()
         (workdir / folder / "x.txt").write_text(FAKE_KEY, encoding="utf-8")
     (workdir / "image.png").write_bytes(b"\x89PNG\x00\x00" + FAKE_KEY.encode())
-    leaks, _ = scan(workdir)
-    assert leaks == []
+    assert scan(workdir).leaks == []
+
+
+def test_a_key_in_a_powershell_file_is_found(workdir: Path) -> None:
+    # Windows PowerShell 5.1 writes UTF-16 for `>`: every second byte is zero.
+    (workdir / "out.txt").write_text(f"key\n{FAKE_KEY}\n", encoding="utf-16")
+    (leak,) = scan(workdir).leaks
+    assert (leak.path, leak.line, leak.kind) == ("out.txt", 2, "an OpenAI-style key")
+
+
+def test_what_was_not_read_is_said(
+    texo: Texo, workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    texo("init", "--bare")
+    monkeypatch.setattr("texoflow.cli.doctor.MAX_FILE_BYTES", 1000)
+    (workdir / "big.log").write_text(f"{FAKE_KEY}\n" + "x" * 2000, encoding="utf-8")
+    assert [leak.line for leak in scan(workdir).leaks] == [1]  # the first part is still read
+    (workdir / "big.log").write_text("x" * 2000 + FAKE_KEY, encoding="utf-8")
+    result = texo("doctor")
+    assert "not read to the end" in result.stdout
+    assert "big.log" in result.stdout
+    assert "no API keys in the files it read" in result.stdout
+    assert "ok  no API keys found" not in result.stdout
+
+    monkeypatch.setattr("texoflow.cli.doctor.MAX_FILES", 1)
+    assert "only the first 1 files were read" in texo("doctor").stdout
 
 
 def test_clean_project(texo: Texo, workdir: Path) -> None:

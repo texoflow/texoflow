@@ -112,14 +112,18 @@ class Open:
     ) -> Page:
         load_options = {"provider": provider or FakeProvider(), "resolver": public_resolver}
         base = self.server.enter_context(serving(root, load_options=load_options))
+        return self.visit(base + path, width=width, scheme=scheme)
+
+    def visit(self, address: str, *, width: int = 1440, scheme: Any = "light") -> Page:
+        """Open a session address, wherever the Studio behind it was started."""
         context = self.browser.new_context(
             viewport={"width": width, "height": 900}, color_scheme=scheme
         )
         self.cleanup.callback(context.close)
         page = context.new_page()
         page.set_default_timeout(10_000)
-        self._watch(page, base.partition("/s/")[0])
-        page.goto(base + path)
+        self._watch(page, address.partition("/s/")[0])
+        page.goto(address)
         page.evaluate("document.fonts.ready")
         return page
 

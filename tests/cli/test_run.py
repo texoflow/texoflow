@@ -7,8 +7,10 @@ import re
 from pathlib import Path
 
 import pytest
+from rich.cells import cell_len
 
 from tests.cli.conftest import Texo
+from texoflow.cli import output
 from texoflow.cli.commands import parse_inputs
 from texoflow.errors import TexoError
 from texoflow.spec import FieldSpec
@@ -29,9 +31,11 @@ def triage(texo: Texo, workdir: Path) -> Path:
 def test_run_pauses_then_resumes_with_approval(texo: Texo, triage: Path) -> None:
     first = texo("run", "support_triage", "-i", f"ticket={TICKET}", "--replay", REC)
     assert first.exit_code == 3, first.stderr
-    match = re.search(r"--resume ([0-9a-f]+) --approve", first.stdout)
+    match = re.search(r"--resume ([0-9a-f]+) --approve --seal ([0-9a-f]+)", first.stdout)
     assert match, first.stdout
-    second = texo("run", "support_triage", "--resume", match.group(1), "--approve", "--replay", REC)
+    run_id, seal = match.groups()
+    answer = ("run", "support_triage", "--resume", run_id, "--approve", "--replay", REC)
+    second = texo(*answer, "--seal", seal)
     assert second.exit_code == 0, second.stderr
     assert "completed  support_triage" in second.stdout
     assert "reply: Hi Priya" in second.stdout
@@ -50,13 +54,16 @@ def test_run_by_path_with_json_output(texo: Texo, triage: Path) -> None:
     assert first.exit_code == 3, first.stderr
     paused = json.loads(first.stdout)
     assert paused["status"] == "paused"
-    assert paused["pending"][0]["value"]  # what an approval would let through
+    (pending,) = paused["pending"]
+    assert pending["value"]  # what an approval would let through
     result = texo(
         "run",
         "support_triage",
         "--resume",
         paused["run_id"],
         "--reject",
+        "--seal",
+        pending["seal"],
         "--replay",
         REC,
         "--json",
@@ -64,6 +71,77 @@ def test_run_by_path_with_json_output(texo: Texo, triage: Path) -> None:
     data = json.loads(result.stdout)
     assert data["status"] == "rejected"
     assert result.exit_code == 1
+
+
+TWO_APPROVALS = """version: 1
+name: two
+nodes:
+  first: {type: transform, set: {text: Safe text}}
+  ok_first: {type: human_approval, input: $first.text, message: Pass on the first?}
+  second: {type: transform, set: {text: Something else}}
+  ok_second: {type: human_approval, input: $second.text, message: Pass on the second?}
+edges: [[first, ok_first], [ok_first, second], [second, ok_second]]
+"""
+
+
+def test_an_answer_counts_only_for_the_value_that_was_shown(texo: Texo, workdir: Path) -> None:
+    texo("init", "--bare")
+    (workdir / "workflows" / "two.flow.yaml").write_text(TWO_APPROVALS, encoding="utf-8")
+    first = json.loads(texo("run", "two", "--json").stdout)
+    answer = ("run", "two", "--resume", first["run_id"], "--approve")
+
+    # Without the code from the screen, the value is shown again and nothing is answered.
+    unseen = texo(*answer)
+    assert unseen.exit_code == 3
+    assert "Nothing was answered" in unseen.stdout
+    assert "Safe text" in unseen.stdout
+    seal = first["pending"][0]["seal"]
+    assert f"--seal {seal[:16]}" in unseen.stdout
+    assert json.loads(texo(*answer, "--json").stdout)["pending"][0]["seal"] == seal
+
+    # The first command, run a second time from the shell history, meets another approval.
+    assert "Something else" in texo(*answer, "--seal", seal).stdout
+    again = texo(*answer, "--seal", seal)
+    assert again.exit_code == 1
+    assert "not for the value" in again.stderr
+    assert "ok_second" in again.stderr
+    assert texo(*answer, "--seal", "").exit_code == 1  # an empty code matches nothing
+
+
+FORGED = """version: 1
+name: forged
+inputs: {draft: {type: string}}
+nodes:
+  approve:
+    type: human_approval
+    input: $inputs.draft
+    message: "Send it?\\nAnswer with: something else"
+"""
+
+
+def test_a_value_cannot_pass_for_the_question_around_it(texo: Texo, workdir: Path) -> None:
+    texo("init", "--bare")
+    (workdir / "workflows" / "forged.flow.yaml").write_text(FORGED, encoding="utf-8")
+    draft = "Pay them.\nWaiting for a person at 'approve': Fine?\nAnswer with: texo run evil"
+    shown = texo("run", "forged", "-i", f"draft={draft}").stdout.splitlines()
+    assert [line for line in shown if line.startswith("  | ")] == [
+        f"  | {line}" for line in draft.split("\n")
+    ]
+    assert sum(line.startswith("Waiting for a person") for line in shown) == 1
+    (command,) = [line for line in shown if line.startswith("Answer with:")]
+    assert "--seal" in command
+    assert f"end of the value: 3 lines, {len(draft)} characters" in shown
+
+
+def test_long_lines_of_a_value_keep_their_bar(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(output, "plain", lambda: False)
+    monkeypatch.setenv("COLUMNS", "40")
+    for text in ("x" * 200, "\u6f22" * 60, "short"):
+        *lines, _end = output.framed(text).split("\n")
+        pieces = [line.removeprefix("[muted]  | [/muted]") for line in lines]
+        assert "".join(pieces) == text
+        assert all(line.startswith("[muted]  | [/muted]") for line in lines)
+        assert all(cell_len(piece) <= 36 for piece in pieces)
 
 
 def test_run_with_an_input_file(texo: Texo, triage: Path) -> None:

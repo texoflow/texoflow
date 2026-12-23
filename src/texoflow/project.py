@@ -7,7 +7,11 @@ project-wide limits. It never holds secret values: providers name a keychain ent
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
+import os
 import re
+import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,6 +25,7 @@ from texoflow.providers.pricing import is_local
 from texoflow.spec.agent import AgentSpec
 from texoflow.spec.common import Identifier, SpecModel, check_secret_name
 from texoflow.spec.fields import FieldSpec
+from texoflow.spec.flow import is_labelled
 from texoflow.spec.yamlio import AGENT_SUFFIX, Document, load_agent, read_text
 
 CONFIG_NAME = "texo.toml"
@@ -30,15 +35,12 @@ _DEVICE_NAMES = frozenset(
     {"con", "prn", "aux", "nul", "conin$", "conout$", "clock$"}
     | {f"{p}{n}" for p in ("com", "lpt") for n in [*"123456789", "¹", "²", "³"]}
 )
-_FORBIDDEN_TOOL_MODULES = frozenset(
-    {
-        "builtins", "os", "posix", "nt", "sys", "subprocess", "importlib", "shutil", "pickle",
-        "marshal", "shelve", "ctypes", "code", "codeop", "runpy", "pty", "socket", "platform",
-        "inspect", "gc", "types", "operator", "functools", "multiprocessing", "threading",
-        "asyncio", "signal", "texoflow",
-    }
-)  # fmt: skip
-_FUNCTION_RE = re.compile(r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$")
+PYTHON_MODULES = sys.stdlib_module_names | {"test"}
+"""Python's own modules, never tools: many (timeit, pdb, pydoc...) run any code they are given.
+Its ``test`` package is not in the official list, but can start programs too."""
+_FUNCTION_RE = re.compile(r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*$")
+_IMPORT_LINE_RE = re.compile(r"^.*import(?:.*\\\r?\n)*.*$", re.MULTILINE)
+"""A line with an import, and the lines it is continued on with a backslash."""
 _MODEL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*:\S+$")
 
 
@@ -157,6 +159,13 @@ class ToolConfig(SpecModel):
     output_trust: Literal["trusted", "untrusted"] = "trusted"
     reads_private: bool = False
     outbound: bool = False
+    installed: bool = False
+    """The function belongs to an installed package, not to this project's own files."""
+
+    @property
+    def module(self) -> str:
+        """The dotted name of the module that holds the function."""
+        return self.function.split(":", 1)[0]
 
     @model_validator(mode="before")
     @classmethod
@@ -177,13 +186,31 @@ class ToolConfig(SpecModel):
             raise ValueError(f"function '{value}' must look like 'package.module:function'")
         module, function = value.split(":", 1)
         top = module.split(".", 1)[0]
-        if top in _FORBIDDEN_TOOL_MODULES or any(p.startswith("_") for p in module.split(".")):
+        if top in PYTHON_MODULES:
             raise ValueError(
-                f"function '{value}' points into '{top}', which could run any code; "
-                "write the tool as a function in your project, e.g. tools.py:search"
+                f"function '{value}' points into '{top}', which is part of Python itself and "
+                "could run any code; write the tool as a function in your project, "
+                "e.g. tools:search for search() in tools.py"
+            )
+        if top == "texoflow" or any(p.startswith("_") for p in module.split(".")):
+            raise ValueError(
+                f"function '{value}' points into a private module; write the tool as a function "
+                "in your project, e.g. tools:search for search() in tools.py"
             )
         if function.startswith("_"):
             raise ValueError(f"function '{value}' names a private function; use a public one")
+        return value
+
+    @field_validator("input_schema")
+    @classmethod
+    def _no_input_labels(cls, value: dict[str, FieldSpec] | None) -> dict[str, FieldSpec] | None:
+        for name, spec in (value or {}).items():
+            if is_labelled(spec):
+                raise ValueError(
+                    f"'{name}' has a trust or sensitivity label, which means nothing on a tool's "
+                    'input; label what the tool gives back instead: output_trust = "untrusted" '
+                    "for web, email or file content, reads_private = true for private data"
+                )
         return value
 
 
@@ -244,6 +271,34 @@ class ModelRef:
     alias: str | None = None
 
 
+def not_in_project(module: str) -> str:
+    return f"'{module}' is not part of this project: it is imported from outside its folder."
+
+
+def opt_in_fix(tool: str) -> str:
+    return (
+        "Write the tool as a function in your project (it can call the package). If you trust "
+        f"every way a model may call the package's own function, add installed = true to "
+        f"[tools.{tool}] in texo.toml."
+    )
+
+
+def _in_a_project(place: Path) -> bool:
+    """Whether a top-level module (its file, ``__init__.py`` or folder) is a project's own."""
+    folder = place.parent.parent if place.name == "__init__.py" else place.parent
+    return (folder / CONFIG_NAME).is_file()
+
+
+def _python_files(root: Path, top: str) -> list[Path]:
+    """The project's files for a top-level module: ``top.py`` and everything in ``top/``."""
+    found = [path] if (path := root / f"{top}.py").is_file() else []
+    for folder, folders, names in os.walk(root / top):
+        # Only names Python can import: skips .venv, site-packages and other tools' folders.
+        folders[:] = sorted(f for f in folders if f.isidentifier() and f != "__pycache__")
+        found += [Path(folder, name) for name in sorted(names) if name.endswith(".py")]
+    return found
+
+
 @dataclass
 class Project:
     """A folder with ``texo.toml``, ``agents/``, ``workflows/`` and ``prompts/``."""
@@ -286,7 +341,24 @@ class Project:
                     for e in exc.errors()
                 ]
             ) from None
-        return cls(root=root, config=config)
+        project = cls(root=root, config=config)
+        outside = [
+            name for name, tool in config.tools.items() if project.needs_opt_in(tool, loading=True)
+        ]
+        if outside:
+            raise SpecError(
+                [
+                    Diagnostic(
+                        f"texo.toml: tools.{name}: "
+                        + not_in_project(config.tools[name].module.split(".", 1)[0]),
+                        opt_in_fix(name),
+                        file=path,
+                        code="tool_outside",
+                    )
+                    for name in outside
+                ]
+            )
+        return project
 
     @classmethod
     def find(cls, start: Path) -> Project:
@@ -332,6 +404,71 @@ class Project:
             return None
         resolved = (self.root / candidate).resolve()
         return resolved if resolved.is_relative_to(self.root.resolve()) else None
+
+    def module_file(self, module: str) -> Path | None:
+        """The project file behind a dotted module name, or None if the project has none.
+
+        Only the exact place counts: a virtual environment inside the project holds installed
+        packages, not project files.
+        """
+        root = self.root.resolve()
+        *folders, name = module.split(".")
+        folder = root.joinpath(*folders)
+        for path in (folder / name / "__init__.py", folder / f"{name}.py"):
+            if path.is_file() and path.resolve().is_relative_to(root):
+                return path
+        return None
+
+    def needs_opt_in(self, tool: ToolConfig, *, loading: bool = False) -> bool:
+        """Whether a tool's module is installed somewhere, not in the project, and not allowed.
+
+        A module found nowhere is left alone: the app may pass the function itself, and
+        ``Tools.function`` checks again before it imports anything. While ``loading``, so is one
+        that is only there because this program also uses another project that has it.
+        """
+        if tool.installed or tool.function in BUILTIN_TOOLS or self.module_file(tool.module):
+            return False
+        top = tool.module.split(".", 1)[0]
+        try:
+            spec = importlib.util.find_spec(top)  # finds a top-level module without running it
+        except (ImportError, ValueError):  # ValueError: loaded, but it does not say from where
+            return top in sys.modules
+        if spec is None:
+            return False
+        root = self.root.resolve()
+        own = {root / f"{top}.py", root / top / "__init__.py", root / top}
+        found = [spec.origin or ""] if spec.has_location else spec.submodule_search_locations
+        places = [Path(place).resolve() for place in found or ()]
+        if loading and places and all(_in_a_project(place) for place in places):
+            return False
+        return not places or any(place not in own for place in places)
+
+    def module_hashes(self, module: str) -> dict[str, str]:
+        """A hash of each project file a module's code comes from, without importing it.
+
+        That is the module's file, or every ``.py`` file of its package, and the same for each
+        project module they import. Imports are read from the text: every project module named on
+        a line with ``import`` counts. One that is named in some other way is missed.
+        """
+        root = self.root.resolve()
+        own = {p.name.removesuffix(".py") for p in root.iterdir()} if root.is_dir() else set()
+        found: dict[str, str] = {}
+        seen: set[str] = set()
+        waiting = [module.split(".", 1)[0]]
+        while waiting:
+            top = waiting.pop()
+            if top in seen:
+                continue
+            seen.add(top)
+            for path in _python_files(root, top):
+                try:
+                    data = path.read_bytes()
+                except OSError:  # it cannot be imported either
+                    data = b""
+                found[path.relative_to(root).as_posix()] = hashlib.sha256(data).hexdigest()
+                for line in _IMPORT_LINE_RE.findall(data.decode("utf-8", "replace")):
+                    waiting += own.intersection(re.findall(r"\w+", line))
+        return found
 
     def agents(self) -> dict[str, Document[AgentSpec]]:
         """Every agent in ``agents/``, by id (loaded once)."""

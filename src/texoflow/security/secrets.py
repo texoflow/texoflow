@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
 from texoflow.errors import PermissionDenied, RunError
+from texoflow.security.permissions import denied
 from texoflow.security.redact import remember
 from texoflow.spec.common import check_host, check_secret_name
 
@@ -32,10 +33,10 @@ SecretSource = Callable[[str], str | None]
 
 
 class SecretMissing(RunError):  # noqa: N818 - reads naturally at the raise site
-    def __init__(self, name: str) -> None:
+    def __init__(self, name: str, host: str | None = None) -> None:
         super().__init__(
             f"Secret '{name}' is not stored on this computer.",
-            f"Store it with: texo secrets set {name}",
+            f"Store it with: texo secrets set {name}" + (f" --host {host}" if host else ""),
             code="secret_missing",
         )
 
@@ -93,7 +94,7 @@ class DefaultSource:
     """The keychain, plus environment variables and ``.env`` when ``TEXO_ALLOW_ENV_SECRETS=1``.
 
     Remembers which secrets came from the keychain: those may only be sent to the hosts they
-    were stored for (see ``check_destination``).
+    were stored for (see ``check_destination`` and ``check_host_for``).
     """
 
     def __init__(self, project_root: Path | None = None) -> None:
@@ -105,6 +106,10 @@ class DefaultSource:
 
     def from_keychain(self, name: str) -> bool:
         return name in self._from_keychain
+
+    def from_environment(self, name: str) -> bool:
+        """Whether the operator (CI) gives this secret, so no keychain value is involved."""
+        return env_allowed() and not self.from_keychain(name) and bool(self._from_env(name))
 
     def __call__(self, name: str) -> str | None:
         if env_allowed():
@@ -184,13 +189,29 @@ class Secrets:
         self._allowed = allowed
 
     def get(self, name: str) -> str:
+        """The value, for a tool that asked for it. To put it in a request, use ``get_for``."""
+        self._check_declared(name)
+        return fetch(self._source, name)
+
+    def get_for(self, name: str, host: str, *, local: bool = False, node: str | None = None) -> str:
+        """The value, to send to ``host``; refused, before it is read, if it may not go there."""
+        self._check_declared(name)
+        self.check_host(name, host, local=local, node=node)
+        return fetch(self._source, name)
+
+    def check_host(
+        self, name: str, host: str, *, local: bool = False, node: str | None = None, why: str = ""
+    ) -> None:
+        """Raise unless this secret may be sent to ``host`` (see ``check_host_for``)."""
+        check_host_for(self._source, name, host, local=local, node=node, why=why)
+
+    def _check_declared(self, name: str) -> None:
         check_name(name)
         if name not in self._allowed:
             raise PermissionDenied(
                 f"Secret '{name}' is not declared by this flow.",
                 f"Add '{name}' to permissions.secrets.",
             )
-        return fetch(self._source, name)
 
     def __repr__(self) -> str:
         return f"Secrets(allowed={sorted(self._allowed)})"
@@ -284,16 +305,60 @@ def allowed_hosts(name: str) -> frozenset[str]:
     return frozenset(_index().get(name, []))
 
 
+def _plain_host(host: str) -> str:
+    """The spelling hosts are stored in: ``API.Example.com.`` is ``api.example.com``."""
+    return host.lower().rstrip(".")
+
+
+def check_host_for(
+    source: SecretSource,
+    name: str,
+    host: str,
+    *,
+    local: bool,
+    node: str | None = None,
+    why: str = "",
+) -> None:
+    """Refuse to send a keychain secret from a flow or tool to a host it was not stored for.
+
+    Keychain entries are shared by every project, so a flow file naming a secret and a host is
+    not enough: the owner of the computer must have allowed the pair. ``local`` is a server on
+    this computer; ``why`` is added to the message when it is not obvious that the secret is
+    involved. As in ``check_destination``, secrets given by the app or the environment pass.
+    """
+    if not isinstance(source, DefaultSource) or local or source.from_environment(name):
+        return
+    host = _plain_host(host)
+    try:
+        index = _index()
+        stored = name in index or bool(keychain(name))
+    except RunError:
+        if env_allowed():  # CI without a keychain: a missing variable is just missing
+            raise SecretMissing(name, host) from None
+        raise
+    if host in index.get(name, []):
+        return
+    if not stored:
+        raise SecretMissing(name, host)
+    denied(
+        f"Secret '{name}' may not go to {host}: it was not stored for that host."
+        + (f" {why}" if why else ""),
+        f"If you trust {host} with it, allow it once with: texo secrets allow {name} {host}",
+        node,
+    )
+
+
 def check_destination(
     source: SecretSource, name: str, host: str, *, home: str, local: bool
 ) -> None:
-    """Refuse to send a keychain key to a host it was not stored for.
+    """Refuse to send a model provider's keychain key to a host it was not stored for.
 
     ``home`` is the provider's own host (api.openai.com for openai_compat). Keys given by the
     app (``secrets=``) or read from the environment in CI are the operator's choice and pass.
     """
     if not isinstance(source, DefaultSource) or not source.from_keychain(name):
         return
+    host = _plain_host(host)
     if local or host == home or host in allowed_hosts(name):
         return
     raise PermissionDenied(

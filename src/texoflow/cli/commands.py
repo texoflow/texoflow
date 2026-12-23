@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from texoflow.cli import output as out
-from texoflow.cli.output import escape
+from texoflow.cli.output import escape, framed
 from texoflow.errors import SpecError, TexoError
 from texoflow.project import Project
 from texoflow.spec.yamlio import AGENT_SUFFIX, FLOW_SUFFIX
@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from texoflow.workflow import RunResult
 
 EXIT_OK, EXIT_PROBLEMS, EXIT_PAUSED = 0, 1, 3
+SEAL_SHOWN = 16
 STUDIO_PACKAGES = frozenset({"starlette", "uvicorn", "watchfiles", "anyio"})
 Approver = Callable[["ApprovalRequest"], bool]
 
@@ -110,12 +111,10 @@ def parse_inputs(
 def ask_in_terminal(request: ApprovalRequest) -> bool:
     import typer  # noqa: PLC0415
 
-    from texoflow.runtime.context import as_text  # noqa: PLC0415
-
     out.say()
-    out.status("approve?", "running", escape(request.message))
+    out.status("approve?", "running", _one_line(request.message))
     out.say(f"[muted]node '{escape(request.node)}' would pass on:[/muted]")
-    out.say(escape(as_text(request.value)))
+    out.say(framed(_value_text(request.value)))
     return bool(typer.confirm("Approve", default=False))
 
 
@@ -150,7 +149,39 @@ def _value_text(value: Any) -> str:
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2)
 
 
-def report(result: RunResult, flow: str, *, as_json: bool, resume_hint: str) -> int:
+def _one_line(message: str) -> str:
+    """A message from the workflow file, which must not look like several lines of ours."""
+    return escape(" ".join(message.split()))
+
+
+def _show_waiting(flow: str, pending: Sequence[ApprovalRequest], hint: str | None = None) -> None:
+    """What each approval would let through, and the command that answers for exactly that."""
+    for request in pending:
+        out.say(f"Waiting for a person at '{escape(request.node)}': {_one_line(request.message)}")
+        out.say("[muted]It would pass on:[/muted]")
+        out.say(framed(_value_text(request.value)))
+        if hint is None:
+            command = (
+                f"texo run {flow} --resume {request.run_id} --approve "
+                f"--seal {request.seal[:SEAL_SHOWN]}"
+            )
+            out.say(f"[muted]Answer with: {escape(command)} (or --reject)[/muted]")
+    if hint is not None:
+        out.say(f"[muted]{escape(hint)}[/muted]")
+
+
+def _pending_data(pending: Sequence[ApprovalRequest]) -> list[dict[str, Any]]:
+    return [
+        {"node": p.node, "message": p.message, "value": p.value, "seal": p.seal} for p in pending
+    ]
+
+
+def _print_json(data: dict[str, Any]) -> None:
+    # ASCII-escaped: control codes in model output cannot reach the terminal.
+    sys.stdout.write(json.dumps(data, ensure_ascii=True, indent=2, default=str) + "\n")
+
+
+def report(result: RunResult, flow: str, *, as_json: bool, hint: str | None = None) -> int:
     if as_json:
         data = {
             "run_id": result.run_id,
@@ -159,12 +190,9 @@ def report(result: RunResult, flow: str, *, as_json: bool, resume_hint: str) -> 
             "cost_usd": result.cost_usd,
             "duration_s": result.duration_s,
             "error": result.error,
-            "pending": [
-                {"node": p.node, "message": p.message, "value": p.value} for p in result.pending
-            ],
+            "pending": _pending_data(result.pending),
         }
-        # ASCII-escaped: control codes in model output cannot reach the terminal.
-        sys.stdout.write(json.dumps(data, ensure_ascii=True, indent=2, default=str) + "\n")
+        _print_json(data)
     else:
         style = {"completed": "ok", "paused": "running"}.get(result.status, "error")
         out.status(
@@ -176,12 +204,7 @@ def report(result: RunResult, flow: str, *, as_json: bool, resume_hint: str) -> 
         for name, value in result.outputs.items():
             out.say(f"[name]{escape(name)}[/name]: {escape(_value_text(value))}")
         if result.status == "paused":
-            for pending in result.pending:
-                out.say(
-                    f"Waiting for a person at '{escape(pending.node)}': {escape(pending.message)}"
-                )
-                out.say(f"[muted]It would pass on:[/muted] {escape(_value_text(pending.value))}")
-            out.say(f"[muted]{escape(resume_hint)}[/muted]")
+            _show_waiting(flow, result.pending, hint)
         if result.error:
             out.say(escape(result.error), stderr=True)
     if result.status == "completed":
@@ -282,6 +305,7 @@ def run(
     input_file: Path | None,
     approve: bool | None,
     resume: str | None,
+    seal: str | None,
     note: str | None,
     record: Path | None,
     replay: Path | None,
@@ -301,11 +325,23 @@ def run(
     # in a terminal, or pause again.
     ask = approver(None)
     if resume is not None:
-        result = flow.resume(resume, approved=approve, note=note, approve=ask)
+        if approve is not None and seal is None:
+            waiting = flow.waiting(resume)
+            if waiting:  # never answer for a value this person may not have seen
+                said = "Nothing was answered: read the value first, then answer for it."
+                if as_json:
+                    data = {"run_id": resume, "status": "paused", "error": said}
+                    _print_json({**data, "pending": _pending_data(waiting)})
+                else:
+                    out.status("paused", "running", said)
+                    _show_waiting(name, waiting)
+                return EXIT_PAUSED
+        # An empty seal matches nothing, should an approval come up between the two looks.
+        answered = None if approve is None else (seal or "")
+        result = flow.resume(resume, approved=approve, seal=answered, note=note, approve=ask)
     else:
         result = flow.run(parse_inputs(inputs, flow.spec.inputs, input_file), approve=ask)
-    hint = f"Continue with: texo run {name} --resume {result.run_id} --approve (or --reject)"
-    return report(result, name, as_json=as_json, resume_hint=hint)
+    return report(result, name, as_json=as_json)
 
 
 def demo(template_name: str, *, inputs: Sequence[str], approve: bool | None, as_json: bool) -> int:
@@ -334,7 +370,7 @@ def demo(template_name: str, *, inputs: Sequence[str], approve: bool | None, as_
             "This demo stops here because a person must approve the reply. Run it in a "
             "terminal to answer, or add --approve or --reject."
         )
-        return report(result, info.flow, as_json=as_json, resume_hint=hint)
+        return report(result, info.flow, as_json=as_json, hint=hint)
 
 
 # ---------------------------------------------------------------------- lint
@@ -532,6 +568,12 @@ def agents_new(agent_id: str, *, description: str, task: str, model: str) -> int
             f"{exc}.", "Use a name like reviewer or billing_agent.", code="bad_id"
         ) from None
     path = project.root / "agents" / f"{agent_id}{AGENT_SUFFIX}"
+    if project.resolve_path(f"agents/{path.name}") is None or path.is_symlink():
+        raise TexoError(
+            "agents/ links to a folder outside the project, so nothing was written.",
+            "Replace the link with a normal folder.",
+            code="path_outside",
+        )
     if path.exists():
         raise TexoError(
             f"agents/{path.name} already exists.",

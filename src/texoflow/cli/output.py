@@ -8,7 +8,6 @@ stay easy to read in logs and easy to parse with ``cut`` or ``awk``.
 from __future__ import annotations
 
 import os
-import re
 import sys
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
@@ -56,16 +55,15 @@ def console(*, stderr: bool = False) -> Console:
     )
 
 
-_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
-
-
 def clean(text: str) -> str:
-    """``text`` without terminal control codes or text-direction overrides.
+    """``text`` with terminal control codes and hidden characters written as codes.
 
     Model output shown in a terminal could otherwise hide or rewrite what a person reads,
     for example the value they are asked to approve.
     """
-    return _CONTROL.sub("\N{REPLACEMENT CHARACTER}", text)
+    from texoflow.security.hidden import visible  # noqa: PLC0415
+
+    return visible(text)
 
 
 def escape(text: object) -> str:
@@ -73,6 +71,47 @@ def escape(text: object) -> str:
     from rich.markup import escape as rich_escape  # noqa: PLC0415
 
     return rich_escape(clean(str(text)))
+
+
+def framed(value: str) -> str:
+    """A value to approve, set apart from what Texo Flow itself says.
+
+    Every line starts with a bar, also where a long line is broken, and a last line tells the size:
+    text inside the value cannot pass for the question or the command around it.
+    """
+    width = None if plain() else max(console().width - len(BAR), 20)
+    lines = [
+        f"[muted]{BAR}[/muted]{escape(part)}"
+        for line in _exact(value).expandtabs(4).split("\n")
+        for part in _broken(line, width)
+    ]
+    size = f"{value.count(chr(10)) + 1:,} lines, {len(value):,} characters"
+    return "\n".join([*lines, f"[muted]end of the value: {size}[/muted]"])
+
+
+BAR = "  | "
+
+
+def _exact(text: str) -> str:
+    from texoflow.security.hidden import exact  # noqa: PLC0415
+
+    return exact(text)
+
+
+def _broken(line: str, width: int | None) -> list[str]:
+    """``line`` in pieces of at most ``width`` columns (wide characters take two)."""
+    from rich.cells import cell_len  # noqa: PLC0415
+
+    if width is None or cell_len(line) <= width:
+        return [line]
+    pieces, start, used = [], 0, 0
+    for at, character in enumerate(line):
+        size = cell_len(character)
+        if used + size > width:
+            pieces.append(line[start:at])
+            start, used = at, 0
+        used += size
+    return [*pieces, line[start:]]
 
 
 def say(text: str = "", *, style: str | None = None, stderr: bool = False) -> None:
@@ -117,4 +156,14 @@ def table(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> None:
     console().print(grid)
 
 
-__all__ = ["THEME", "console", "diagnostic", "escape", "plain", "say", "status", "table"]
+__all__ = [
+    "THEME",
+    "console",
+    "diagnostic",
+    "escape",
+    "framed",
+    "plain",
+    "say",
+    "status",
+    "table",
+]

@@ -38,6 +38,7 @@ import type { Flow, FlowSpec, Json, NodeSpec, NodeType, StudioEvent, Template } 
 import { useDraft } from "../lib/useDraft";
 import { type ProjectState, useProject } from "../lib/useProject";
 import { useRun } from "../lib/useRun";
+import { useTrials } from "../lib/useTrial";
 import {
   Inspector,
   ProblemNotice,
@@ -53,7 +54,7 @@ import { type StepEditing, StepEditor } from "../panels/StepEditor";
 import { TopBar, type View } from "../panels/TopBar";
 import { Wizard } from "../panels/Wizard";
 import { GAP, WARP_GAP } from "../theme/tokens";
-import { Button, Field, ICON, IconButton, Notice, Problem } from "../ui";
+import { Button, Field, FilePath, ICON, IconButton, Notice, Problem } from "../ui";
 import type { Choices } from "../ui/SchemaForm";
 
 /** Wide enough for the library, the canvas and the inspector side by side. */
@@ -84,6 +85,8 @@ export function Editor() {
   const [drawer, setDrawer] = useState(false);
   const [adding, setAdding] = useState(false);
   const [addProblem, setAddProblem] = useState<ApiError | null>(null);
+  /** Files a template would have added, but that were here already and are used as they are. */
+  const [kept, setKept] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
   /** The wizard that recommends a template is open. */
   const [choosing, setChoosing] = useState(false);
@@ -116,6 +119,7 @@ export function Editor() {
   const draft = useDraft(onDisk, state?.agents ?? noAgents);
   const flow = draft.flow;
   const schemas = useSchemas();
+  const trials = useTrials();
 
   const choices: Choices = useMemo(
     () => ({
@@ -231,7 +235,9 @@ export function Editor() {
     setAdding(true);
     setAddProblem(null);
     try {
-      const { flow: added } = await post<{ flow: string }>(`templates/${template.name}`);
+      const written = await post<{ flow: string; kept: string[] }>(`templates/${template.name}`);
+      const added = written.flow;
+      setKept(written.kept);
       await load();
       askFlow(added);
     } catch (error) {
@@ -666,6 +672,10 @@ export function Editor() {
             onDismiss={() => {
               setRefused(null);
             }}
+            kept={kept}
+            onKept={() => {
+              setKept([]);
+            }}
             switching={switching}
             current={name}
             onDiscard={() => {
@@ -719,6 +729,7 @@ export function Editor() {
             choices={choices}
             editing={stepEditing}
             onAgentSaved={agentSaved}
+            trials={trials}
           />
         )}
       </main>
@@ -777,6 +788,8 @@ interface EditNoticesProps {
   saveProblem: ApiError | null;
   refused: { title: string; fix: string } | null;
   onDismiss: () => void;
+  kept: string[];
+  onKept: () => void;
   switching: string | null;
   current: string | null;
   onDiscard: () => void;
@@ -786,8 +799,8 @@ interface EditNoticesProps {
 }
 
 function EditNotices(props: EditNoticesProps) {
-  const { outdated, saveProblem, refused, switching, current } = props;
-  if (!outdated && !saveProblem && !refused && switching === null) {
+  const { outdated, saveProblem, refused, kept, switching, current } = props;
+  if (!outdated && !saveProblem && !refused && kept.length === 0 && switching === null) {
     return null;
   }
   return (
@@ -817,6 +830,20 @@ function EditNotices(props: EditNoticesProps) {
         >
           <span className="actions">
             <Button onClick={props.onDiscard}>Load the file's version</Button>
+          </span>
+        </Notice>
+      )}
+      {kept.length > 0 && (
+        <Notice
+          kind="warning"
+          title="Some files of this template were in the project already."
+          fix="They were not changed, and the workflow uses them as they are. Check that they are what it expects."
+        >
+          {kept.map((file) => (
+            <FilePath key={file} path={file} />
+          ))}
+          <span className="actions">
+            <Button onClick={props.onKept}>Close</Button>
           </span>
         </Notice>
       )}

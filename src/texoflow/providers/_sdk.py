@@ -22,7 +22,11 @@ NO_KEY = "not-needed"
 
 
 class OwnsClient:
-    """Closes the HTTP client an adapter made for itself; one the app supplied stays open."""
+    """Closes the HTTP client an adapter made for itself; one the app supplied stays open.
+
+    The adapter's own client works for any number of ``run()`` calls, each on a new event loop.
+    A client the app supplied keeps its connections as the app set it up.
+    """
 
     _owned: Any = None
 
@@ -40,8 +44,11 @@ def safe_client(
     The SDKs' own clients follow redirects (Anthropic and Gemini key headers survive a redirect
     to another host) and read proxy and CA settings from the environment. This one does neither.
     ``strip_headers`` are removed from every request (SDK headers taken from the environment).
+    Connections are kept per event loop, so an adapter can serve one ``run()`` after another.
     """
     import httpx2  # noqa: PLC0415 - comes with every provider SDK, not with the core package
+
+    from texoflow.providers._connections import PerLoopTransport  # noqa: PLC0415 - uses httpx2
 
     names = tuple(strip_headers)
 
@@ -53,7 +60,7 @@ def safe_client(
         timeout=timeout_s,
         follow_redirects=False,
         trust_env=False,
-        transport=transport,
+        transport=transport or PerLoopTransport(),
         event_hooks={"request": [strip]} if names else None,
     )
 
@@ -74,6 +81,16 @@ def missing_extra(kind: str, extra: str, package: str) -> ProviderError:
     )
 
 
+_NAMED_FIELDS = frozenset(
+    {
+        "temperature", "max_tokens", "max_completion_tokens", "reasoning_effort", "tools",
+        "response_format",
+    }
+)  # fmt: skip
+"""Request fields an error may name: a fixed list, so nothing else a server says is repeated."""
+_CONNECTION_ERRORS = frozenset({"ConnectError", "ReadError", "WriteError", "RemoteProtocolError"})
+
+
 def provider_error(exc: Exception, provider: str, *, local: bool = False) -> ProviderError:
     """An SDK exception as a ProviderError: what happened, whether a retry can help, no secrets.
 
@@ -84,7 +101,8 @@ def provider_error(exc: Exception, provider: str, *, local: bool = False) -> Pro
     if not isinstance(status, int):
         status = None
     timeout = "Timeout" in name or "DeadlineExceeded" in name
-    connection = "Connection" in name
+    # The OpenAI and Anthropic SDKs wrap connection failures; Gemini's passes on httpx2's own.
+    connection = "Connection" in name or name in _CONNECTION_ERRORS
     if status in {401, 403}:
         return ProviderError(
             f"{provider} refused the API key ({status}).",
@@ -94,6 +112,12 @@ def provider_error(exc: Exception, provider: str, *, local: bool = False) -> Pro
         return ProviderError(
             f"{provider} does not know this model, or the address is wrong (404).",
             "Check the model name in texo.toml [models] and the provider's base_url.",
+        )
+    field = getattr(exc, "param", None)
+    if status in {400, 422} and isinstance(field, str) and field in _NAMED_FIELDS:
+        return ProviderError(
+            f"{provider} rejected the request ({status}) because of its '{field}'.",
+            "This model does not take that setting; try another model.",
         )
     if status in {400, 422}:
         return ProviderError(

@@ -8,8 +8,9 @@ A tool function that declares a parameter named ``texo`` receives a ``ToolContex
 
 Every method checks the node's permissions (the flow's and, inside an agent, the agent's) and the
 tool's own labels in ``texo.toml``: ``fetch`` needs ``outbound = true`` and
-``output_trust = "untrusted"``, ``read_text`` needs ``reads_private = true``. That keeps the
-trifecta check honest: a tool cannot reach more than its labels say.
+``output_trust = "untrusted"``, ``read_text`` and ``secret`` need ``reads_private = true``. That
+keeps the trifecta check honest: a tool cannot reach more than its labels say. After a tool has
+read a stored secret, ``fetch`` only reaches hosts that secret may go to.
 
 Four ready-made tools use it: ``fetch_url``, ``read_file``, ``read_folder`` and
 ``write_file``. Register them in ``texo.toml`` as
@@ -22,13 +23,23 @@ import asyncio
 import contextlib
 import json
 import os
+from collections import deque
 from collections.abc import Coroutine
+from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, NoReturn, TypeVar
 
-from texoflow.errors import RunError
+from texoflow.errors import RunError, TexoError
 from texoflow.security.net import DEFAULT_TIMEOUT_S, fetch
-from texoflow.security.permissions import Grant, always_blocked, denied
+from texoflow.security.permissions import (
+    DEPENDENCY_FOLDERS,
+    Grant,
+    always_blocked,
+    denied,
+    is_provider_key,
+)
+from texoflow.security.redact import redact_value
+from texoflow.spec.yamlio import AGENT_SUFFIX, FLOW_SUFFIX, load_agent, load_flow
 
 if TYPE_CHECKING:
     from texoflow.project import ToolConfig
@@ -38,6 +49,8 @@ T = TypeVar("T")
 MAX_FILE_BYTES = 5_000_000
 MAX_FOLDER_FILES = 50
 MAX_FOLDER_BYTES = 400_000
+MAX_FOLDER_ENTRIES = 10_000
+"""Files and folders ``read_folder`` looks at: it runs in a thread that cannot be stopped."""
 TEXT_SUFFIXES = (".md", ".txt")
 CONTEXT_PARAMETER = "texo"
 
@@ -54,7 +67,8 @@ class ToolContext:
         self._loop = asyncio.get_running_loop()
         self.tool = tool
         self.node = node
-        self._read_secret = False
+        # Names of the secrets this tool has read. A list: appending is safe from any thread.
+        self._secrets_read: list[str] = []
         self.run_id = ctx.run_id
 
     def __repr__(self) -> str:
@@ -97,8 +111,10 @@ class ToolContext:
             params=params,
             json_body=json_body,
             headers=headers,
-            # Once this tool has read a secret, any request may carry it: https only.
-            has_secret=self._read_secret,
+            # Once this tool has read a secret, any request may carry it: https only, and only
+            # to hosts every one of those secrets may go to.
+            has_secret=bool(self._secrets_read),
+            authorize=self._check_secrets,
             max_bytes=max_bytes,
             timeout_s=timeout_s,
             node=self.node,
@@ -109,7 +125,15 @@ class ToolContext:
         if "json" in got.headers.get("content-type", ""):
             with contextlib.suppress(json.JSONDecodeError, RecursionError):
                 result["json"] = json.loads(text)
-        return result
+        masked: dict[str, Any] = redact_value(result)  # a server may send back the key it got
+        return masked
+
+    def _check_secrets(self, host: str, local: bool) -> dict[str, str]:
+        """No headers to add: the tool placed its secrets itself, so each is only checked."""
+        why = f"Tool '{self.tool}' has read it, so any request the tool sends may carry it."
+        for name in sorted(set(self._secrets_read)):
+            self._ctx.secrets.check_host(name, host, local=local, node=self.node, why=why)
+        return {}
 
     def fetch_sync(self, url: str, **options: Any) -> dict[str, Any]:
         """``fetch`` for plain (non-async) tool functions, which run in a worker thread."""
@@ -151,7 +175,10 @@ class ToolContext:
         Returns ``{"files": [{"path", "text"}], "left_out": n}``. Files outside the
         permissions, links and files that are never available (secrets, run history) are not
         mentioned; ``left_out`` counts the ones dropped to stay within ``MAX_FOLDER_FILES`` and
-        ``MAX_FOLDER_BYTES``, since all of this usually goes to a model.
+        ``MAX_FOLDER_BYTES``, since all of this usually goes to a model. Dot folders and
+        installed packages inside the folder are skipped. When the folder holds more than
+        ``MAX_FOLDER_ENTRIES`` files and folders, the rest is not looked at and ``"stopped"``
+        says so.
         """
         self._need(self._config.reads_private, "reads files", "reads_private = true")
         project = self._ctx.runtime.project
@@ -169,28 +196,47 @@ class ToolContext:
                 node=self.node,
             )
         root = project.root.resolve()
-        found = _text_files(base, root)
-        allowed = [
-            (name, path)
-            for name, path in found
-            if not always_blocked(project, path) and self._grant.allows_file(name, "read")
-        ]
-        if found and not allowed:  # say which permission is missing, and log it
-            self._grant.check_file(project, found[0][0], "read", node=self.node)
+        found, complete = _text_files(base, root)
+        names = [name for name, path in found if not always_blocked(project, path)]
+        allowed = [name for name in names if self._grant.allows_file(name, "read")]
+        stopped = (
+            ""
+            if complete
+            else f"Only the first {MAX_FOLDER_ENTRIES:,} files and folders in it were looked at. "
+            "Name a smaller folder to see the rest."
+        )
+        if names and not allowed:
+            self._deny_folder(base.relative_to(root).as_posix(), names[0], stopped)
         files: list[dict[str, str]] = []
         room = MAX_FOLDER_BYTES
-        for name, _ in allowed:
+        for name in allowed:
+            if len(files) == MAX_FOLDER_FILES:
+                break
             real = self._grant.check_file(project, name, "read", node=self.node)
             size = real.stat().st_size
-            if len(files) == MAX_FOLDER_FILES or size > room:
+            if size > room:
                 continue
             room -= size
             files.append({"path": name, "text": real.read_text(encoding="utf-8", errors="replace")})
-        return {"files": files, "left_out": len(allowed) - len(files)}
+        result: dict[str, Any] = {"files": files, "left_out": len(allowed) - len(files)}
+        return {**result, "stopped": stopped} if stopped else result
+
+    def _deny_folder(self, folder: str, example: str, stopped: str) -> NoReturn:
+        """Say which permission is missing. Names the folder only: this goes to the model."""
+        label = self._grant.refuses_read(example)
+        pattern = "**" if folder == "." else folder
+        denied(
+            f"The {label} may not read '{folder}/': no text file in it is in "
+            "permissions.files.read." + (f" {stopped}" if stopped else ""),
+            f"Add '{pattern}' (or some of its files) to permissions.files.read of the {label}.",
+            self.node,
+        )
 
     def write_text(self, path: str, text: str) -> None:
         """Write a project file the node may write (``permissions.files.write``)."""
-        real = self._grant.check_file(self._ctx.runtime.project, path, "write", node=self.node)
+        real = self._grant.check_file(
+            self._ctx.runtime.project, path, "write", node=self.node, prompts=self._prompt_files()
+        )
         if len(text.encode("utf-8")) > MAX_FILE_BYTES:
             raise RunError(
                 f"Tool '{self.tool}' tried to write more than {MAX_FILE_BYTES:,} bytes.",
@@ -200,34 +246,92 @@ class ToolContext:
         real.parent.mkdir(parents=True, exist_ok=True)
         real.write_text(text, encoding="utf-8")
 
+    def _prompt_files(self) -> set[str]:
+        """Prompt and instructions files of the project: writing one would steer a later call,
+        in this run or in the next run of another workflow."""
+        runtime = self._ctx.runtime
+        names = set(runtime.prompt_files)
+        root = runtime.project.root
+        for folder, suffix in (("workflows", FLOW_SUFFIX), ("agents", AGENT_SUFFIX)):
+            for path in root.joinpath(folder).glob(f"*{suffix}"):
+                with contextlib.suppress(OSError):  # removed just now
+                    stat = path.stat()
+                    names |= _prompts_named_in(path, stat.st_mtime_ns, stat.st_size)
+        return names
+
     # ---------------------------------------------------------------- secrets
 
     def secret(self, name: str) -> str:
-        """A secret the node may use (``permissions.secrets``). Never return or log it."""
+        """A secret the node may use (``permissions.secrets``). Never return or log it.
+
+        From then on ``fetch`` refuses hosts this secret was not stored for.
+        """
         self._grant.check_secret(name, node=self.node)
-        providers = self._ctx.runtime.project.config.providers.values()
-        if any(p.secret == name for p in providers):
+        if is_provider_key(self._ctx.runtime.project, name):
             denied(
                 f"Tool '{self.tool}' asked for '{name}', a model provider's key.",
                 "Model keys are only sent to their model provider. Store a separate key for "
                 "the tool with: texo secrets set <name>",
                 self.node,
             )
-        self._read_secret = True
+        # What an authenticated request returns is private data, like a file.
+        self._need(self._config.reads_private, "reads a secret", "reads_private = true")
+        self._secrets_read.append(name)  # before the value is out, for tools using threads
         return self._ctx.secrets.get(name)
 
 
-def _text_files(base: Path, root: Path) -> list[tuple[str, Path]]:
-    """Text files under ``base`` with their project-relative names, in a stable order."""
+@lru_cache(maxsize=512)
+def _prompts_named_in(path: Path, _changed: int, _size: int) -> frozenset[str]:
+    """The files a workflow or agent file uses as prompts, at any depth.
+
+    A file with mistakes in it cannot run, so it has none. The time and size make a changed file
+    be read again.
+    """
+    try:
+        document = load_flow(path) if path.name.endswith(FLOW_SUFFIX) else load_agent(path)
+    except (TexoError, OSError):
+        return frozenset()
+    names: set[str] = set()
+    waiting: list[Any] = [document.model.model_dump()]
+    while waiting:
+        item = waiting.pop()
+        if isinstance(item, dict):
+            waiting += item.values()
+            for key in ("prompt", "system", "instructions"):
+                text = item.get(key)
+                text = text.strip() if isinstance(text, str) else ""
+                if text.endswith(TEXT_SUFFIXES) and "\n" not in text and len(text) < 256:
+                    names.add(text)
+        elif isinstance(item, list):
+            waiting += item
+    return frozenset(names)
+
+
+def _text_files(base: Path, root: Path) -> tuple[list[tuple[str, Path]], bool]:
+    """Text files under ``base`` with their project-relative names, in a stable order.
+
+    Also says whether everything was looked at: the walk goes level by level, skips links, dot
+    folders and installed packages, and stops after ``MAX_FOLDER_ENTRIES`` files and folders.
+    """
     found: list[tuple[str, Path]] = []
-    for folder, _, names in os.walk(base, followlinks=False):
-        for name in names:
-            path = Path(folder, name)
-            if path.suffix.lower() not in TEXT_SUFFIXES or path.is_symlink():
-                continue
-            if path.resolve().is_relative_to(root):  # not through a linked folder
-                found.append((path.relative_to(root).as_posix(), path))
-    return sorted(found)
+    waiting = deque([base])
+    seen = 0
+    while waiting:
+        folder = waiting.popleft()
+        if folder.resolve() != folder:  # a link that is_dir() does not report (a junction)
+            continue
+        with contextlib.suppress(OSError), os.scandir(folder) as entries:
+            for entry in entries:
+                if seen == MAX_FOLDER_ENTRIES:
+                    return sorted(found), False
+                seen += 1
+                path = Path(entry.path)
+                if entry.is_dir(follow_symlinks=False):
+                    if not (entry.name.startswith(".") or entry.name.lower() in DEPENDENCY_FOLDERS):
+                        waiting.append(path)
+                elif path.suffix.lower() in TEXT_SUFFIXES and entry.is_file(follow_symlinks=False):
+                    found.append((path.relative_to(root).as_posix(), path))
+    return sorted(found), True
 
 
 # -------------------------------------------------------------------- built-in tools

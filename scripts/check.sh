@@ -4,6 +4,7 @@
 #
 #   bash scripts/check.sh            # everything
 #   SKIP_FRONTEND=1 bash scripts/check.sh
+#   RELEASE=1 bash scripts/check.sh      # before building a release: reinstall the frontend
 #   SKIP_AUDIT=1 bash scripts/check.sh   # offline: skip pip-audit and npm audit
 
 set -u
@@ -42,7 +43,11 @@ step "ruff format --check"       "$UV" run ruff format --check .
 step "mypy (strict, src/)"       "$UV" run mypy
 
 if [ -z "${SKIP_FRONTEND:-}" ]; then
-  [ -d frontend/node_modules ] || step "npm ci" frontend npm ci --no-audit --no-fund
+  # The bundle ships in the wheel, so it is built from exactly what the lock file names. No
+  # package that is needed runs an install script. RELEASE=1 always installs afresh.
+  if [ -n "${RELEASE:-}" ] || ! [ frontend/node_modules/.package-lock.json -nt frontend/package-lock.json ]; then
+    step "npm ci"                frontend npm ci --ignore-scripts --no-audit --no-fund
+  fi
   step "frontend lint"           frontend npm run --silent lint
   step "frontend typecheck"      frontend npm run --silent typecheck
   step "frontend build"          frontend npm run --silent build

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -13,7 +13,11 @@ from texoflow.errors import BudgetError
 
 @dataclass
 class Budget:
-    """A cost cap for a run, an agent or a node. Children also count against their parents."""
+    """A cost cap for a run, an agent or a node. Children also count against their parents.
+
+    Each call goes through ``reserve`` before it starts and ``settle`` when it ends, however it
+    ends, so calls that run at the same time see each other.
+    """
 
     max_cost_usd: float | None = None
     label: str = "this run"
@@ -22,33 +26,78 @@ class Budget:
     spent: float = field(default=0.0)
     others: Callable[[], float] | None = None
     """Money spent elsewhere that counts too (for the daily limit: other runs today)."""
+    reserved: float = 0.0
+    """What the paid calls in flight now, here and in every child, are estimated to cost."""
+    calls: int = 0
+    """How many calls those are."""
 
     def check(self, node: str | None = None) -> None:
         """Raise BudgetError if this budget or any parent is used up."""
-        budget: Budget | None = self
-        while budget is not None:
-            limit = budget.max_cost_usd
-            if limit is None:
-                budget = budget.parent
-                continue
-            spent = budget.spent + (budget.others() if budget.others is not None else 0.0)
-            if spent >= limit:
-                raise BudgetError(
-                    f"The cost limit for {budget.label} (${limit:.4f}) is reached: "
-                    f"${spent:.4f} spent.",
-                    budget.fix,
-                    node=node,
-                )
-            budget = budget.parent
+        for _ in self._limits(node):
+            pass
+
+    def reserve(self, estimate: float, node: str | None = None) -> bool:
+        """Set ``estimate`` aside for a call about to start; False means wait for one to end.
+
+        Raises BudgetError when the money is spent. Otherwise, at every level:
+
+        - With no other call in flight, a call may start even if its estimate is more than what
+          is left. An estimate is a guess, usually a high one, and refusing on a guess would make
+          small budgets useless. It can go over by that one call at most.
+        - Next to other calls it must fit beside their estimates, so that calls started together
+          cannot go over together. It waits instead of failing, because the others will most
+          likely cost less than estimated.
+        """
+        fits = [
+            not level.calls or level.reserved + estimate <= left
+            for level, left in self._limits(node)
+        ]
+        if not estimate:  # free: nothing to set aside, and nothing to wait for
+            return True
+        if not all(fits):
+            return False
+        for level in self._levels():
+            level.reserved += estimate
+            level.calls += 1
+        return True
+
+    def settle(self, estimate: float, cost: float) -> None:
+        """A call ended: its cost takes the place of the estimate that was set aside."""
+        if estimate:
+            for level in self._levels():
+                level.calls -= 1
+                # Exactly zero again after the last one: rounding errors must not add up.
+                level.reserved = level.reserved - estimate if level.calls else 0.0
+        self.add(cost)
 
     def add(self, cost: float) -> None:
         """Record money spent here and in every parent."""
         if not math.isfinite(cost) or cost < 0:
             raise ValueError(f"a cost must be a finite, non-negative number, not {cost!r}")
+        for level in self._levels():
+            level.spent += cost
+
+    def _levels(self) -> Iterator[Budget]:
         budget: Budget | None = self
         while budget is not None:
-            budget.spent += cost
+            yield budget
             budget = budget.parent
+
+    def _limits(self, node: str | None) -> Iterator[tuple[Budget, float]]:
+        """Each level that has a limit and what is left of it; BudgetError if that is nothing."""
+        for level in self._levels():
+            limit = level.max_cost_usd
+            if limit is None:
+                continue
+            spent = level.spent + (level.others() if level.others is not None else 0.0)
+            if spent >= limit:
+                raise BudgetError(
+                    f"The cost limit for {level.label} (${limit:.4f}) is reached: "
+                    f"${spent:.4f} spent.",
+                    level.fix,
+                    node=node,
+                )
+            yield level, limit - spent
 
     def child(self, max_cost_usd: float | None, label: str, fix: str) -> Budget:
         return Budget(max_cost_usd=max_cost_usd, label=label, fix=fix, parent=self)

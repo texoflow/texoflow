@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import importlib
 import json
+import re
 from typing import Any
 
 from texoflow.providers._sdk import (
@@ -23,6 +24,8 @@ from texoflow.providers._sdk import (
 from texoflow.providers.base import ChatRequest, ChatResponse, Message, ToolCall, Usage
 
 SIGNATURE = "thought_signature"
+_IGNORES_TEMPERATURE = re.compile(r"gemini-(?:3\.[5-9]|[4-9]|\d\d|[a-z])")
+"""Gemini 3.5 and later: a temperature has no effect, and Google says new models may refuse it."""
 DEFAULT_URL = DEFAULT_URLS["gemini"]
 
 
@@ -108,9 +111,10 @@ class GeminiProvider(OwnsClient):
         types = self._types
         system = "\n\n".join(m.content for m in request.messages if m.role == "system")
         config: dict[str, Any] = {
-            "temperature": request.temperature,
             "automatic_function_calling": types.AutomaticFunctionCallingConfig(disable=True),
         }
+        if not _IGNORES_TEMPERATURE.match(request.model):
+            config["temperature"] = request.temperature
         if system:
             config["system_instruction"] = system
         if request.max_tokens is not None:

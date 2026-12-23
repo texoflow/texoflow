@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronUp, Square } from "lucide-react";
-import type { Ref } from "react";
+import { type Ref, useLayoutEffect, useRef, useState } from "react";
 
-import { dollars, plural, seconds, shown, textOf, visible } from "../lib/format";
+import { dollars, exact, plural, seconds, shown, textOf, visible } from "../lib/format";
 import { type Agents, inOrder, readable, stepStatus, titleOf } from "../lib/graph";
 import type { FlowSpec, Json, Pending, Run, RunStatus } from "../lib/types";
 import type { RunState } from "../lib/useRun";
@@ -48,7 +48,9 @@ export function RunDrawer(props: RunDrawerProps) {
             </>
           ) : (
             <span>
-              {errors > 0
+              {busy
+                ? "Starting"
+                : errors > 0
                 ? `Fix ${plural(errors, "error")} to run this workflow`
                 : unsaved
                   ? "Save your changes to run them"
@@ -193,14 +195,50 @@ function Result({ spec, agents, state, step }: ResultProps) {
   );
 }
 
-/** `exact` also shows characters that would otherwise be invisible or reorder the text. */
-function Output({ value, exact = false }: { value: Json; exact?: boolean }) {
-  const plain = textOf(value);
-  const written = plain ?? shown(value);
+function Output({ value }: { value: Json }) {
   return (
-    <pre className={plain === null ? "value" : "value value-text"} tabIndex={0}>
-      {exact ? visible(written) : written}
+    <pre className={textOf(value) === null ? "value" : "value value-text"} tabIndex={0}>
+      {shown(value)}
     </pre>
+  );
+}
+
+/** A value to approve: nothing in it is invisible, and it says when there is more to scroll to. */
+function ToApprove({ waiting }: { waiting: Pending }) {
+  const plain = textOf(waiting.value);
+  const written = exact(plain ?? waiting.text);
+  const box = useRef<HTMLPreElement>(null);
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element) {
+      return;
+    }
+    const watch = new ResizeObserver(() => {
+      setCut(element.scrollHeight > element.clientHeight + 1);
+    });
+    watch.observe(element);
+    return () => {
+      watch.disconnect();
+    };
+  }, [written]);
+  return (
+    <>
+      {/* Above the value, where it cannot itself be out of sight. */}
+      {cut && (
+        <p className="muted">
+          There is more than fits here: scroll to read all {written.length.toLocaleString("en")}{" "}
+          characters.
+        </p>
+      )}
+      <pre
+        ref={box}
+        className={`value value-asked${plain === null ? "" : " value-text"}`}
+        tabIndex={0}
+      >
+        {written}
+      </pre>
+    </>
   );
 }
 
@@ -225,8 +263,8 @@ interface ApprovalProps {
 function Approval({ runId, waiting, state }: ApprovalProps) {
   return (
     <div className="stack" role="group" aria-label={`Approval: ${readable(waiting.node)}`}>
-      <h3>{waiting.message}</h3>
-      <Output value={waiting.value} exact />
+      <h3>{visible(waiting.message)}</h3>
+      <ToApprove waiting={waiting} />
       <div className="actions">
         <Button
           kind="primary"

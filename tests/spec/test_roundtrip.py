@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import os
+import threading
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.conftest import FIXTURE_PROJECT
+from texoflow.errors import SpecError
 from texoflow.spec import (
     AgentSpec,
     FlowSpec,
@@ -17,9 +22,11 @@ from texoflow.spec import (
     load_layout,
     new_document,
     save_layout,
+    yamlio,
 )
 from texoflow.spec.layout import Position
 from texoflow.spec.yamlio import atomic_write
+from texoflow.studio.workspace import _revision
 
 FLOWS = sorted((FIXTURE_PROJECT / "workflows").glob("*.flow.yaml"))
 AGENTS = sorted((FIXTURE_PROJECT / "agents").glob("*.agent.yaml"))
@@ -132,6 +139,60 @@ def test_failed_write_leaves_original(tmp_path: Path, monkeypatch: pytest.Monkey
     assert [p.name for p in tmp_path.iterdir()] == ["flow.yaml"]
 
 
+def _busy(times: int, action: Callable[..., Any]) -> Callable[..., Any]:
+    """``action``, refused a few times, as on Windows while another program has the file."""
+    left = iter(range(times))
+
+    def call(*args: Any, **kwargs: Any) -> Any:
+        if next(left, None) is not None:
+            raise PermissionError(13, "Access is denied")
+        return action(*args, **kwargs)
+
+    return call
+
+
+def test_a_file_that_is_busy_for_a_moment_is_saved_and_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "flow.yaml"
+    monkeypatch.setattr(yamlio, "FILES_CAN_BE_BUSY", True)
+    monkeypatch.setattr(Path, "replace", _busy(3, Path.replace))
+    atomic_write(target, "new\n")
+    monkeypatch.setattr(Path, "read_text", _busy(3, Path.read_text))
+    assert yamlio.read_text(target) == "new\n"
+    # Without its revision, the Studio would say that somebody else changed the file.
+    revision = _revision(target)
+    monkeypatch.setattr(Path, "read_bytes", _busy(3, Path.read_bytes))
+    assert _revision(target) == revision != ""
+
+
+def test_a_file_that_stays_busy_is_left_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "flow.yaml"
+    target.write_text("original\n", encoding="utf-8")
+    monkeypatch.setattr(yamlio, "FILES_CAN_BE_BUSY", True)
+    monkeypatch.setattr(yamlio, "BUSY_WRITE_S", 0.05)
+    monkeypatch.setattr(Path, "replace", _busy(10_000, Path.replace))
+    with pytest.raises(SpecError, match="open in another program") as exc:
+        atomic_write(target, "new\n")
+    assert "save again" in exc.value.fix
+    assert target.read_text(encoding="utf-8") == "original\n"
+    assert [p.name for p in tmp_path.iterdir()] == ["flow.yaml"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to replace an open file")
+def test_a_file_that_is_being_read_can_be_saved(tmp_path: Path) -> None:
+    target = tmp_path / "flow.yaml"
+    target.write_text("original\n", encoding="utf-8")
+    with target.open(encoding="utf-8") as reader:
+        closing = threading.Timer(0.2, reader.close)
+        closing.start()
+        atomic_write(target, "new\n")
+        closing.join()
+    assert target.read_text(encoding="utf-8") == "new\n"
+
+
 def test_layout_round_trip(tmp_path: Path) -> None:
     path = tmp_path / "flow.layout.json"
     assert load_layout(path) == Layout()
@@ -142,8 +203,6 @@ def test_layout_round_trip(tmp_path: Path) -> None:
 
 
 def test_bad_layout_has_a_fix(tmp_path: Path) -> None:
-    from texoflow.errors import SpecError
-
     path = tmp_path / "flow.layout.json"
     path.write_text('{"positions": {"a": {"x": "left"}}}', encoding="utf-8")
     with pytest.raises(SpecError, match="Layout file is not valid") as exc:

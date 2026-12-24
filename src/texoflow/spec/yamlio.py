@@ -19,7 +19,8 @@ import os
 import re
 import secrets
 import stat
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Generic, TypeVar
@@ -55,7 +56,13 @@ _KEY_LAST = ("retry", "timeout_s", "fallback_model")
 _FLOW_STYLE_MAX_WIDTH = 72
 _LINE_BREAKS = re.compile("[\x85\u2028\u2029]")
 
+FILES_CAN_BE_BUSY = os.name == "nt"
+BUSY_READ_S = 0.5
+BUSY_WRITE_S = 2.0
+"""How long to wait for a file that another program holds."""
+
 M = TypeVar("M", bound=BaseModel)
+T = TypeVar("T")
 
 
 def _yaml() -> YAML:
@@ -70,10 +77,26 @@ def _yaml() -> YAML:
 # ------------------------------------------------------------------ reading
 
 
+def when_free(action: Callable[[], T], wait_s: float) -> T:
+    """Do something with a file, and wait a moment if another program holds it.
+
+    Windows does not replace a file that is being read, or read one that is being replaced. A virus
+    scanner, an editor or our own file watcher holds one for an instant, often right after a save.
+    """
+    end = time.monotonic() + wait_s
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if not FILES_CAN_BE_BUSY or time.monotonic() >= end:
+                raise
+            time.sleep(0.01)
+
+
 def read_text(path: Path) -> str:
     """Read a UTF-8 file with a size limit."""
     try:
-        size = path.stat().st_size
+        size = when_free(path.stat, BUSY_READ_S).st_size
     except FileNotFoundError:
         raise SpecError(
             [
@@ -101,7 +124,7 @@ def read_text(path: Path) -> str:
             ]
         )
     try:
-        return path.read_text(encoding="utf-8-sig")
+        return when_free(lambda: path.read_text(encoding="utf-8-sig"), BUSY_READ_S)
     except OSError as exc:  # a folder, no permission, or open in another program
         raise _unreadable(path, exc) from None
     except UnicodeDecodeError:
@@ -530,6 +553,24 @@ def dump_model(model: BaseModel) -> str:
 
 def atomic_write(path: Path, text: str) -> None:
     """Write via a temporary file in the same folder, then rename over the target."""
+    try:
+        _write_and_rename(path, text)
+    except PermissionError:
+        raise SpecError(
+            [
+                Diagnostic(
+                    f"{path.name} could not be saved: it is open in another program, or you may "
+                    "not write there. The file was not changed.",
+                    "Close programs that use the file, check that it and its folder are not "
+                    "write-protected, and save again.",
+                    file=path,
+                    code="unwritable",
+                )
+            ]
+        ) from None
+
+
+def _write_and_rename(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
     # Not tempfile: its files are for one user only, and this one takes the place of a file that
@@ -542,7 +583,7 @@ def atomic_write(path: Path, text: str) -> None:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-        tmp.replace(path)
+        when_free(lambda: tmp.replace(path), BUSY_WRITE_S)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise

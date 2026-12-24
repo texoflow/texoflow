@@ -28,6 +28,7 @@ from texoflow.spec.layout import Layout
 from texoflow.spec.nodes import AgentNode, LoopNode, MapNode, RouterNode
 from texoflow.spec.yamlio import (
     AGENT_SUFFIX,
+    BUSY_READ_S,
     FLOW_SUFFIX,
     LAYOUT_SUFFIX,
     MAX_FILE_BYTES,
@@ -43,6 +44,7 @@ from texoflow.spec.yamlio import (
     save_layout,
     to_plain,
     validate,
+    when_free,
 )
 
 
@@ -375,9 +377,9 @@ class Workspace:
 def _revision(path: Path) -> str:
     """Identifies a file's exact content. A file that cannot be opened anyway has none."""
     try:
-        if path.stat().st_size > MAX_FILE_BYTES:
+        if when_free(path.stat, BUSY_READ_S).st_size > MAX_FILE_BYTES:
             return ""
-        return hashlib.sha256(path.read_bytes()).hexdigest()
+        return hashlib.sha256(when_free(path.read_bytes, BUSY_READ_S)).hexdigest()
     except OSError:
         return ""
 

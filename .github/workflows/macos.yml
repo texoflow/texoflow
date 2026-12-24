@@ -1,0 +1,64 @@
+# The checks on one Mac, for all Python versions one after the other.
+#
+# GitHub has few Macs to give out. It cancels a job that got none within 15 minutes, and then the
+# whole run counts as failed, although nothing is wrong with the code. So this asks for one Mac
+# and not for three. ci.yml, which a release waits for, asks for an Intel one: those are free far
+# more often. The ones with Apple silicon are tried every week, and by hand before a release.
+name: macOS
+
+on:
+  workflow_call:
+    inputs:
+      machine:
+        type: string
+        required: true
+  schedule:
+    - cron: "47 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ inputs.machine || 'macos-latest' }}, Python 3.11 to 3.13
+    runs-on: ${{ inputs.machine || 'macos-latest' }}
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: "1"
+      # The browser tests run on Linux only, and advisories are the same everywhere.
+      SKIP_E2E: "1"
+      SKIP_AUDIT: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Python 3.11
+        env:
+          UV_PYTHON: "3.11"
+        run: uv sync --locked --all-extras && bash scripts/check.sh
+      # A failure on one version does not hide the others. The frontend is the same for all.
+      - name: Python 3.12
+        if: ${{ !cancelled() }}
+        env:
+          UV_PYTHON: "3.12"
+          SKIP_FRONTEND: "1"
+        run: uv sync --locked --all-extras && bash scripts/check.sh
+      - name: Python 3.13
+        if: ${{ !cancelled() }}
+        env:
+          UV_PYTHON: "3.13"
+          SKIP_FRONTEND: "1"
+        run: uv sync --locked --all-extras && bash scripts/check.sh

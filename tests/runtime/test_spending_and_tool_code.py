@@ -883,7 +883,9 @@ def test_templates_stop_before_they_take_memory(template: str) -> None:
     with pytest.raises(RunError) as exc:
         render(template, {}, "Template")
     assert exc.value.diagnostic.code == "template"
-    assert time.perf_counter() - start < 5
+    # Stopped, each takes a second or less, and up to 7 on a slow shared Mac. Not stopped, the
+    # nested loops take over a minute, and what doubles 60 times would never end.
+    assert time.perf_counter() - start < 30
 
 
 ORDINARY = [

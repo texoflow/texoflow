@@ -28,7 +28,8 @@ def test_actions_are_pinned_to_a_commit(file: Path) -> None:
     assert uses
     for line in uses:
         pinned = re.fullmatch(r"[\w-]+/[\w-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+", line)
-        assert pinned or line == "./.github/workflows/ci.yml", line
+        ours = ("./.github/workflows/ci.yml", "./.github/workflows/macos.yml")
+        assert pinned or line in ours, line
 
 
 @pytest.mark.parametrize("file", FILES, ids=lambda f: f.name)
@@ -50,6 +51,23 @@ def test_no_secrets_and_no_text_from_outside_in_a_script(file: Path) -> None:
             assert "${{" not in step.get("run", ""), step
             if "actions/checkout" in step.get("uses", ""):
                 assert step["with"]["persist-credentials"] is False
+
+
+def test_a_release_needs_the_checks_to_pass_on_a_mac() -> None:
+    ci = workflow("ci.yml")["jobs"]
+    mac = workflow("macos.yml")["jobs"]["check"]
+    assert workflow("release.yml")["jobs"]["check"] == {"uses": "./.github/workflows/ci.yml"}
+    assert ci["macos"]["uses"] == "./.github/workflows/macos.yml"
+    # GitHub often has no Mac with Apple silicon to give, and that alone would stop a release.
+    assert ci["macos"]["with"]["machine"].endswith("-intel")
+    assert "macos-latest" in mac["runs-on"]  # so those are tried on their own
+    versions = [
+        step["env"]["UV_PYTHON"] for step in mac["steps"] if "UV_PYTHON" in step.get("env", {})
+    ]
+    assert versions == ci["check"]["strategy"]["matrix"]["python"]
+    for part in (ci["check"], ci["macos"], mac, *mac["steps"]):
+        assert "continue-on-error" not in part
+    assert "if" not in ci["macos"]
 
 
 def test_nothing_runs_between_building_the_packages_and_uploading_them() -> None:

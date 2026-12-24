@@ -22,14 +22,16 @@ internet, so it also works offline.
 5. Save with Ctrl+S.
 
 "Checks passed" at the top turns into a list of problems when something is wrong. Each one says how to
-fix it.
+fix it. "Not checked" means that the last change could not be checked yet. A setting that is only half
+written counts as a problem, and saving waits until it is complete.
 
 ## Make an agent
 
 ![The form for a new agent.](images/new-agent-light.png)
 
 Choose "New agent" in the library. With a model set up, say what the agent should do and press "Draft":
-the model fills in the form. Read it before you save it. When you save a change to an agent, the Studio
+the model fills in the form. Read it before you save it. A half-written agent is marked "Not saved" and
+stays until you save it or press Cancel, but not after you close the page. When you save a change to an agent, the Studio
 says which workflows use it.
 
 ## Run it
@@ -37,6 +39,10 @@ says which workflows use it.
 Press Run, and fill in the inputs below the canvas. Each step shows whether it waits, works or is done.
 At an approval the run stops and shows you the value. Characters that are normally invisible are shown
 as codes.
+
+If a run fails or is interrupted, Continue goes on after its last finished step. "Interrupted, or running
+in another program" means that this Studio does not know how the run ended. Continue works once it has been
+quiet for ten minutes. You can start a new run at any time.
 
 ## Outline and keyboard
 
@@ -46,10 +52,12 @@ The outline is the whole workflow as a list, and it can change everything the ca
 keyboard and a screen reader.
 
 On the canvas, the arrow keys follow the threads, Shift with an arrow moves a step, Enter opens its
-settings, Escape goes back and Delete removes it. Ctrl+/ lists all keys.
+settings, Escape goes back and Delete or Backspace removes it. Ctrl+/ lists all keys.
 
 ## Files
 
 The Studio edits the same files as you do. It keeps your comments and changes only the lines it has to.
-If a file changes on disk while it is open, the Studio notices and never overwrites it silently.
+If a file changes on disk while it is open, the Studio notices and never overwrites it silently: with
+unsaved changes, you have to load the file first, which drops them. If the file was deleted, your version
+stays, and you can save it again.
 Positions on the canvas are in a separate file, `workflows/<name>.layout.json`.

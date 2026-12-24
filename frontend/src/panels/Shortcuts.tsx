@@ -1,3 +1,5 @@
+/** The list of keyboard shortcuts (Ctrl+/). */
+
 import { X } from "lucide-react";
 import { type Ref } from "react";
 

@@ -1,7 +1,10 @@
+/** The bar on top: which workflow is open, how it is shown, its problems, and Save and Run. */
+
 import {
   ChevronDown,
   CircleAlert,
   CircleCheck,
+  CircleDashed,
   Keyboard,
   ListTree,
   LoaderCircle,
@@ -64,6 +67,10 @@ interface TopBarProps {
   diagnostics: Diagnostic[] | null;
   /** The last change is still being checked. */
   checking: boolean;
+  /** It could not be checked. */
+  unchecked: boolean;
+  /** Settings whose text cannot be used yet. They are errors too, and stop a save. */
+  unfinished: number;
   onProblems: () => void;
   /** The workflow can be drawn, so there are views to choose from. */
   viewable: boolean;
@@ -90,8 +97,9 @@ interface TopBarProps {
 export function TopBar(props: TopBarProps) {
   const { flows, flow, onFlow, view, onView, diagnostics, onProblems } = props;
   const { viewable, running, onStop, quiet, onRun, dirty, saving, onSave, onNewFlow } = props;
-  const { creating, outdated, onShortcuts, checking, empty } = props;
-  const errors = diagnostics?.filter((d) => d.severity === "error").length ?? 0;
+  const { creating, outdated, onShortcuts, checking, unchecked, unfinished, empty } = props;
+  const errors = unfinished + (diagnostics?.filter((d) => d.severity === "error").length ?? 0);
+  const unsaved = dirty || unfinished > 0;
   return (
     <header className="topbar">
       <div className="topbar-side">
@@ -112,9 +120,12 @@ export function TopBar(props: TopBarProps) {
                   New workflow
                 </option>
               )}
-              {flows.map(({ name }) => (
+              {!flows.some(({ name }) => name === flow) && (
+                <option value={flow}>{readable(flow)}</option> // its file is gone
+              )}
+              {flows.map(({ name, problem }) => (
                 <option key={name} value={name}>
-                  {readable(name)}
+                  {problem === null ? readable(name) : `${readable(name)} (has a problem)`}
                 </option>
               ))}
             </select>
@@ -149,38 +160,46 @@ export function TopBar(props: TopBarProps) {
         <ThemeSwitch />
         {/* What is about this workflow stands apart from what is about the Studio. */}
         {diagnostics && !creating && (
-          <LintStatus diagnostics={diagnostics} checking={checking} onClick={onProblems} />
+          <LintStatus
+            errors={errors}
+            warnings={diagnostics.length + unfinished - errors}
+            checking={checking}
+            unchecked={unchecked}
+            onClick={onProblems}
+          />
         )}
         {flow !== null && !creating && (
           <Button
-            kind={dirty && !quiet && !outdated ? "primary" : "plain"}
+            kind={dirty && !quiet && !outdated && unfinished === 0 ? "primary" : "plain"}
             className="topbar-save"
             onClick={onSave}
-            disabled={!dirty || saving || outdated}
+            disabled={!dirty || saving || outdated || unfinished > 0}
             aria-keyshortcuts="Control+S"
             title={
               outdated
                 ? "The file changed on disk: load its version before saving"
-                : "Save (Ctrl+S)"
+                : unfinished > 0
+                  ? "Fix the setting marked in red before saving"
+                  : "Save (Ctrl+S)"
             }
           >
             {saving ? <LoaderCircle size={ICON} aria-hidden /> : <Save size={ICON} aria-hidden />}
-            <span className="roomy">{saving ? "Saving" : dirty ? "Save" : "Saved"}</span>
+            <span className="roomy">{saving ? "Saving" : unsaved ? "Save" : "Saved"}</span>
           </Button>
         )}
         {flow !== null && !creating && (
           // One button that turns into the other, so it keeps the keyboard focus. While a run
           // starts or stops it only says that it is unavailable: a disabled button loses the focus.
           <Button
-            kind={onStop || quiet || dirty || empty ? "plain" : "run"}
+            kind={onStop || quiet || unsaved || empty ? "plain" : "run"}
             className="topbar-run"
             onClick={onStop ?? (running ? undefined : onRun)}
             aria-disabled={running && !onStop}
-            disabled={!running && (dirty || errors > 0 || diagnostics === null)}
+            disabled={!running && (unsaved || errors > 0 || diagnostics === null)}
             title={
               running
                 ? undefined
-                : dirty
+                : unsaved
                 ? "Save your changes first: a run uses the saved file"
                 : errors > 0
                   ? "Fix the errors before running"
@@ -203,30 +222,33 @@ export function TopBar(props: TopBarProps) {
 }
 
 interface LintStatusProps {
-  diagnostics: Diagnostic[];
+  errors: number;
+  warnings: number;
   checking: boolean;
+  unchecked: boolean;
   onClick: () => void;
 }
 
-function LintStatus({ diagnostics, checking, onClick }: LintStatusProps) {
-  const errors = diagnostics.filter((d) => d.severity === "error").length;
+function LintStatus({ errors, warnings, checking, unchecked, onClick }: LintStatusProps) {
   // "Passed" is only said of what is on the screen.
-  const passed = checking ? "checking" : "ok";
-  const kind = errors > 0 ? "error" : diagnostics.length > 0 ? "warning" : passed;
+  const passed = checking ? "checking" : unchecked ? "unknown" : "ok";
+  const kind = errors > 0 ? "error" : warnings > 0 ? "warning" : passed;
   const Icon = {
     error: CircleAlert,
     warning: TriangleAlert,
     checking: LoaderCircle,
+    unknown: CircleDashed,
     ok: CircleCheck,
   }[kind];
   const words = {
     error: plural(errors, "error"),
-    warning: plural(diagnostics.length, "warning"),
+    warning: plural(warnings, "warning"),
     checking: "Checking",
+    unknown: "Not checked",
     ok: "Checks passed",
   }[kind];
   return (
-    <Button kind="quiet" className={`topbar-checks lint-${kind}`} title={words} onClick={onClick}>
+    <Button kind="quiet" className={`topbar-checks lint-${kind}`} title={kind === "unknown" ? "The Studio could not check the last change" : words} onClick={onClick}>
       <Icon size={ICON} aria-hidden />
       <span className="roomy">{words}</span>
     </Button>

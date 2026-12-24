@@ -1,3 +1,5 @@
+/** Starts the page: the styles that everything shares, then the app. */
+
 import "./theme/fonts.css";
 import "./theme/tokens.css";
 import "./ui/base.css";

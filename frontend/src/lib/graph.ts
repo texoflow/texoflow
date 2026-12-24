@@ -1,4 +1,7 @@
+/** What a workflow looks like: names, colours, places on the canvas, and how a run goes. */
+
 import { CARD, GAP, GRID, PILL } from "../theme/tokens";
+import { own } from "./own";
 import { insideOf } from "./scope";
 import type {
   Agent,
@@ -15,7 +18,7 @@ import type {
 
 export type Agents = ReadonlyMap<string, Agent>;
 /** All that is needed to know an agent's colour. */
-export type Dyes = Pick<ReadonlyMap<string, { spec: Pick<AgentSpec, "color"> | null }>, "get">;
+type Dyes = Pick<ReadonlyMap<string, { spec: Pick<AgentSpec, "color"> | null }>, "get">;
 
 /** `billing_agent` reads as "Billing agent". */
 export function readable(id: string): string {
@@ -114,7 +117,7 @@ export function inOrder(nodes: Record<string, NodeSpec>, edges: Edge[] = []): st
 function depths(nodes: Record<string, NodeSpec>, edges: Edge[]): Map<string, number> {
   const before = new Map<string, string[]>(Object.keys(nodes).map((id) => [id, []]));
   for (const [source, target] of edges) {
-    if (source in nodes) {
+    if (Object.hasOwn(nodes, source)) {
       before.get(target)?.push(source);
     }
   }
@@ -236,7 +239,7 @@ export function place(spec: FlowSpec, saved: Record<string, Point>): Map<string,
     const height = sizes.reduce((sum, s) => sum + s.height + GAP.y, -GAP.y);
     let y = -height / 2;
     column.forEach((id, row) => {
-      placed.set(id, saved[id] ?? { x, y });
+      placed.set(id, own(saved, id) ?? { x, y });
       y += (sizes[row]?.height ?? 0) + GAP.y;
     });
     x += Math.ceil((width + GAP.x) / GRID) * GRID;
@@ -296,7 +299,7 @@ export function stepStatus(id: string, run: Run): StepStatus {
     return "running";
   }
   const ended = run.status !== "running" && run.status !== "paused";
-  const result = run.nodes[id];
+  const result = own(run.nodes, id);
   if (!result) {
     return ended ? "unreached" : "waiting";
   }

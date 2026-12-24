@@ -93,9 +93,3 @@ code {
   font-family: var(--font-mono);
   font-size: var(--text-12);
 }
-
-/* A section that shows one theme whatever the page uses (style guide). */
-.themed {
-  background: var(--ground);
-  color: var(--ink);
-}

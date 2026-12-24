@@ -1,8 +1,11 @@
-import { ChevronDown, ChevronUp } from "lucide-react";
-import { type ReactNode, type Ref, useLayoutEffect, useRef, useState } from "react";
+/** The drawer below the canvas: the inputs, how the run goes step by step, and its result. */
+
+import { ChevronDown, ChevronUp, StepForward } from "lucide-react";
+import { type ReactNode, type Ref, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { dollars, exact, plural, seconds, shown, textOf, visible } from "../lib/format";
 import { type Agents, inOrder, readable, stepStatus, titleOf } from "../lib/graph";
+import { own } from "../lib/own";
 import type { FlowSpec, Json, Pending, Run, RunStatus } from "../lib/types";
 import type { RunState } from "../lib/useRun";
 import { StepMark } from "../nodes/StepCard";
@@ -16,6 +19,7 @@ const RUN_WORDS: Record<RunStatus, string> = {
   failed: "Run failed",
   rejected: "Run rejected",
 };
+const ELSEWHERE = "Interrupted, or running in another program";
 
 interface RunDrawerProps {
   spec: FlowSpec;
@@ -34,8 +38,7 @@ interface RunDrawerProps {
 
 export function RunDrawer(props: RunDrawerProps) {
   const { spec, agents, state, errors, unsaved, open, onOpen, step, onStep, formRef } = props;
-  const { run, busy } = state;
-  const live = run?.status === "running";
+  const { run, live, elsewhere, busy } = state;
   return (
     <section className="panel" aria-label="Run">
       <div className="drawer-head">
@@ -43,7 +46,11 @@ export function RunDrawer(props: RunDrawerProps) {
         <div className="drawer-facts">
           {run ? (
             <>
-              <Status value={run.status} word={RUN_WORDS[run.status]} />
+              {elsewhere ? (
+                <Status value="unreached" word={ELSEWHERE} />
+              ) : (
+                <Status value={run.status} word={own(RUN_WORDS, run.status)} />
+              )}
               <span>{dollars(run.cost_usd)}</span>
               <span>{seconds(Math.max(0, run.updated - run.started))}</span>
             </>
@@ -69,35 +76,64 @@ export function RunDrawer(props: RunDrawerProps) {
           {open ? <ChevronDown size={ICON} aria-hidden /> : <ChevronUp size={ICON} aria-hidden />}
         </IconButton>
       </div>
-      {open && (
-        <div className="drawer-body">
-          <section aria-label="Inputs">
-            <InputForm
-              spec={spec}
-              disabled={busy || live || errors > 0 || unsaved}
-              quiet={run?.status === "paused"}
-              onRun={state.start}
-              formRef={formRef}
-            />
-          </section>
-          <section aria-label="Steps">
-            <h3>Steps</h3>
-            {run ? (
-              <Steps spec={spec} agents={agents} run={run} step={step} onStep={onStep} />
-            ) : (
-              <p className="muted">Each step shows here as the workflow runs.</p>
-            )}
-          </section>
-          <section aria-label="Result">
-            {state.problem && <Problem error={state.problem} />}
-            <Result spec={spec} agents={agents} state={state} step={step} onStep={onStep} />
-          </section>
-        </div>
-      )}
+      {/* Hidden, not taken away: what was typed in the inputs is still there when it opens. */}
+      <div className="drawer-body" hidden={!open}>
+        <section aria-label="Inputs">
+          <InputForm
+            spec={spec}
+            disabled={busy || live || errors > 0 || unsaved}
+            quiet={run?.status === "paused"}
+            onRun={state.start}
+            formRef={formRef}
+          />
+        </section>
+        {open && (
+          <>
+            <section aria-label="Steps">
+              <h3>Steps</h3>
+              {run ? (
+                <Steps spec={spec} agents={agents} run={run} step={step} onStep={onStep} />
+              ) : (
+                <p className="muted">Each step shows here as the workflow runs.</p>
+              )}
+            </section>
+            <section aria-label="Result">
+              {state.problem && <Problem error={state.problem} />}
+              <Result spec={spec} agents={agents} state={state} step={step} onStep={onStep} />
+              {run && (run.status === "failed" || elsewhere) && (
+                <Continue run={run} state={state} />
+              )}
+            </section>
+          </>
+        )}
+      </div>
       <p className="hidden-text" role="status">
-        {run ? announcement(run, spec, agents) : ""}
+        {elsewhere ? `${ELSEWHERE}.` : run ? announcement(run, spec, agents) : ""}
       </p>
     </section>
+  );
+}
+
+/** Go on with a run that did not get to its end. The server says when that is not possible. */
+function Continue({ run, state }: { run: Run; state: RunState }) {
+  const hint = useId();
+  return (
+    <div className="stack">
+      <p className="muted" id={hint}>
+        Continue keeps what the finished steps gave, and starts with the first one that did not
+        finish.
+      </p>
+      <span>
+        <Button
+          disabled={state.busy}
+          aria-describedby={hint}
+          onClick={() => void state.resume(run.run_id)}
+        >
+          <StepForward size={ICON} aria-hidden />
+          Continue
+        </Button>
+      </span>
+    </div>
   );
 }
 
@@ -113,7 +149,7 @@ function Steps({ spec, agents, run, step, onStep }: StepsProps) {
   return (
     <ol className="steps">
       {inOrder(spec.nodes, spec.edges).map((id) => {
-        const result = run.nodes[id];
+        const result = own(run.nodes, id);
         const node = spec.nodes[id];
         const status = stepStatus(id, run);
         return (
@@ -150,7 +186,7 @@ function Steps({ spec, agents, run, step, onStep }: StepsProps) {
 }
 
 function nameOf(id: string, spec: FlowSpec, agents: Agents): string {
-  const node = spec.nodes[id];
+  const node = own(spec.nodes, id);
   return node ? titleOf(id, node, agents) : readable(id);
 }
 
@@ -173,7 +209,7 @@ function Result({ spec, agents, state, step, onStep }: ResultProps) {
     ));
   }
   const failed = Object.values(run.nodes).find((node) => node.status === "failed");
-  const result = step === null ? undefined : run.nodes[step];
+  const result = step === null ? undefined : own(run.nodes, step);
   if (result && result.status !== "skipped") {
     return (
       <>
@@ -206,7 +242,13 @@ function Result({ spec, agents, state, step, onStep }: ResultProps) {
           <Output value={value} />
         </div>
       ))}
-      {run.status === "running" && <p className="muted">The workflow is still running.</p>}
+      {state.live && <p className="muted">The workflow is still running.</p>}
+      {state.elsewhere && (
+        <p>
+          This run has not ended, and it does not run in this Studio. You can start a new one, or
+          continue it if the program that ran it has stopped.
+        </p>
+      )}
       {run.status === "rejected" && <p>An approval was rejected, so the run ended there.</p>}
     </>
   );

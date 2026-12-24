@@ -135,3 +135,9 @@
   fill: var(--ink-muted);
   font-size: var(--text-12);
 }
+
+/* A section that shows one theme whatever the page uses. */
+.themed {
+  background: var(--ground);
+  color: var(--ink);
+}

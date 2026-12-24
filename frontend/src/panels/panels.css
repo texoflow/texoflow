@@ -470,6 +470,10 @@ button.entry:hover .chip,
   border-top: 1px solid var(--line);
 }
 
+.drawer-body[hidden] {
+  display: none;
+}
+
 .drawer-body > section {
   display: grid;
   align-content: start;

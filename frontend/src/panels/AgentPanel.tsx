@@ -1,15 +1,20 @@
+/** One library agent: the form that makes or changes it, and "Try it". */
+
 import { FlaskConical, LoaderCircle, NotebookPen, PenLine, Save } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
-import { type ApiError, asApiError, post, put } from "../lib/api";
-import { plural, price, seconds } from "../lib/format";
+import { type ApiError, asApiError, get, post, put } from "../lib/api";
+import { plural, price, seconds, textOf } from "../lib/format";
 import { readable } from "../lib/graph";
 import type { Schema } from "../lib/schema";
 import type { Agent, AgentDraft, Json } from "../lib/types";
+import type { AgentForm, AgentForms } from "../lib/useAgentForms";
 import type { Trials } from "../lib/useTrial";
+import { showUnfinished, Unfinished, useUnfinished } from "../lib/useUnfinished";
 import { AgentTile } from "../nodes/Tile";
 import { Button, Field, ICON, Notice, Problem } from "../ui";
 import { type Choices, SchemaForm } from "../ui/SchemaForm";
+import { collect, InputControls } from "./InputForm";
 
 type Values = Record<string, Json>;
 
@@ -30,6 +35,11 @@ const MORE = new Set(["delegates", "input_schema", "limits", "permissions"]);
 interface AgentEditorProps {
   /** null for a new agent. */
   agent: Agent | null;
+  /** Its file is not in the project any more: saving writes it again. */
+  gone?: boolean;
+  /** Where the form is kept while it is not on screen. */
+  place: string;
+  forms: AgentForms;
   schema: Schema;
   choices: Choices;
   /** Starting values for a new agent, such as a one-off agent being saved to the library. */
@@ -38,19 +48,37 @@ interface AgentEditorProps {
   onCancel: () => void;
 }
 
+/** A form as it opens, with nothing changed yet. */
+function opening(agent: Agent | null, blank: Values): AgentForm {
+  const values: Values = agent?.spec ? { ...(agent.spec as unknown as Values) } : blank;
+  delete values.id;
+  delete values.version;
+  return { agent, start: values, values, id: null, wish: "" };
+}
+
 /** The New agent and Edit agent form, generated from the agent file format. */
-export function AgentEditor({ agent, schema, choices, start, onSaved, onCancel }: AgentEditorProps) {
+export function AgentEditor(props: AgentEditorProps) {
+  const { agent, gone = false, place, forms, schema, choices, start, onSaved, onCancel } = props;
   const creating = agent === null;
-  const [values, setValues] = useState<Values>(() => {
-    if (agent?.spec) {
-      const rest: Values = { ...(agent.spec as unknown as Values) };
-      delete rest.id;
-      delete rest.version;
-      return rest;
-    }
-    return { name: "", description: "", task: "", model: choices.models[0] ?? "", ...start };
-  });
-  const [id, setId] = useState<string | null>(null); // null: follows the name
+  const [opened, setOpened] = useState(() =>
+    opening(agent, {
+      name: "",
+      description: "",
+      task: "",
+      model: choices.models[0] ?? "",
+      ...start,
+    }),
+  );
+  /** The agent as the page knew it when the form loaded the file: older, not a change. */
+  const [before, setBefore] = useState<Agent | null>(null);
+  const kept = forms.of(place);
+  const form = kept ?? opened;
+  const { values, id } = form;
+  const change = (part: Partial<AgentForm>) => {
+    forms.change(place, (now) => ({ ...(now ?? opened), ...part }));
+  };
+  const [unfinished, report] = useUnfinished();
+  const box = useRef<HTMLFormElement>(null);
   const [problem, setProblem] = useState<ApiError | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -60,7 +88,37 @@ export function AgentEditor({ agent, schema, choices, start, onSaved, onCancel }
   const idProblem = ID.test(fileId) ? undefined : "Start with a letter; use letters, digits and _.";
   const usedIn = agent?.used_in ?? [];
 
+  // Without changes here the form follows the file. With them it keeps the revision it started
+  // from, so the server can refuse to replace somebody else's change.
+  const moved =
+    agent !== null && agent !== before && !gone && agent.revision !== form.agent?.revision;
+  if (moved && !kept && agent.spec) {
+    setOpened(opening(agent, {}));
+  }
+  const conflict = !creating && problem?.status === 409;
+  const outdated = conflict || (moved && kept !== undefined && !saving);
+
+  const load = async () => {
+    try {
+      const now = await get<Agent>(`agents/${encodeURIComponent(fileId)}`);
+      forms.change(place, () => undefined);
+      setProblem(null);
+      setBefore(agent);
+      if (now.spec) {
+        setOpened(opening(now, {}));
+      } else {
+        onCancel(); // the file cannot be read: the panel says why
+      }
+    } catch (error) {
+      setProblem(asApiError(error));
+    }
+  };
+
   const save = async () => {
+    if (unfinished > 0) {
+      showUnfinished(box.current);
+      return;
+    }
     if (!creating && usedIn.length > 0 && !confirming) {
       setConfirming(true);
       return;
@@ -68,10 +126,16 @@ export function AgentEditor({ agent, schema, choices, start, onSaved, onCancel }
     setSaving(true);
     setProblem(null);
     try {
-      await put(`agents/${encodeURIComponent(fileId)}`, {
+      const saved = await put<Agent>(`agents/${encodeURIComponent(fileId)}`, {
         spec: { version: 1, id: fileId, ...values },
-        revision: creating ? null : agent.revision,
+        revision: gone ? null : (form.agent?.revision ?? null),
       });
+      // What was typed while it was being saved is a change to the saved version.
+      forms.change(place, (now) =>
+        now && !creating && now.values !== values
+          ? { ...now, agent: saved, start: values }
+          : undefined,
+      );
       onSaved(fileId);
     } catch (error) {
       setProblem(asApiError(error));
@@ -85,6 +149,7 @@ export function AgentEditor({ agent, schema, choices, start, onSaved, onCancel }
     <form
       className="stack"
       noValidate
+      ref={box}
       aria-label={creating ? "New agent" : `Edit ${agent.spec?.name ?? agent.id}`}
       onSubmit={(event) => {
         event.preventDefault();
@@ -109,23 +174,35 @@ export function AgentEditor({ agent, schema, choices, start, onSaved, onCancel }
       </div>
       {creating && choices.models.length > 0 && (
         <DraftFromDescription
+          wish={form.wish}
+          onWish={(wish) => {
+            change({ wish });
+          }}
           onDraft={(drafted) => {
-            // It keeps the colour it has here, which no other agent has yet.
-            const { color } = values;
-            setValues({ ...values, ...(drafted as unknown as Values), ...(color ? { color } : {}) });
+            // The form may have been closed since, but not cancelled.
+            forms.change(place, (now) => {
+              // It keeps the colour it has here, which no other agent has yet.
+              const color = now?.values.color;
+              const own = { ...(drafted as unknown as Values), ...(color ? { color } : {}) };
+              return now && { ...now, values: { ...now.values, ...own } };
+            });
           }}
         />
       )}
-      <SchemaForm
-        schema={schema}
-        root={schema}
-        value={values}
-        onChange={setValues}
-        choices={choices}
-        omit={new Set(["version", "id"])}
-        first={["name", "description", "color", "icon"]}
-        more={MORE}
-      />
+      <Unfinished value={report}>
+        <SchemaForm
+          schema={schema}
+          root={schema}
+          value={values}
+          onChange={(next) => {
+            change({ values: next });
+          }}
+          choices={choices}
+          omit={new Set(["version", "id"])}
+          first={["name", "description", "color", "icon"]}
+          more={MORE}
+        />
+      </Unfinished>
       {creating && (
         <Field
           label="File name"
@@ -138,18 +215,40 @@ export function AgentEditor({ agent, schema, choices, start, onSaved, onCancel }
               className="input mono"
               value={fileId}
               onChange={(event) => {
-                setId(event.target.value);
+                change({ id: event.target.value });
               }}
             />
           )}
         </Field>
       )}
-      {problem && <Problem error={problem} />}
-      {problem?.diagnostics.slice(1).map((d, index) => (
+      {problem && !conflict && <Problem error={problem} />}
+      {!conflict && problem?.diagnostics.slice(1).map((d, index) => (
         <Notice key={index} title={d.message} fix={d.fix} />
       ))}
       <div className="form-actions">
         {/* Beside the buttons it explains, which stay in sight while the form scrolls. */}
+        {outdated && (
+          <div className="confirm" role="alert">
+            <Notice
+              kind="warning"
+              title="The file changed on disk while you were editing."
+              fix="Saving would replace that change, so it is refused. To continue, load the file; your changes here are lost."
+            >
+              <span className="actions">
+                <Button onClick={() => void load()}>Load the file</Button>
+              </span>
+            </Notice>
+          </div>
+        )}
+        {gone && (
+          <div className="confirm" role="alert">
+            <Notice
+              kind="warning"
+              title="The file of this agent is not in the project any more."
+              fix="Your version is still here. Saving writes the file again."
+            />
+          </div>
+        )}
         {confirming && (
           <div className="confirm" role="alert">
             <Notice
@@ -159,7 +258,7 @@ export function AgentEditor({ agent, schema, choices, start, onSaved, onCancel }
             />
           </div>
         )}
-        <Button type="submit" kind="primary" disabled={saving || idProblem !== undefined}>
+        <Button type="submit" kind="primary" disabled={saving || outdated || idProblem !== undefined}>
           {saving ? (
             <LoaderCircle size={ICON} aria-hidden />
           ) : (
@@ -176,6 +275,7 @@ export function AgentEditor({ agent, schema, choices, start, onSaved, onCancel }
             if (confirming) {
               setConfirming(false);
             } else {
+              forms.change(place, () => undefined);
               onCancel();
             }
           }}
@@ -188,8 +288,12 @@ export function AgentEditor({ agent, schema, choices, start, onSaved, onCancel }
 }
 
 /** Only shown when the project has a model: asks it to fill the form, for review. */
-function DraftFromDescription({ onDraft }: { onDraft: (draft: AgentDraft["draft"]) => void }) {
-  const [description, setDescription] = useState("");
+function DraftFromDescription(props: {
+  wish: string;
+  onWish: (wish: string) => void;
+  onDraft: (draft: AgentDraft["draft"]) => void;
+}) {
+  const { wish, onWish, onDraft } = props;
   const [working, setWorking] = useState(false);
   const [problem, setProblem] = useState<ApiError | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -206,21 +310,21 @@ function DraftFromDescription({ onDraft }: { onDraft: (draft: AgentDraft["draft"
             className="input"
             rows={3}
             maxLength={2000}
-            value={description}
+            value={wish}
             onChange={(event) => {
-              setDescription(event.target.value);
+              onWish(event.target.value);
             }}
           />
         )}
       </Field>
       <span>
         <Button
-          disabled={working || description.trim() === ""}
+          disabled={working || wish.trim() === ""}
           onClick={() => {
             setWorking(true);
             setProblem(null);
             setNote(null);
-            post<AgentDraft>("drafts/agent", { description }).then(
+            post<AgentDraft>("drafts/agent", { description: wish }).then(
               (answer) => {
                 onDraft(answer.draft);
                 const parts = [
@@ -252,8 +356,11 @@ function DraftFromDescription({ onDraft }: { onDraft: (draft: AgentDraft["draft"
 
 /** "Try it": one test input to the saved agent, and what came back. */
 export function TryPanel({ agent, trials }: { agent: Agent; trials: Trials }) {
-  const fields = Object.entries(agent.spec?.input_schema ?? {});
+  const fields = agent.spec?.input_schema ?? {};
+  const plain = Object.keys(fields).length === 0;
   const { text, values, working, answer, revision, problem } = trials.of(agent.id);
+  const [typed] = useState(values);
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const shown = useRef<HTMLDivElement>(null);
   const seen = useRef(answer);
   useEffect(() => {
@@ -265,72 +372,64 @@ export function TryPanel({ agent, trials }: { agent: Agent; trials: Trials }) {
   }, [answer]);
   const heading = useId();
 
-  const input = (): Json => {
-    if (fields.length === 0) {
-      return text;
+  const send = (form: HTMLFormElement) => {
+    const found = plain
+      ? { inputs: text, errors: {} }
+      : collect(form, fields, "Fill this in to try the agent.");
+    setErrors(found.errors);
+    if (found.inputs !== null) {
+      trials.send(agent.id, agent.revision, found.inputs);
     }
-    const entries = fields.map(([key, field]): [string, Json] => {
-      const raw = values[key] ?? "";
-      if (field.type === "number" || field.type === "integer") {
-        return [key, Number(raw)];
-      }
-      if (field.type === "boolean") {
-        return [key, raw === "true"];
-      }
-      return [key, raw];
-    });
-    return Object.fromEntries(entries);
   };
 
   return (
     <section className="stack try" aria-labelledby={heading}>
       <h3 id={heading}>Try it</h3>
       <p className="muted">Sends one input to the saved agent. The answer costs what a run would.</p>
-      {fields.length === 0 ? (
-        <Field label="Test input">
-          {(ids) => (
-            <textarea
-              {...ids}
-              className="input"
-              rows={3}
-              value={text}
-              onChange={(event) => {
-                trials.type(agent.id, { text: event.target.value });
-              }}
-            />
-          )}
-        </Field>
-      ) : (
-        fields.map(([key, field]) => (
-          <Field key={key} label={readable(key)} hint={field.description}>
+      <form
+        className="stack"
+        noValidate
+        onChange={(event) => {
+          if (!plain) {
+            const written = [...new FormData(event.currentTarget)].filter(
+              (entry): entry is [string, string] => typeof entry[1] === "string",
+            );
+            trials.type(agent.id, { values: Object.fromEntries(written) });
+          }
+        }}
+        onSubmit={(event) => {
+          event.preventDefault();
+          send(event.currentTarget);
+        }}
+      >
+        {plain ? (
+          <Field label="Test input">
             {(ids) => (
-              <input
+              <textarea
                 {...ids}
                 className="input"
-                value={values[key] ?? ""}
+                rows={3}
+                value={text}
                 onChange={(event) => {
-                  trials.type(agent.id, { values: { ...values, [key]: event.target.value } });
+                  trials.type(agent.id, { text: event.target.value });
                 }}
               />
             )}
           </Field>
-        ))
-      )}
-      <span>
-        <Button
-          disabled={working}
-          onClick={() => {
-            trials.send(agent.id, agent.revision, input());
-          }}
-        >
-          {working ? (
-            <LoaderCircle size={ICON} aria-hidden />
-          ) : (
-            <FlaskConical size={ICON} aria-hidden />
-          )}
-          {working ? "Waiting for the answer" : "Try it"}
-        </Button>
-      </span>
+        ) : (
+          <InputControls fields={fields} errors={errors} typed={typed} />
+        )}
+        <span>
+          <Button type="submit" disabled={working}>
+            {working ? (
+              <LoaderCircle size={ICON} aria-hidden />
+            ) : (
+              <FlaskConical size={ICON} aria-hidden />
+            )}
+            {working ? "Waiting for the answer" : "Try it"}
+          </Button>
+        </span>
+      </form>
       <div aria-live="polite">
         {problem && <Problem error={problem} />}
         {answer && (
@@ -376,18 +475,6 @@ export function TryPanel({ agent, trials }: { agent: Agent; trials: Trials }) {
       </div>
     </section>
   );
-}
-
-/** An answer in words, as an agent without fields gives it: `{text: "..."}` or a string. */
-function textOf(output: Json): string | null {
-  if (typeof output === "string") {
-    return output;
-  }
-  const record = output !== null && typeof output === "object" && !Array.isArray(output);
-  if (record && Object.keys(output).length === 1 && typeof output.text === "string") {
-    return output.text;
-  }
-  return null;
 }
 
 export function EditAgentButton({ onClick }: { onClick: () => void }) {

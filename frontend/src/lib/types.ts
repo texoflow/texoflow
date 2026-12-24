@@ -72,7 +72,7 @@ export interface Diagnostic {
   node: string | null;
 }
 
-export interface Determinism {
+interface Determinism {
   /** 0 to 100: how much of the workflow gives the same result for the same input. */
   score: number;
   fixed: number;
@@ -210,7 +210,7 @@ export interface RunEntry {
   updated: number;
 }
 
-export interface RunNode {
+interface RunNode {
   node_id: string;
   status: "completed" | "skipped" | "failed" | "pending";
   output: Json;

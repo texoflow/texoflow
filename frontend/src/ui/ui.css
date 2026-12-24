@@ -435,7 +435,7 @@ input[type="checkbox"]:disabled {
 /* ----------------------------------------------------- notices, empty states */
 .notice {
   display: grid;
-  grid-template-columns: 16px 1fr;
+  grid-template-columns: 16px minmax(0, 1fr);
   gap: var(--space-1) var(--space-2);
   padding: var(--space-3);
   border-radius: var(--radius-node);
@@ -464,6 +464,31 @@ input[type="checkbox"]:disabled {
 
 .notice-title {
   font-weight: var(--weight-medium);
+}
+
+/* A part of the page, or all of it, that could not be drawn. */
+.broken {
+  position: relative;
+  width: min(560px, 100%);
+  margin: 0 auto;
+  padding: var(--space-4);
+}
+
+.broken-page {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-4);
+  width: min(568px, 100% - 2 * var(--space-4));
+  margin: var(--space-7) auto;
+  padding: var(--space-6);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--lift);
+}
+
+.broken-page h1 {
+  font-size: var(--text-28);
 }
 
 .empty {

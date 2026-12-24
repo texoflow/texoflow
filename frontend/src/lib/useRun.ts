@@ -1,3 +1,5 @@
+/** The run on screen: finding it, following it, starting, answering, continuing and stopping it. */
+
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { type ApiError, asApiError, get, post } from "./api";
@@ -5,6 +7,13 @@ import type { Json, Pending, Run, RunEntry, StudioEvent } from "./types";
 
 export interface RunState {
   run: Run | null;
+  /** The run is going on in this Studio, so it can be stopped here and another one has to wait. */
+  live: boolean;
+  /**
+   * The history says "running", but not in this Studio: the program that ran it has crashed, or
+   * it still runs in a terminal. Nothing here can tell which.
+   */
+  elsewhere: boolean;
   /** Between pressing a button and the run answering. */
   busy: boolean;
   problem: ApiError | null;
@@ -12,6 +21,8 @@ export interface RunState {
   /** Both name the run they are for: the one shown next to the button. */
   answer: (runId: string, waiting: Pending, approved: boolean) => Promise<void>;
   stop: (runId: string) => Promise<void>;
+  /** Go on with a failed or interrupted run, from the steps that finished. */
+  resume: (runId: string) => Promise<void>;
   onEvent: (event: StudioEvent) => void;
 }
 
@@ -75,9 +86,20 @@ export function useRun(flow: string | null): RunState {
     }
     const find = async () => {
       const recent = await get<RunEntry[]>(`flows/${encodeURIComponent(flow)}/runs`);
-      const waiting = recent.find((r) => r.status === "running" || r.status === "paused");
-      if (waiting && open.current === flow && id.current === null) {
-        id.current = waiting.run_id;
+      let found: string | undefined;
+      for (const { run_id: runId, status } of recent) {
+        if (
+          status === "paused" ||
+          (status === "running" && (await get<Run>(`runs/${runId}`)).active)
+        ) {
+          found = runId;
+          break;
+        }
+      }
+      // One left "running" by another program is only news while nothing has run since.
+      found ??= recent[0]?.status === "running" ? recent[0].run_id : undefined;
+      if (found !== undefined && open.current === flow && id.current === null) {
+        id.current = found;
         await refresh();
       }
     };
@@ -125,14 +147,23 @@ export function useRun(flow: string | null): RunState {
   );
   const stop = useCallback((runId: string) => act(() => post(`runs/${runId}/stop`)), [act]);
 
+  const resume = useCallback((runId: string) => act(() => post(`runs/${runId}/resume`)), [act]);
+
   const mine = shown.flow === flow;
+  const run = mine ? shown.run : null;
+  const running = run?.status === "running";
+  // While a button is being answered the run may have begun without being listed as active yet.
+  const live = running && (run.active || busy);
   return {
-    run: mine ? shown.run : null,
+    run,
+    live,
+    elsewhere: running && !live,
     problem: mine ? shown.problem : null,
     busy,
     start,
     answer,
     stop,
+    resume,
     onEvent,
   };
 }

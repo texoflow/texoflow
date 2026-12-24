@@ -4,6 +4,7 @@
  * step that `each` repeats.
  */
 
+import { own } from "./own";
 import type { Edge, FlowSpec, NodeSpec } from "./types";
 
 export function leaf(path: string): string {
@@ -42,7 +43,7 @@ export function scopeOf(spec: FlowSpec, parent: string | null): FlowSpec | null 
 }
 
 export function stepAt(spec: FlowSpec, path: string): NodeSpec | undefined {
-  return scopeOf(spec, parentOf(path))?.nodes[leaf(path)];
+  return own(scopeOf(spec, parentOf(path))?.nodes, leaf(path));
 }
 
 /** Change the steps inside `parent` with a function that works on a whole workflow. */
@@ -61,7 +62,7 @@ export function within(
   const { nodes, edges } = change(scope);
   return within(spec, parentOf(parent), (outer) => {
     const id = leaf(parent);
-    const node = outer.nodes[id];
+    const node = own(outer.nodes, id);
     if (!node) {
       return outer;
     }

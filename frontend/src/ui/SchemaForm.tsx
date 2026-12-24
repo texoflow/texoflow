@@ -13,7 +13,9 @@ import {
   type Schema,
   unwrap,
 } from "../lib/schema";
+import { TOO_LARGE, wouldRound } from "../lib/numbers";
 import type { FieldSpec, Json } from "../lib/types";
+import { useReport } from "../lib/useUnfinished";
 import { AGENT_GLYPHS, glyphOf } from "../nodes/glyphs";
 import { AgentTile } from "../nodes/Tile";
 import { THREADS } from "../theme/tokens";
@@ -320,6 +322,7 @@ function NumberSetting({ value, onChange, label, hint, schema, required }: Contr
       : required
         ? "Fill this in."
         : undefined;
+  useReport(typeof parsed === "number" && problem !== undefined);
   const usual = typeof schema.default === "number" ? `Usually ${String(schema.default)}.` : "";
   return (
     <Field label={label} hint={[hint, usual].filter(Boolean).join(" ") || undefined} error={problem}>
@@ -494,10 +497,14 @@ function FieldsSetting({ value, onChange, label, hint, optional }: ControlProps)
       ? undefined
       : (Object.fromEntries(rows.map((r) => [r.name, r.spec])) as Json);
   const [parsed, setRows] = useWritten<Json | undefined, Row[]>(value, toRows, asValue);
+  const usable = (rows: Row[]) => {
+    const names = rows.map((r) => r.name);
+    return rows.every((r, i) => FIELD_NAME.test(r.name) && names.indexOf(r.name) === i);
+  };
+  useReport(!usable(parsed));
   const update = (next: Row[]) => {
     setRows(next);
-    const names = next.map((r) => r.name);
-    if (next.every((r, i) => FIELD_NAME.test(r.name) && names.indexOf(r.name) === i)) {
+    if (usable(next)) {
       onChange(asValue(next));
     }
   };
@@ -597,7 +604,8 @@ function readValue(written: string): { value?: Json; error?: string } {
   }
   if (/^[[{"]/.test(trimmed) || /^(-?\d|true$|false$|null$)/.test(trimmed)) {
     try {
-      return { value: JSON.parse(trimmed) as Json };
+      const value = JSON.parse(trimmed) as Json;
+      return wouldRound(trimmed) ? { error: TOO_LARGE } : { value };
     } catch {
       return { error: 'Write this as JSON, like {"text": "$inputs.ticket"}, or as plain text.' };
     }
@@ -615,6 +623,7 @@ function showValue(value: Json | undefined): string {
 function ValueSetting({ value, onChange, label, hint }: ControlProps) {
   const [written, setWritten] = useWritten<Json | undefined, string>(value, showValue, (w) => readValue(w).value);
   const { error } = readValue(written);
+  useReport(error !== undefined);
   return (
     <Field label={label} hint={hint} error={error}>
       {(ids) => (
@@ -642,7 +651,8 @@ function JsonSetting({ value, onChange, label, hint, name }: ControlProps) {
       return {};
     }
     try {
-      return { value: JSON.parse(written) as Json };
+      const value = JSON.parse(written) as Json;
+      return wouldRound(written) ? { error: TOO_LARGE } : { value };
     } catch {
       return { error: "This is not valid JSON yet." };
     }
@@ -653,6 +663,7 @@ function JsonSetting({ value, onChange, label, hint, name }: ControlProps) {
     (w) => read(w).value,
   );
   const { error } = read(written);
+  useReport(error !== undefined);
   return (
     <Field
       label={label}

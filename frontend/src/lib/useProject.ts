@@ -1,3 +1,5 @@
+/** The project's files as the server reads them, loaded again whenever they change on disk. */
+
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { type ApiError, asApiError, get } from "./api";
@@ -17,11 +19,21 @@ export function useProject(flowName: string | null, onRunEvent: (event: StudioEv
   const [state, setState] = useState<ProjectState | null>(null);
   const [flow, setFlow] = useState<Flow | null>(null);
   const [problem, setProblem] = useState<ApiError | null>(null);
+  /** Why the open workflow could not be loaded: kept apart, since the rest may load fine. */
+  const [flowProblem, setFlowProblem] = useState<{ name: string; error: ApiError } | null>(null);
   const [connected, setConnected] = useState(true);
   const wanted = useRef(flowName);
   const heard = useRef(onRunEvent);
+  /** Requests can overtake each other: an answer older than the one on screen is dropped. */
+  const turns = useRef({ last: 0, project: 0, flow: 0 });
 
   const load = useCallback(async () => {
+    const turn = ++turns.current.last;
+    const late = () => {
+      const passed = turn < turns.current.project;
+      turns.current.project = Math.max(turn, turns.current.project);
+      return passed;
+    };
     try {
       const [project, flows, agents, templates] = await Promise.all([
         get<Project>("project"),
@@ -29,6 +41,9 @@ export function useProject(flowName: string | null, onRunEvent: (event: StudioEv
         get<Agent[]>("agents"),
         get<Template[]>("templates"),
       ]);
+      if (late()) {
+        return;
+      }
       setState({
         project,
         flows,
@@ -37,7 +52,9 @@ export function useProject(flowName: string | null, onRunEvent: (event: StudioEv
       });
       setProblem(null);
     } catch (error) {
-      setProblem(asApiError(error));
+      if (!late()) {
+        setProblem(asApiError(error));
+      }
     }
   }, []);
 
@@ -45,20 +62,23 @@ export function useProject(flowName: string | null, onRunEvent: (event: StudioEv
     if (name === null) {
       return;
     }
+    const turn = ++turns.current.last;
+    const late = () => {
+      const passed = turn < turns.current.flow || wanted.current !== name;
+      turns.current.flow = Math.max(turn, turns.current.flow);
+      return passed;
+    };
     get<Flow>(`flows/${encodeURIComponent(name)}`).then(
       (loaded) => {
-        if (wanted.current === name) {
+        if (!late()) {
           setFlow(loaded);
+          setFlowProblem(null);
         }
       },
       (error: unknown) => {
-        const failed = asApiError(error);
-        if (wanted.current !== name) {
-          return;
-        }
-        setFlow(null);
-        if (failed.status !== 404) {
-          setProblem(failed); // a deleted file is not an error; the list no longer has it
+        // The last version stays: there may be unsaved work on it, and the file may come back.
+        if (!late()) {
+          setFlowProblem({ name, error: asApiError(error) });
         }
       },
     );
@@ -102,11 +122,44 @@ export function useProject(flowName: string | null, onRunEvent: (event: StudioEv
     [load, loadFlow],
   );
 
+  const reload = useCallback(() => {
+    void load();
+    loadFlow(wanted.current);
+  }, [load, loadFlow]);
+
+  /** A workflow whose file was gone is saved again: it is listed before the news of it arrives. */
+  const restored = useCallback(({ name, spec }: Flow) => {
+    setFlowProblem(null);
+    setState((now) =>
+      now === null || now.flows.some((entry) => entry.name === name)
+        ? now
+        : {
+            ...now,
+            flows: [
+              ...now.flows,
+              {
+                name,
+                description: spec?.description ?? "",
+                steps: Object.keys(spec?.nodes ?? {}).length,
+                problem: null,
+              },
+            ].sort((a, b) => (a.name < b.name ? -1 : 1)),
+          },
+    );
+  }, []);
+
+  const failed = flowProblem?.name === flowName ? flowProblem.error : null;
   return {
     state,
     flow: flow?.name === flowName ? flow : null,
     problem,
+    /** Why the open workflow could not be read. `flow` is then the version from before. */
+    flowProblem: failed?.status === 404 ? null : failed,
+    /** The open workflow's file is not in the project any more. */
+    gone: failed?.status === 404,
     connected,
     load,
+    reload,
+    restored,
   };
 }

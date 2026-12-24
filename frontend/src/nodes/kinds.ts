@@ -1,3 +1,5 @@
+/** The kinds of step, in words, and the families they come in. */
+
 import type { NodeType } from "../lib/types";
 
 /** How predictable a step is (SPEC "Three node types, clearly marked"). */

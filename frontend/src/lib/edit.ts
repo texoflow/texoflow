@@ -1,6 +1,7 @@
 /** Changes to a workflow, as plain functions on its spec. The server checks every result. */
 
 import { type Agents, isRecord } from "./graph";
+import { own } from "./own";
 import type { Edge, FieldSpec, FlowSpec, Json, NodeSpec, NodeType } from "./types";
 
 /** Words the file format keeps for itself (src/texoflow/spec/common.py). */
@@ -182,7 +183,7 @@ function withoutTarget(node: NodeSpec, target: string): NodeSpec {
 
 /** Change a branch, and its threads with it: it joins exactly the steps it can go on to. */
 export function setBranch(spec: FlowSpec, id: string, node: NodeSpec): FlowSpec {
-  const wanted = new Set(targetsOf(node).filter((target) => target in spec.nodes));
+  const wanted = new Set(targetsOf(node).filter((target) => Object.hasOwn(spec.nodes, target)));
   const edges = (spec.edges ?? []).filter(([a, b]) => a !== id || wanted.has(b));
   for (const target of wanted) {
     if (!edges.some(([a, b]) => a === id && b === target)) {
@@ -198,7 +199,7 @@ function branchTo(spec: FlowSpec, node: NodeSpec, target: string): NodeSpec {
     return node;
   }
   const cases = casesOf(node);
-  const open = cases.findIndex((c) => !(c.goto in spec.nodes));
+  const open = cases.findIndex((c) => !Object.hasOwn(spec.nodes, c.goto));
   if (open !== -1) {
     const filled = cases.map((c, index) => (index === open ? { ...c, goto: target } : c));
     return { ...node, cases: filled as unknown as Json };
@@ -208,8 +209,8 @@ function branchTo(spec: FlowSpec, node: NodeSpec, target: string): NodeSpec {
 
 /** Why a thread from `source` to `target` can never be drawn, before asking the server. */
 export function plainRefusal(spec: FlowSpec, source: string, target: string): string | null {
-  const from = spec.nodes[source];
-  const to = spec.nodes[target];
+  const from = own(spec.nodes, source);
+  const to = own(spec.nodes, target);
   if (!from || !to) {
     return "Both ends must be steps of this workflow.";
   }
@@ -258,7 +259,7 @@ function fieldsIn(node: NodeSpec, agents: Agents): Fields | null {
 
 /** The fields a step gives, when they are known before it runs. */
 function fieldsOut(spec: FlowSpec, id: string, agents: Agents): Fields | null {
-  const node = spec.nodes[id];
+  const node = own(spec.nodes, id);
   if (!node) {
     return null;
   }
@@ -281,7 +282,7 @@ function fieldsOut(spec: FlowSpec, id: string, agents: Agents): Fields | null {
  */
 export function connect(spec: FlowSpec, source: string, target: string, agents: Agents): FlowSpec {
   const edges: Edge[] = [...(spec.edges ?? []), [source, target]];
-  const from = spec.nodes[source];
+  const from = own(spec.nodes, source);
   if (from?.type === "branch") {
     // A branch only chooses: what the next step works on is what came before the branch.
     const giver = before(spec, source)[0];
@@ -294,7 +295,7 @@ export function connect(spec: FlowSpec, source: string, target: string, agents: 
 
 /** Give `target` the output of `source`, if nobody has set what it works on yet. */
 function fillInput(spec: FlowSpec, source: string, target: string, agents: Agents): FlowSpec {
-  const node = spec.nodes[target];
+  const node = own(spec.nodes, target);
   if (!node) {
     return spec;
   }
@@ -305,7 +306,7 @@ function fillInput(spec: FlowSpec, source: string, target: string, agents: Agent
     const input = Object.fromEntries(
       Object.keys(wanted).map((key) => [
         key,
-        given && key in given ? `$${source}.${key}` : `$${source}`,
+        given && Object.hasOwn(given, key) ? `$${source}.${key}` : `$${source}`,
       ]),
     );
     next = { ...node, input };
@@ -316,7 +317,7 @@ function fillInput(spec: FlowSpec, source: string, target: string, agents: Agent
   } else if (node.type === "map" && node.over === "") {
     const fields = Object.entries(fieldsOut(spec, source, agents) ?? {});
     const list = fields.find(([, field]) => field.type === "array")?.[0];
-    const from = spec.nodes[source]?.type === "input" ? "inputs" : source;
+    const from = own(spec.nodes, source)?.type === "input" ? "inputs" : source;
     next = { ...node, over: list === undefined ? `$${source}` : `$${from}.${list}` };
   }
   return setNode(spec, target, next);
@@ -333,7 +334,7 @@ function isEmptyResult(values: Json | undefined): boolean {
 }
 
 export function disconnect(spec: FlowSpec, source: string, target: string): FlowSpec {
-  const from = spec.nodes[source];
+  const from = own(spec.nodes, source);
   return {
     ...(from?.type === "branch" ? setNode(spec, source, withoutTarget(from, target)) : spec),
     edges: (spec.edges ?? []).filter(([a, b]) => !(a === source && b === target)),

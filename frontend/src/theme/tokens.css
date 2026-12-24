@@ -30,7 +30,6 @@
 
   /* Meaning. Indigo is for actions and what is chosen, saffron for what is running. */
   --indigo: light-dark(#1d4fe0, #8fabff);
-  --indigo-strong: light-dark(#163db3, #b0c4ff);
   --indigo-soft: light-dark(#e5ecff, #1c2a52);
   --indigo-mid: light-dark(#5f82ee, #4d69c4);
   /* A filled button, or a box that is ticked. */
@@ -43,7 +42,6 @@
   --madder: light-dark(#c4263d, #ff8f9b);
   --madder-soft: light-dark(#ffe7ea, #47202a);
   --weld: light-dark(#16764a, #6fd6a0);
-  --weld-soft: light-dark(#dcf5e8, #14372a);
 
   /* The one bright thread. Along a connector: a light length on a deeper thread. Round the
      agent at work, and round its card: one line that shows on any surface. */

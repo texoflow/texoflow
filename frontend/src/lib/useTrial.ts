@@ -1,12 +1,16 @@
+/** Trials of agents ("Try it") and their answers. */
+
 import { useCallback, useState } from "react";
 
 import { type ApiError, asApiError, post } from "./api";
+import { own } from "./own";
 import type { Json, Trial } from "./types";
 
 /** One agent's "Try it": what was typed, and what came back. */
-export interface TrialState {
+interface TrialState {
   text: string;
-  values: Record<string, string>;
+  /** The fields as typed, as a form sends them; null until one is changed. */
+  values: Record<string, string> | null;
   working: boolean;
   answer: Trial | null;
   /** The version of the agent file that gave the answer. */
@@ -22,7 +26,7 @@ export interface Trials {
 
 const NOTHING: TrialState = {
   text: "",
-  values: {},
+  values: null,
   working: false,
   answer: null,
   revision: null,
@@ -38,7 +42,7 @@ export function useTrials(): Trials {
   const change = useCallback((agent: string, part: Partial<TrialState>) => {
     setTrials((before) => ({
       ...before,
-      [agent]: { ...(before[agent] ?? NOTHING), ...part },
+      [agent]: { ...(own(before, agent) ?? NOTHING), ...part },
     }));
   }, []);
   const send = useCallback(
@@ -55,5 +59,5 @@ export function useTrials(): Trials {
     },
     [change],
   );
-  return { of: (agent) => trials[agent] ?? NOTHING, type: change, send };
+  return { of: (agent) => own(trials, agent) ?? NOTHING, type: change, send };
 }

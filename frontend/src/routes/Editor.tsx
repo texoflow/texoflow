@@ -1,3 +1,5 @@
+/** The editor: holds the open workflow, the run and the selection, and lays out the panels. */
+
 import "../panels/panels.css";
 import "./editor.css";
 
@@ -36,12 +38,24 @@ import {
   titleOf,
 } from "../lib/graph";
 import { allNames, leaf, parentOf, pathOf, scopeOf, stepAt, within } from "../lib/scope";
+import { own } from "../lib/own";
 import type { Schema } from "../lib/schema";
-import type { Flow, FlowSpec, Json, NodeSpec, NodeType, StudioEvent, Template } from "../lib/types";
+import type {
+  Diagnostic,
+  Flow,
+  FlowSpec,
+  Json,
+  NodeSpec,
+  NodeType,
+  StudioEvent,
+  Template,
+} from "../lib/types";
+import { useAgentForms } from "../lib/useAgentForms";
 import { useDraft } from "../lib/useDraft";
 import { type ProjectState, useProject } from "../lib/useProject";
 import { useRun } from "../lib/useRun";
 import { useTrials } from "../lib/useTrial";
+import { showUnfinished, Unfinished, useUnfinished } from "../lib/useUnfinished";
 import {
   Inspector,
   ProblemNotice,
@@ -59,6 +73,7 @@ import { TopBar, type View } from "../panels/TopBar";
 import { Wizard } from "../panels/Wizard";
 import { freeColour, GAP, GRID } from "../theme/tokens";
 import { Button, Field, FilePath, ICON, IconButton, Notice, Problem } from "../ui";
+import { Boundary } from "../ui/Boundary";
 import type { Choices } from "../ui/SchemaForm";
 
 /** Wide enough for the library, the canvas and the inspector side by side. */
@@ -110,20 +125,28 @@ export function Editor() {
     toRun.current(event);
   }, []);
   const [open, setOpen] = useState(asked);
-  const { state, flow: onDisk, problem, connected, load } = useProject(open, onRunEvent);
-  const name = pick(state, asked);
-  if (state && name !== open) {
-    setOpen(name);
-  }
+  const project = useProject(open, onRunEvent);
+  const { state, problem, flowProblem, connected, load, reload } = project;
   const run = useRun(open);
   useEffect(() => {
     toRun.current = run.onEvent;
   }, [run.onEvent]);
   const noAgents: Agents = useMemo(() => new Map(), []);
-  const draft = useDraft(onDisk, state?.agents ?? noAgents);
-  const flow = draft.flow;
+  const draft = useDraft(project.flow, state?.agents ?? noAgents, {
+    gone: project.gone,
+    onRestored: project.restored,
+  });
+  // Unsaved work keeps its workflow open, whatever happens to the file.
+  const name = draft.dirty ? open : pick(state, asked);
+  if (state && name !== open) {
+    setOpen(name);
+  }
+  const [unfinished, report] = useUnfinished();
+  const unsaved = draft.dirty || unfinished > 0;
+  const flow = draft.flow && withProject(draft.flow, state?.project.diagnostics ?? []);
   const schemas = useSchemas();
   const trials = useTrials();
+  const forms = useAgentForms();
 
   const choices: Choices = useMemo(
     () => ({
@@ -139,8 +162,9 @@ export function Editor() {
   );
 
   // Unsaved work is not lost to a closed tab or a reload.
+  const leaving = unsaved || forms.unsaved.size > 0;
   useEffect(() => {
-    if (!draft.dirty) {
+    if (!leaving) {
       return;
     }
     const keep = (event: BeforeUnloadEvent) => {
@@ -150,20 +174,24 @@ export function Editor() {
     return () => {
       window.removeEventListener("beforeunload", keep);
     };
-  }, [draft.dirty]);
+  }, [leaving]);
 
   const save = useCallback(async () => {
+    if (unfinished > 0) {
+      showUnfinished(bench.current);
+      return false;
+    }
     if (await draft.save()) {
       setSaid("Saved.");
       return true;
     }
     return false;
-  }, [draft]);
+  }, [draft, unfinished]);
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
-        if (draft.dirty && !draft.saving) {
+        if (unsaved && !draft.saving) {
           void save();
         }
       } else if ((event.ctrlKey || event.metaKey) && event.key === "/") {
@@ -177,7 +205,7 @@ export function Editor() {
     return () => {
       window.removeEventListener("keydown", press);
     };
-  }, [draft.dirty, draft.saving, save]);
+  }, [unsaved, draft.saving, save]);
 
   const openFlow = (next: string) => {
     setAsked(next);
@@ -188,7 +216,7 @@ export function Editor() {
     window.history.replaceState(null, "", `?flow=${encodeURIComponent(next)}`);
   };
   const askFlow = (next: string) => {
-    if (draft.dirty && next !== name) {
+    if (unsaved && next !== name) {
       setSwitching(next);
     } else {
       openFlow(next);
@@ -225,7 +253,7 @@ export function Editor() {
         path === null
           ? null
           : root.querySelector<HTMLElement>(
-              `[data-step="${path}"], .react-flow__node[data-id="${path}"]`,
+              `[data-step="${CSS.escape(path)}"], .react-flow__node[data-id="${CSS.escape(path)}"]`,
             );
       (spot ?? root.querySelector<HTMLElement>("[data-add]") ?? heading.current)?.focus();
     });
@@ -270,7 +298,7 @@ export function Editor() {
     bench.current?.querySelector<HTMLElement>(`[data-toggles=${panel}]`)?.focus();
   };
   const startNew = (withWizard: boolean) => {
-    if (draft.dirty) {
+    if (unsaved) {
       setRefused({
         title: "This workflow has changes that are not saved.",
         fix: "Save them before starting another workflow.",
@@ -289,6 +317,10 @@ export function Editor() {
     bench.current?.querySelector<HTMLElement>(".kind .button-icon")?.focus();
   };
   const showProblems = () => {
+    if (unfinished > 0) {
+      showUnfinished(bench.current); // the list would take its place, and the text with it
+      return;
+    }
     flushSync(() => {
       setSelection(null);
       setInspector(true);
@@ -381,7 +413,7 @@ export function Editor() {
       return;
     }
     const { id, node } = made;
-    const from = after === null ? undefined : scopeOf(spec, parent)?.nodes[after];
+    const from = after === null ? undefined : own(scopeOf(spec, parent)?.nodes, after);
     draft.edit(
       (current) =>
         within(current, parent, (inside) => {
@@ -404,7 +436,7 @@ export function Editor() {
     const parent = parentOf(path);
     const id = leaf(path);
     const scope = spec && scopeOf(spec, parent);
-    const node = scope?.nodes[id];
+    const node = own(scope?.nodes, id);
     if (!scope || !node) {
       return;
     }
@@ -439,7 +471,7 @@ export function Editor() {
       const title = titleOf(id, node, agents);
       return titles.filter((other) => other === title).length > 1 ? `${title} (${id})` : title;
     };
-    const [from, to] = [nodes[source], nodes[target]];
+    const [from, to] = [own(nodes, source), own(nodes, target)];
     return from && to ? `${called(source, from)} and ${called(target, to)}` : "them";
   };
   /** A join pulled with the mouse: a refusal is shown, since the pointer gives no other sign. */
@@ -492,7 +524,7 @@ export function Editor() {
       // The one-off agent is in the library now: the step uses it from there.
       draft.edit((current) =>
         within(current, parentOf(from), (inside) => {
-          const node = inside.nodes[leaf(from)];
+          const node = own(inside.nodes, leaf(from));
           return node ? setNode(inside, leaf(from), { ...node, type: "agent", agent: id }) : inside;
         }),
       );
@@ -517,15 +549,20 @@ export function Editor() {
 
   const step = selection?.kind === "step" ? selection.id : null;
   /** The run on screen, while it can be stopped from here. */
-  const live = run.run?.status === "running" && run.run.active && !run.busy ? run.run : null;
+  const live = run.live && !run.busy ? run.run : null;
   /** No workflow, or one that cannot be read: the page itself says what to do. */
   const nothingToInspect = selection === null && spec === null;
+  const trouble = connected ? (problem ?? flowProblem) : null;
+  /** Nothing to show below a notice, so the page itself says what is wrong. */
+  const bare = !state || (name !== null && !flow && !creating && !choosing);
   let middle: ReactNode = null;
-  if (connected && (problem ?? addProblem)) {
+  if (trouble && bare) {
     middle = (
       <div className="welcome">
-        {problem && <Problem error={problem} />}
-        {addProblem && <Problem error={addProblem} />}
+        <Problem error={trouble} />
+        <span>
+          <Button onClick={reload}>Try again</Button>
+        </span>
       </div>
     );
   } else if (state && choosing) {
@@ -613,181 +650,209 @@ export function Editor() {
   }
 
   return (
-    <div className="studio">
-      <TopBar
-        flows={state?.flows ?? []}
-        flow={state ? name : null}
-        onFlow={askFlow}
-        view={view}
-        onView={showView}
-        diagnostics={flow?.diagnostics ?? null}
-        checking={draft.checking}
-        onProblems={showProblems}
-        viewable={Boolean(flow?.spec) && !creating && !choosing}
-        running={run.run?.status === "running"}
-        onStop={live && (() => void run.stop(live.run_id))}
-        quiet={drawer || run.run?.status === "paused"}
-        empty={Object.values(spec?.nodes ?? {}).every((node) => node.type === "input")}
-        onRun={pressRun}
-        dirty={draft.dirty}
-        saving={draft.saving}
-        creating={creating || choosing}
-        outdated={draft.outdated}
-        onSave={() => void save()}
-        onNewFlow={() => {
-          startNew(false);
-        }}
-        onShortcuts={() => {
-          shortcuts.current?.showModal();
-        }}
-      />
-      <Shortcuts ref={shortcuts} />
-      <main className="bench" ref={bench}>
-        {library && state && (
-          <Library
-            agents={[...state.agents.values()]}
-            templates={state.templates}
-            flows={new Set(state.flows.map((f) => f.name))}
-            selected={selection?.kind === "agent" ? selection.id : null}
-            onSelect={(id) => {
-              select({ kind: "agent", id });
-            }}
-            onNewAgent={() => {
-              const color = newColour();
-              select({ kind: "new-agent", start: color === "indigo" ? {} : { color } });
-            }}
-            onAddTemplate={(template) => void addTemplate(template)}
-            onWizard={() => {
-              startNew(true);
-            }}
-            adding={adding}
-            onClose={() => {
-              toggle("library", false);
-            }}
-            editing={libraryEditing}
-            tab={tab}
-            onTab={setTab}
-          />
-        )}
-        <div className="middle">
-          <Grid />
-          {!library && (
-            <IconButton
-              label="Show library"
-              className="button-icon reopen reopen-library"
-              data-toggles="library"
-              onClick={() => {
-                toggle("library", true);
-              }}
-            >
-              <PanelLeftOpen size={ICON} aria-hidden />
-            </IconButton>
-          )}
-          {!inspector && !creating && !choosing && !nothingToInspect && (
-            <IconButton
-              label="Show inspector"
-              className="button-icon reopen reopen-inspector"
-              data-toggles="inspector"
-              onClick={() => {
-                toggle("inspector", true);
-              }}
-            >
-              <PanelRightOpen size={ICON} aria-hidden />
-            </IconButton>
-          )}
-          {!connected && (
-            <div className="offline" role="alert">
-              <Notice
-                title="The Studio has stopped."
-                fix="Run texo studio in your terminal again, then open the new link."
-              />
-            </div>
-          )}
-          <EditNotices
-            outdated={draft.outdated}
-            saveProblem={draft.saveProblem}
-            refused={refused}
-            onDismiss={() => {
-              setRefused(null);
-            }}
-            kept={kept}
-            onKept={() => {
-              setKept([]);
-            }}
-            switching={switching}
-            current={name}
-            onDiscard={() => {
-              draft.discard();
-            }}
-            onSaveAndSwitch={async () => {
-              if (switching !== null && (await save())) {
-                openFlow(switching);
-              }
-            }}
-            onDiscardAndSwitch={() => {
-              if (switching !== null) {
-                draft.discard();
-                openFlow(switching);
-              }
-            }}
-            onStay={() => {
-              setSwitching(null);
-            }}
-          />
-          {middle}
-          <p className="hidden-text" role="status">
-            {said}
-          </p>
-          <p className="hidden-text" role="status">
-            {problemsNow(flow, draft.dirty)}
-          </p>
-        </div>
-        {inspector && state && !nothingToInspect && (
-          <Inspector
-            flow={flow}
-            agents={state.agents}
-            // In the outline a step's settings are in the list, so here are the workflow's.
-            selection={view === "outline" && step !== null ? null : selection}
-            onSelect={select}
-            onStep={selectStep}
-            onClose={() => {
-              toggle("inspector", false);
-            }}
-            onLeave={() => {
-              if (view === "canvas" && step !== null) {
-                bench.current
-                  ?.querySelector<HTMLElement>(
-                    `.react-flow__node[data-id="${step.split(".")[0] ?? ""}"]`,
-                  )
-                  ?.focus();
-              }
-            }}
-            headingRef={heading}
-            schemas={schemas}
-            choices={choices}
-            editing={stepEditing}
-            onAgentSaved={agentSaved}
-            trials={trials}
-          />
-        )}
-      </main>
-      {flow?.spec && state && !creating && !choosing && (
-        <RunDrawer
-          key={flow.name}
-          spec={flow.spec}
-          agents={state.agents}
-          state={run}
-          errors={flow.diagnostics.filter((d) => d.severity === "error").length}
-          unsaved={draft.dirty}
-          open={drawer}
-          onOpen={setDrawer}
-          step={step?.split(".")[0] ?? null}
-          onStep={selectStep}
-          formRef={form}
+    <Unfinished value={report}>
+      <div className="studio">
+        <TopBar
+          flows={state?.flows ?? []}
+          flow={state ? name : null}
+          onFlow={askFlow}
+          view={view}
+          onView={showView}
+          diagnostics={flow?.diagnostics ?? null}
+          checking={draft.checking}
+          unchecked={draft.unchecked}
+          unfinished={unfinished}
+          onProblems={showProblems}
+          viewable={Boolean(flow?.spec) && !creating && !choosing}
+          running={run.live}
+          onStop={live && (() => void run.stop(live.run_id))}
+          quiet={drawer || run.run?.status === "paused"}
+          empty={Object.values(spec?.nodes ?? {}).every((node) => node.type === "input")}
+          onRun={pressRun}
+          dirty={draft.dirty}
+          saving={draft.saving}
+          creating={creating || choosing}
+          outdated={draft.outdated}
+          onSave={() => void save()}
+          onNewFlow={() => {
+            startNew(false);
+          }}
+          onShortcuts={() => {
+            shortcuts.current?.showModal();
+          }}
         />
-      )}
-    </div>
+        <Shortcuts ref={shortcuts} />
+        <main className="bench" ref={bench}>
+          {library && state && (
+            <Library
+              agents={[...state.agents.values()]}
+              templates={state.templates}
+              flows={new Set(state.flows.map((f) => f.name))}
+              selected={selection?.kind === "agent" ? selection.id : null}
+              unsaved={forms.unsaved}
+              onSelect={(id) => {
+                select({ kind: "agent", id });
+              }}
+              onNewAgent={() => {
+                const color = newColour();
+                select({ kind: "new-agent", start: color === "indigo" ? {} : { color } });
+              }}
+              onAddTemplate={(template) => void addTemplate(template)}
+              onWizard={() => {
+                startNew(true);
+              }}
+              adding={adding}
+              onClose={() => {
+                toggle("library", false);
+              }}
+              editing={libraryEditing}
+              tab={tab}
+              onTab={setTab}
+            />
+          )}
+          <div className="middle">
+            <Grid />
+            {!library && (
+              <IconButton
+                label="Show library"
+                className="button-icon reopen reopen-library"
+                data-toggles="library"
+                onClick={() => {
+                  toggle("library", true);
+                }}
+              >
+                <PanelLeftOpen size={ICON} aria-hidden />
+              </IconButton>
+            )}
+            {!inspector && !creating && !choosing && !nothingToInspect && (
+              <IconButton
+                label="Show inspector"
+                className="button-icon reopen reopen-inspector"
+                data-toggles="inspector"
+                onClick={() => {
+                  toggle("inspector", true);
+                }}
+              >
+                <PanelRightOpen size={ICON} aria-hidden />
+              </IconButton>
+            )}
+            {!connected && (
+              <div className="offline" role="alert">
+                <Notice
+                  title="The Studio has stopped."
+                  fix="Run texo studio in your terminal again, then open the new link."
+                />
+              </div>
+            )}
+            <EditNotices
+              outdated={draft.outdated}
+              saveProblem={draft.saveProblem}
+              gone={draft.dirty && project.gone}
+              saving={draft.saving}
+              onSave={() => void save()}
+              trouble={bare ? null : trouble}
+              onRetry={reload}
+              addProblem={addProblem}
+              onAddProblem={() => {
+                setAddProblem(null);
+              }}
+              refused={refused}
+              onDismiss={() => {
+                setRefused(null);
+              }}
+              kept={kept}
+              onKept={() => {
+                setKept([]);
+              }}
+              switching={switching}
+              current={name}
+              onDiscard={() => {
+                draft.discard();
+              }}
+              onSaveAndSwitch={async () => {
+                if (switching !== null && (await save())) {
+                  openFlow(switching);
+                }
+              }}
+              onDiscardAndSwitch={() => {
+                if (switching !== null) {
+                  draft.discard();
+                  openFlow(switching);
+                }
+              }}
+              onStay={() => {
+                setSwitching(null);
+              }}
+            />
+            <Boundary
+              key={`${view} ${flow?.name ?? ""}`}
+              what={!flow?.spec ? "This page" : view === "canvas" ? "The canvas" : "The outline"}
+            >
+              {middle}
+            </Boundary>
+            <p className="hidden-text" role="status">
+              {said}
+            </p>
+            <p className="hidden-text" role="status">
+              {problemsNow(flow, draft.dirty)}
+            </p>
+          </div>
+          {inspector && state && !nothingToInspect && (
+            <Inspector
+              flow={flow}
+              agents={state.agents}
+              // In the outline a step's settings are in the list, so here are the workflow's.
+              selection={view === "outline" && step !== null ? null : selection}
+              onSelect={select}
+              onStep={selectStep}
+              onClose={() => {
+                toggle("inspector", false);
+              }}
+              onLeave={() => {
+                if (view === "canvas" && step !== null) {
+                  bench.current
+                    ?.querySelector<HTMLElement>(
+                      `.react-flow__node[data-id="${CSS.escape(step.split(".")[0] ?? "")}"]`,
+                    )
+                    ?.focus();
+                }
+              }}
+              headingRef={heading}
+              schemas={schemas}
+              choices={choices}
+              editing={stepEditing}
+              onAgentSaved={agentSaved}
+              trials={trials}
+              forms={forms}
+            />
+          )}
+        </main>
+        {flow?.spec && state && !creating && !choosing && (
+          <Boundary key={flow.name} what="The run">
+            <RunDrawer
+              spec={flow.spec}
+              agents={state.agents}
+              state={run}
+              errors={unfinished + flow.diagnostics.filter((d) => d.severity === "error").length}
+              unsaved={draft.dirty}
+              open={drawer}
+              onOpen={setDrawer}
+              step={step?.split(".")[0] ?? null}
+              onStep={selectStep}
+              formRef={form}
+            />
+          </Boundary>
+        )}
+      </div>
+    </Unfinished>
   );
+}
+
+/** A workflow with the problems of the project itself (texo.toml), which stop its runs too. */
+function withProject(flow: Flow, problems: Diagnostic[]): Flow {
+  const known = new Set(flow.diagnostics.map((d) => d.message));
+  const others = problems.filter((d) => !known.has(d.message));
+  return others.length === 0 ? flow : { ...flow, diagnostics: [...others, ...flow.diagnostics] };
 }
 
 /** The first step on the canvas that has a problem. */
@@ -829,6 +894,16 @@ function pick(state: ProjectState | null, asked: string | null): string | null {
 interface EditNoticesProps {
   outdated: boolean;
   saveProblem: ApiError | null;
+  /** The file of the workflow with unsaved changes is not there any more. */
+  gone: boolean;
+  saving: boolean;
+  onSave: () => void;
+  /** The files could not be read again: what is on screen may be old. */
+  trouble: ApiError | null;
+  onRetry: () => void;
+  /** A template could not be added. */
+  addProblem: ApiError | null;
+  onAddProblem: () => void;
   refused: { title: string; fix: string } | null;
   onDismiss: () => void;
   kept: string[];
@@ -842,8 +917,13 @@ interface EditNoticesProps {
 }
 
 function EditNotices(props: EditNoticesProps) {
-  const { outdated, saveProblem, refused, kept, switching, current } = props;
-  if (!outdated && !saveProblem && !refused && kept.length === 0 && switching === null) {
+  const { saveProblem, gone, saving, trouble, addProblem, refused, kept, switching } = props;
+  const outdated = props.outdated && !gone;
+  if (
+    !(outdated || saveProblem || gone || trouble || addProblem || refused) &&
+    kept.length === 0 &&
+    switching === null
+  ) {
     return null;
   }
   return (
@@ -851,7 +931,7 @@ function EditNotices(props: EditNoticesProps) {
       {switching !== null && (
         <Notice
           kind="warning"
-          title={`${readable(current ?? "This workflow")} has changes that are not saved.`}
+          title={`${readable(props.current ?? "This workflow")} has changes that are not saved.`}
           fix={`Save them or leave them before opening ${readable(switching)}.`}
         >
           <span className="actions">
@@ -862,6 +942,37 @@ function EditNotices(props: EditNoticesProps) {
             <Button kind="quiet" onClick={props.onStay}>
               Stay here
             </Button>
+          </span>
+        </Notice>
+      )}
+      {gone && (
+        <Notice
+          kind="warning"
+          title="The file of this workflow is not in the project any more."
+          fix="Your version is still here. If the file comes back you can go on, or save yours as a new file."
+        >
+          <span className="actions">
+            <Button disabled={saving} onClick={props.onSave}>
+              Save it again
+            </Button>
+          </span>
+        </Notice>
+      )}
+      {trouble && (
+        <Notice
+          kind="warning"
+          title="The project's files could not be read just now."
+          fix={`What you see may be out of date. ${trouble.message}`}
+        >
+          <span className="actions">
+            <Button onClick={props.onRetry}>Try again</Button>
+          </span>
+        </Notice>
+      )}
+      {addProblem && (
+        <Notice title={addProblem.message} fix={addProblem.fix}>
+          <span className="actions">
+            <Button onClick={props.onAddProblem}>Close</Button>
           </span>
         </Notice>
       )}
@@ -1023,6 +1134,9 @@ function Welcome({ state, adding, onAdd, onWizard, onCreate, onCancel }: Welcome
   return (
     <div className="welcome welcome-wide">
       <h2>{first ? "No workflows yet" : "New workflow"}</h2>
+      {state.project.diagnostics.map((problem, index) => (
+        <ProblemNotice key={index} problem={problem} />
+      ))}
       {first ? templates : blank}
       {first ? blank : templates}
     </div>

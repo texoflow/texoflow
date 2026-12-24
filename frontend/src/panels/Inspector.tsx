@@ -1,3 +1,5 @@
+/** The panel beside the canvas: details and settings of a step, an agent or the workflow. */
+
 import { PanelRightClose } from "lucide-react";
 import { Fragment, type ReactNode, type Ref, useState } from "react";
 
@@ -24,12 +26,14 @@ import type {
   NodeSpec,
   Permissions,
 } from "../lib/types";
-import type { Schema } from "../lib/schema";
+import { labelOf, type Schema } from "../lib/schema";
+import { type AgentForms, newForm } from "../lib/useAgentForms";
 import type { Trials } from "../lib/useTrial";
 import { AgentTile, KindIcon } from "../nodes/Tile";
 import { KINDS } from "../nodes/kinds";
 import { dyed } from "../theme/tokens";
 import { Chip, Empty, Fact, Facts, FilePath, ICON, IconButton, Notice } from "../ui";
+import { Boundary } from "../ui/Boundary";
 import { type Choices, SchemaForm } from "../ui/SchemaForm";
 import { AgentEditor, EditAgentButton, TryPanel } from "./AgentPanel";
 import { type StepEditing, StepEditor } from "./StepEditor";
@@ -61,13 +65,17 @@ interface InspectorProps {
   /** A new or changed agent file was saved; ``from`` names a one-off step it came from. */
   onAgentSaved: (id: string, from?: string) => Promise<void>;
   trials: Trials;
+  forms: AgentForms;
 }
 
 /** Details of whatever is selected; of the whole workflow when nothing is. */
 export function Inspector(props: InspectorProps) {
   const { flow, agents, selection, onSelect, onStep, onClose, onLeave, headingRef } = props;
-  const { schemas, choices, editing, onAgentSaved, trials } = props;
-  const agent = selection?.kind === "agent" ? agents.get(selection.id) : undefined;
+  const { schemas, choices, editing, onAgentSaved, trials, forms } = props;
+  const listed = selection?.kind === "agent" ? agents.get(selection.id) : undefined;
+  // One whose file is gone stays while there is something to lose.
+  const agent =
+    listed ?? (selection?.kind === "agent" ? forms.of(selection.id)?.agent : undefined);
   const node =
     flow?.spec && selection?.kind === "step" ? stepAt(flow.spec, selection.id) : undefined;
   let title = "Workflow";
@@ -76,8 +84,10 @@ export function Inspector(props: InspectorProps) {
     title = "New agent";
     body = (
       <AgentEditor
-        key={selection.from ?? "new"}
+        key={newForm(selection.from)}
         agent={null}
+        place={newForm(selection.from)}
+        forms={forms}
         schema={schemas.agent}
         choices={choices}
         start={selection.start}
@@ -95,9 +105,11 @@ export function Inspector(props: InspectorProps) {
       <AgentView
         key={agent.id}
         agent={agent}
+        gone={listed === undefined}
         schemas={schemas}
         choices={choices}
         trials={trials}
+        forms={forms}
         onSaved={(id) => {
           void onAgentSaved(id);
         }}
@@ -168,7 +180,9 @@ export function Inspector(props: InspectorProps) {
         </IconButton>
       </div>
       <div className="panel-body" role="group" aria-label={`${title} details`} tabIndex={0}>
-        {body}
+        <Boundary key={`${title} ${selection && "id" in selection ? selection.id : ""}`} what="This panel">
+          {body}
+        </Boundary>
       </div>
     </aside>
   );
@@ -315,16 +329,6 @@ export function ProblemNotice({
 // ---------------------------------------------------------------------- step
 
 const NOT_SETTINGS = new Set(["type", "description", "agent", "agents", "nodes", "edges", "node"]);
-const SETTING_LABELS: Record<string, string> = {
-  max_rounds: "Most rounds",
-  max_items: "Most items",
-  on_reject: "If rejected",
-  output_schema: "Answer fields",
-  fallback_model: "Backup model",
-  timeout_s: "Time limit (seconds)",
-  over: "For each item in",
-  until: "Stop when",
-};
 
 interface StepDetailsProps {
   id: string;
@@ -382,7 +386,7 @@ export function StepDetails({ id, node, agents, flow }: StepDetailsProps) {
           </Fact>
         )}
         {settings.map(([name, value]) => (
-          <Fact key={name} label={SETTING_LABELS[name] ?? readable(name)}>
+          <Fact key={name} label={labelOf(name)}>
             <Value value={value} />
           </Fact>
         ))}
@@ -418,19 +422,27 @@ function Value({ value }: { value: Json }) {
 
 interface AgentViewProps {
   agent: Agent;
+  /** Its file is not in the project any more; `agent` is what it held. */
+  gone: boolean;
   schemas: Schemas | null;
   choices: Choices;
   trials: Trials;
+  forms: AgentForms;
   onSaved: (id: string) => void;
 }
 
 /** A library agent: its details and "Try it", or the form to change it. */
-function AgentView({ agent, schemas, choices, trials, onSaved }: AgentViewProps) {
+function AgentView(props: AgentViewProps) {
+  const { agent, gone, schemas, choices, trials, forms, onSaved } = props;
   const [editing, setEditing] = useState(false);
-  if (editing && schemas && agent.spec) {
+  const unsaved = forms.of(agent.id) !== undefined;
+  if (schemas && (unsaved || (editing && agent.spec))) {
     return (
       <AgentEditor
         agent={agent}
+        gone={gone}
+        place={agent.id}
+        forms={forms}
         schema={schemas.agent}
         choices={choices}
         onSaved={(id) => {

@@ -1,4 +1,4 @@
-"""The Phase 7 exit check (PLAN E-9): build a workflow in the Studio and run it."""
+"""Build a workflow in the Studio and run it."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""S-6: spending limits per run and per day, checked before each provider call."""
+"""Spending limits per run and per day, checked before each provider call."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Regression tests for the whole-repo security review: where keys, requests and files may go."""
+"""Where keys, requests and files may go."""
 
 from __future__ import annotations
 

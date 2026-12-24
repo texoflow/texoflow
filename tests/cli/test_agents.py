@@ -1,4 +1,4 @@
-"""C-1: ``texo agents new | list | try``."""
+"""``texo agents new | list | try``."""
 
 from __future__ import annotations
 

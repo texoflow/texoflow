@@ -16,6 +16,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from texoflow.errors import RunError
 from texoflow.providers.base import (
     ChatRequest,
     ChatResponse,
@@ -25,6 +26,7 @@ from texoflow.providers.base import (
     Usage,
 )
 from texoflow.security.redact import redact_value
+from texoflow.spec.yamlio import atomic_write
 
 Scripted = ChatResponse | str | dict[str, Any] | list[Any] | BaseException
 Script = Callable[[ChatRequest], Scripted]
@@ -125,10 +127,24 @@ def _response_from_json(data: dict[str, Any]) -> ChatResponse:
 
 
 def load_recording(path: Path) -> dict[str, ChatResponse]:
+    """The answers in a recording; none if there is no such file yet."""
+    if path.is_symlink():  # a recorder would write to wherever a cloned project points it
+        raise RunError(
+            f"{path.name} is a link, and recordings are not read or written through links.",
+            "Use a normal file.",
+            code="bad_recording",
+        )
     if not path.exists():
         return {}
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    return {key: _response_from_json(value) for key, value in raw.get("responses", {}).items()}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return {key: _response_from_json(value) for key, value in raw["responses"].items()}
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError):
+        raise RunError(
+            f"{path.name} is not a recording made by Texo Flow. It was not changed.",
+            "Give another file name, like workflows/hello.recording.json.",
+            code="bad_recording",
+        ) from None
 
 
 class Recorder:
@@ -148,7 +164,6 @@ class Recorder:
         response = await self.provider.complete(request)
         # Read again first: several recorders (one per provider) may share one file.
         self._saved = {**load_recording(self.path), request_key(request): response}
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         data = {
             "version": 1,
             # Recordings are often committed as fixtures: mask any secret a model repeated.
@@ -156,7 +171,7 @@ class Recorder:
                 k: redact_value(_response_to_json(v)) for k, v in sorted(self._saved.items())
             },
         }
-        self.path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
+        atomic_write(self.path, json.dumps(data, indent=2) + "\n")
         return response
 
 
@@ -165,6 +180,12 @@ class Replayer:
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
+        if not self.path.is_file():
+            raise RunError(
+                f"There is no recording {self.path.as_posix()}.",
+                "Check the path, or make one with: texo run <flow> --record <file>",
+                code="no_recording",
+            )
         self._saved = load_recording(self.path)
         self.calls: list[ChatRequest] = []
 

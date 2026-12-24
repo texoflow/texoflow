@@ -1,4 +1,4 @@
-"""The Phase 9 exit check (PLAN Q-3): what a new user does, with the package they would install.
+"""What a new user does, with the package they would install.
 
 The wheel is built and installed in a new environment, and every step goes through its ``texo``
 command or the browser. The model is a stand-in for Ollama on this computer, so the provider

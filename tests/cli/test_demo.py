@@ -1,4 +1,4 @@
-"""C-3: ``texo init && texo run --demo`` works in an empty folder with no API key."""
+"""``texo init && texo run --demo`` works in an empty folder with no API key."""
 
 from __future__ import annotations
 

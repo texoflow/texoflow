@@ -1,4 +1,4 @@
-"""The run drawer (PLAN E-7): the saffron thread travels, and stands still for reduced motion."""
+"""The run drawer: the saffron thread travels, and stands still for reduced motion."""
 
 from __future__ import annotations
 

@@ -162,12 +162,16 @@ def _show_waiting(flow: str, pending: Sequence[ApprovalRequest], hint: str | Non
         out.say(framed(_value_text(request.value)))
         if hint is None:
             command = (
-                f"texo run {flow} --resume {request.run_id} --approve "
+                f"texo run {_argument(flow)} --resume {request.run_id} --approve "
                 f"--seal {request.seal[:SEAL_SHOWN]}"
             )
             out.say(f"[muted]Answer with: {escape(command)} (or --reject)[/muted]")
     if hint is not None:
         out.say(f"[muted]{escape(hint)}[/muted]")
+
+
+def _argument(name: str) -> str:
+    return f'"{name}"' if " " in name else name
 
 
 def _pending_data(pending: Sequence[ApprovalRequest]) -> list[dict[str, Any]]:
@@ -207,6 +211,12 @@ def report(result: RunResult, flow: str, *, as_json: bool, hint: str | None = No
             _show_waiting(flow, result.pending, hint)
         if result.error:
             out.say(escape(result.error), stderr=True)
+        if result.status == "failed" and hint is None:
+            command = f"texo run {_argument(flow)} --resume {result.run_id}"
+            out.say(
+                f"[muted]Finished steps are kept. Continue with: {escape(command)}[/muted]",
+                stderr=True,
+            )
     if result.status == "completed":
         return EXIT_OK
     return EXIT_PAUSED if result.status == "paused" else EXIT_PROBLEMS
@@ -421,6 +431,14 @@ def test(names: Sequence[str]) -> int:
     if names:
         wanted = set(names)
         files = [f for f in files if f.name.removesuffix(TEST_SUFFIX) in wanted]
+        missing = wanted - {f.name.removesuffix(TEST_SUFFIX) for f in files}
+        if missing:  # a misspelled name in CI must not pass
+            listed = ", ".join(f"'{name}'" for name in sorted(missing))
+            raise TexoError(
+                f"There are no tests for {listed}.",
+                f"Check the spelling, or add workflows/<flow>{TEST_SUFFIX}.",
+                code="no_tests",
+            )
     if not files:
         out.status("ok", "muted", f"no tests found (add workflows/<flow>{TEST_SUFFIX})")
         return EXIT_OK
@@ -515,7 +533,7 @@ def studio(*, port: int | None, browser: bool) -> int:
             raise
         raise TexoError(
             "The Studio needs packages that are not installed.",
-            "Run: pip install 'texoflow[studio]'",
+            'Run: pip install "texoflow[studio]"',
             code="missing_extra",
         ) from None
 

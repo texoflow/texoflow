@@ -32,7 +32,7 @@ dependencies = [
     "ruamel.yaml>=0.18.6",
     "httpx>=0.27",
     "keyring>=25",
-    "typer>=0.12",
+    "typer>=0.16",  # older ones fail with current versions of click
     "rich>=13.7",
     "jinja2>=3.1.6",  # 3.1.6 fixes a sandbox escape (CVE-2025-27516)
 ]
@@ -88,7 +88,7 @@ artifacts = ["src/texoflow/studio/static/**"]
 line-length = 100
 target-version = "py311"
 src = ["src", "tests"]
-# Markdown is excluded so prose docs (SPEC.md, the brief) are never reformatted.
+# Markdown is excluded so prose is never reformatted.
 extend-exclude = ["frontend", "src/texoflow/studio/static", "*.md"]
 
 [tool.ruff.lint]

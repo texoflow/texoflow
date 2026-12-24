@@ -8,10 +8,11 @@ from typing import Any
 import pytest
 
 from texoflow.errors import Diagnostic, SpecError
+from texoflow.runtime.schema import problems
 from texoflow.spec import FlowSpec, json_schema, load_agent, load_flow, parse_yaml, validate
 from texoflow.spec.agent import AgentSpec
 from texoflow.spec.common import Ref, iter_refs, parse_ref
-from texoflow.spec.fields import FieldSpec, compatible, value_matches
+from texoflow.spec.fields import FieldSpec, compatible
 from texoflow.spec.nodes import NODE_CLASSES
 from texoflow.spec.yamlio import MAX_FILE_BYTES
 
@@ -412,8 +413,8 @@ def test_compatible(produced: FieldSpec | None, expected: FieldSpec, ok: bool) -
         (object(), FieldSpec(), True),
     ],
 )
-def test_value_matches(value: object, spec: FieldSpec, ok: bool) -> None:
-    assert value_matches(value, spec) is ok
+def test_whether_a_value_fits_its_field(value: object, spec: FieldSpec, ok: bool) -> None:
+    assert (not problems(value, spec)) is ok
 
 
 # ------------------------------------------------------------- JSON Schema

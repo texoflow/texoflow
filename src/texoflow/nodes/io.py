@@ -8,22 +8,24 @@ from urllib.parse import urlsplit
 
 from texoflow.errors import RunError
 from texoflow.nodes.base import NodeCall
-from texoflow.runtime.schema import problems
+from texoflow.runtime.schema import problems, with_defaults
 from texoflow.runtime.values import ensure_json, resolve
 from texoflow.security.net import DEFAULT_TIMEOUT_S, fetch
-from texoflow.security.permissions import denied, host_allowed, is_provider_key
+from texoflow.security.permissions import denied, is_provider_key
 from texoflow.security.redact import redact_value
 from texoflow.spec.fields import object_of
 from texoflow.spec.nodes import HttpAuth, HttpNode, ToolNode
 
 
 async def run_tool(call: NodeCall) -> Any:
+    """Call a registered tool, with its input and output checked against its schemas."""
     spec = cast(ToolNode, call.pn.spec)
     config = call.ctx.runtime.tools.config(spec.tool)
     value = resolve(spec.input, call.scope)
     result = await call.ctx.call_tool(spec.tool, value, call.id)
     if config.output_schema:
-        found = problems(result, object_of(config.output_schema))
+        expected = object_of(config.output_schema)
+        found = problems(result, expected)
         if found:
             raise RunError(
                 f"Tool '{spec.tool}' returned data that does not match its output_schema: "
@@ -33,6 +35,7 @@ async def run_tool(call: NodeCall) -> Any:
                 node=call.id,
                 code="schema",
             )
+        result = with_defaults(result, expected)
     return result
 
 
@@ -52,6 +55,7 @@ def _auth_header(call: NodeCall, auth: HttpAuth, host: str, local: bool) -> dict
 
 
 async def run_http(call: NodeCall) -> Any:
+    """Send one request to an address that is fixed in the file."""
     spec = cast(HttpNode, call.pn.spec)
     what = f"HTTP node '{call.id}'"
     query = resolve(spec.query, call.scope)
@@ -87,7 +91,7 @@ async def run_http(call: NodeCall) -> Any:
     else:
         try:
             parsed = json.loads(text) if text.strip() else None
-        except (json.JSONDecodeError, RecursionError):
+        except (ValueError, RecursionError):  # ValueError: also a number with 5,000 digits
             raise RunError(
                 f"{what}: {host} did not return valid JSON.",
                 "Set response: text on the node to read the body as text.",
@@ -97,6 +101,3 @@ async def run_http(call: NodeCall) -> Any:
     # A server may send back the key it was given; a later step could then pass it to any host.
     response = {"status": fetched.status, "headers": fetched.headers, "body": parsed}
     return redact_value(ensure_json(response, f"{what} response", outside=True))
-
-
-__all__ = ["host_allowed", "run_http", "run_tool"]

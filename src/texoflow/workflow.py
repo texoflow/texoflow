@@ -7,7 +7,8 @@
     flow = load("workflows/support_triage.flow.yaml")
     result = flow.run(ticket="I was charged twice this month")   # or: await flow.arun(...)
     if result.status == "paused":
-        result = flow.resume(result.run_id, approved=True)
+        waiting = result.pending[0]  # look at waiting.value before answering
+        result = flow.resume(result.run_id, approved=True, seal=waiting.seal)
     print(result.outputs["reply"], result.cost_usd, result.run_id)
 """
 
@@ -18,7 +19,8 @@ import hashlib
 import json
 import time
 import uuid
-from collections.abc import Coroutine, Mapping
+from collections.abc import Callable, Coroutine, Mapping
+from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -49,21 +51,24 @@ from texoflow.runtime.context import (
     Runtime,
     ToolFunction,
     Tools,
+    in_event_loop,
 )
 from texoflow.runtime.executor import Executor
-from texoflow.runtime.schema import problems
+from texoflow.runtime.schema import problems, with_defaults
 from texoflow.runtime.values import Scope, ensure_json, resolve
 from texoflow.security.net import Resolver
 from texoflow.security.permissions import Grant
 from texoflow.security.redact import redact_value
 from texoflow.security.secrets import Secrets, SecretSource, source_from
 from texoflow.spec.agent import AgentBody
+from texoflow.spec.fields import object_of
 from texoflow.spec.flow import FlowSpec
 from texoflow.spec.nodes import OutputNode, ToolNode
 from texoflow.spec.yamlio import load_flow
 
 MIN_SEAL = 12
 """How much of a seal an answer must give (the terminal shows a shortened one)."""
+STOPPED = "The run was stopped before it ended. Resume it to go on from the last finished step."
 
 NodeResult = NodeRecord
 """What one node did in a run: status, output, cost, attempts, time and details."""
@@ -85,6 +90,7 @@ class RunResult:
 
     @property
     def ok(self) -> bool:
+        """Whether the run completed."""
         return self.status == "completed"
 
     def raise_for_status(self) -> RunResult:
@@ -95,7 +101,8 @@ class RunResult:
             nodes = ", ".join(p.node for p in self.pending)
             raise RunError(
                 f"Run {self.run_id} is paused for approval at {nodes}.",
-                f"Continue with flow.resume('{self.run_id}', approved=True) (or False).",
+                "Look at result.pending[0].value, then continue with flow.resume("
+                f"'{self.run_id}', approved=True, seal=result.pending[0].seal) (or False).",
                 code="paused",
             )
         if self.status == "rejected":
@@ -172,14 +179,16 @@ def _agent_tools(agent: AgentBody, project: Project) -> set[str]:
     return tools
 
 
-def _check_inputs(spec: FlowSpec, given: Mapping[str, Any]) -> dict[str, Any]:
-    bad = sorted(name for name in given if not isinstance(name, str) or name.startswith("_"))
+def _check_inputs(spec: FlowSpec, values: Mapping[str, Any]) -> dict[str, Any]:
+    """The run's inputs, checked against the workflow's, with defaults filled in."""
+    bad = [str(name) for name in values if not isinstance(name, str) or name.startswith("_")]
     if bad:
         raise RunError(
-            f"Input names may not start with '_': {', '.join(map(str, bad))}.",
+            f"Input names may not start with '_': {', '.join(sorted(bad))}.",
             "Rename the inputs in the flow and in the call.",
             code="bad_input",
         )
+    given = ensure_json(dict(values), "The run inputs")
     unknown = sorted(set(given) - set(spec.inputs))
     if unknown:
         declared = ", ".join(spec.inputs) or "none"
@@ -188,29 +197,26 @@ def _check_inputs(spec: FlowSpec, given: Mapping[str, Any]) -> dict[str, Any]:
             "Fix the input names, or declare them under inputs: in the flow.",
             code="unknown_input",
         )
-    values: dict[str, Any] = {}
     for name, field_spec in spec.inputs.items():
-        if name in given:
-            value = given[name]
-        elif field_spec.default is not None:
-            value = field_spec.default
-        elif field_spec.required:
-            raise RunError(
-                f"Missing input '{name}' ({field_spec.kind}).",
-                f"Pass {name}=... to run(), or -i {name}=... to texo run.",
-                code="missing_input",
-            )
-        else:
+        if name not in given:
+            if field_spec.default is None and field_spec.required:
+                # run() has arguments of its own with these names.
+                own = name in {"approve", "inputs"}
+                how = f"inputs={{'{name}': ...}}" if own else f"{name}=..."
+                raise RunError(
+                    f"Missing input '{name}' ({field_spec.kind}).",
+                    f"Pass {how} to run(), or -i {name}=... to texo run.",
+                    code="missing_input",
+                )
             continue
-        found = problems(value, field_spec, name)
+        found = problems(given[name], field_spec, name)
         if found:
             raise RunError(
                 f"Input {'; '.join(found)}.",
                 "Pass a value of the declared type.",
                 code="bad_input",
             )
-        values[name] = value
-    checked: dict[str, Any] = ensure_json(values, "The run inputs")
+    checked: dict[str, Any] = with_defaults(given, object_of(dict(spec.inputs)))
     return checked
 
 
@@ -238,10 +244,12 @@ class Workflow:
 
     @property
     def name(self) -> str:
+        """The ``name:`` in the workflow file."""
         return self.spec.name
 
     @property
     def project(self) -> Project:
+        """The project the workflow belongs to."""
         return self.runtime.project
 
     def __repr__(self) -> str:
@@ -277,21 +285,35 @@ class Workflow:
                 "Use one of the two forms.",
                 code="bad_input",
             )
+        if inputs is not None and not isinstance(inputs, Mapping):
+            raise RunError(
+                f"Inputs are given by name, not as one {type(inputs).__name__}.",
+                "Write flow.run(name=value) or flow.run({'name': value}).",
+                code="bad_input",
+            )
         checked = _check_inputs(self.spec, dict(inputs) if inputs is not None else values)
         run_id = uuid.uuid4().hex
         now = time.time()
-        self.runtime.store.start(
-            RunRecord(
-                run_id=run_id,
-                flow=self.name,
-                fingerprint=self.fingerprint,
-                status="running",
-                inputs=redact_value(checked),
-                started=now,
-                updated=now,
+        with self._history_open():
+            self.runtime.store.start(
+                RunRecord(
+                    run_id=run_id,
+                    flow=self.name,
+                    fingerprint=self.fingerprint,
+                    status="running",
+                    inputs=redact_value(checked),
+                    started=now,
+                    updated=now,
+                )
             )
+            return await self._execute(run_id, checked, approve=approve or self.approve)
+
+    def _history_open(self) -> AbstractContextManager[None]:
+        """Keep the run history open for one run, if the store can (``SqliteStore.hold``)."""
+        hold: Callable[[], AbstractContextManager[None]] = getattr(
+            self.runtime.store, "hold", nullcontext
         )
-        return await self._execute(run_id, checked, approve=approve or self.approve)
+        return hold()
 
     def resume(
         self,
@@ -354,14 +376,15 @@ class Workflow:
                 f"resumed {int(STALE_AFTER_S // 60)} minutes after its last step.",
                 code="busy",
             )
-        return await self._execute(
-            run_id,
-            record.inputs,
-            approve=approve or self.approve,
-            decisions=decisions,
-            done=store.nodes(run_id),
-            spent=record.cost_usd,
-        )
+        with self._history_open():
+            return await self._execute(
+                run_id,
+                record.inputs,
+                approve=approve or self.approve,
+                decisions=decisions,
+                done=store.nodes(run_id),
+                spent=record.cost_usd,
+            )
 
     def waiting(self, run_id: str) -> list[ApprovalRequest]:
         """The approvals a paused run waits for, with their values, also from another process."""
@@ -471,11 +494,27 @@ class Workflow:
         def record(node: NodeRecord) -> None:
             store.save_node(run_id, node)
 
-        ctx.emit("run_started", resumed=bool(done))
         status: RunStatus = "completed"
         error: str | None = None
         pending: list[ApprovalRequest] = []
         outputs: dict[str, Any] = {}
+
+        def ended(status: RunStatus, error: str | None) -> RunRecord:
+            return RunRecord(
+                run_id=run_id,
+                flow=self.name,
+                fingerprint=self.fingerprint,
+                status=status,
+                inputs=redact_value(inputs),  # a resumed run sees masked secrets, by design
+                outputs=outputs if status == "completed" else None,
+                cost_usd=budget.spent,
+                error=error,
+                pending=(
+                    [{"node": p.node, "message": p.message} for p in pending] if pending else None
+                ),
+            )
+
+        ctx.emit("run_started", resumed=bool(done))
         timeout = self.spec.limits.timeout_s
         try:
             async with runtime.providers.session(), asyncio.timeout(timeout):
@@ -498,21 +537,14 @@ class Workflow:
                 "Raise limits.timeout_s in the flow, or make the work smaller.",
                 code="timeout",
             ).diagnostic.render()
-        store.update(
-            RunRecord(
-                run_id=run_id,
-                flow=self.name,
-                fingerprint=self.fingerprint,
-                status=status,
-                inputs=redact_value(inputs),  # a resumed run sees masked secrets, by design
-                outputs=outputs if status == "completed" else None,
-                cost_usd=budget.spent,
-                error=error,
-                pending=(
-                    [{"node": p.node, "message": p.message} for p in pending] if pending else None
-                ),
-            )
-        )
+        except BaseException:  # stopped from outside: the caller's timeout, Ctrl+C, a bug
+            with suppress(Exception):  # what stopped it matters more than a full disk
+                store.update(ended("failed", STOPPED))
+            ctx.emit("run_finished", status="failed", cost_usd=budget.spent)
+            raise
+        finally:
+            ctx.close()
+        store.update(ended(status, error))
         ctx.emit("run_finished", status=status, cost_usd=budget.spent)
         return RunResult(
             run_id=run_id,
@@ -546,13 +578,11 @@ class Workflow:
 
     def history(self, limit: int = 20) -> list[RunRecord]:
         """Recent runs of this workflow, newest first."""
-        return [r for r in self.runtime.store.recent(limit * 5) if r.flow == self.name][:limit]
+        return self.runtime.store.recent(limit, flow=self.name)
 
 
 def _sync(coroutine: Coroutine[Any, Any, RunResult]) -> RunResult:
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
+    if not in_event_loop():
         return asyncio.run(coroutine)
     coroutine.close()
     raise RunError(
@@ -593,6 +623,12 @@ def load(
     - ``record`` saves every model answer to a recording file (for ``texo test`` and replay:
       ``provider=Replayer(path)``). Secret values in answers are masked.
     """
+    if approve is not None and not callable(approve):
+        raise RunError(
+            "approve must be a function that is given the request and returns True or False.",
+            "Pass a function, or leave it out and answer with flow.resume(...).",
+            code="bad_approve",
+        )
     file = Path(path)
     doc = load_flow(file)
     if project is None:

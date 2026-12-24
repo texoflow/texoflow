@@ -1,4 +1,4 @@
-"""S-7: ``texo doctor`` finds a planted key without ever printing it, and checks the setup."""
+"""``texo doctor`` finds a planted key without ever printing it, and checks the setup."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import pytest
 
 from tests.cli.conftest import Texo
 from texoflow.cli.doctor import scan
-from texoflow.security.secrets import set_secret
+from texoflow.security.secrets import allow_host, set_secret
 
 FAKE_KEY = "sk-proj-Zx9TESTONLYnotarealkey0000000000"
 ENV_KEY = "sk-ant-TESTONLYinenvfile000000000000000"
@@ -125,3 +125,47 @@ def test_missing_gitignore_entry_is_noted(texo: Texo, workdir: Path) -> None:
     texo("init")
     (workdir / ".gitignore").unlink()
     assert ".texo/ (run history) is not in .gitignore" in texo("doctor").stdout
+
+
+def test_a_key_that_may_not_go_to_its_host_is_reported(texo: Texo, workdir: Path) -> None:
+    texo("init")
+    config = workdir / "texo.toml"
+    config.write_text(
+        config.read_text(encoding="utf-8")
+        + '\n[providers.gate]\nkind = "openai_compat"\nbase_url = "https://gateway.test/v1"\n'
+        'api_key = "secret:gate"\n',
+        encoding="utf-8",
+    )
+    set_secret("gate", "abcdefgh12345678")
+    result = texo("doctor")
+    assert result.exit_code == 1
+    assert "texo secrets allow gate gateway.test" in result.stdout.replace("\n", " ")
+    allow_host("gate", "gateway.test")
+    assert texo("doctor").exit_code == 0
+
+
+def test_keys_in_the_environment_count_where_they_are_allowed(
+    texo: Texo, workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    texo("init")
+    config = workdir / "texo.toml"
+    config.write_text(
+        config.read_text(encoding="utf-8")
+        + '\n[providers.a]\nkind = "anthropic"\napi_key = "secret:mine"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("TEXO_SECRET_MINE", "abcdefgh12345678")
+    assert texo("doctor").exit_code == 1  # not read unless the switch is on
+    monkeypatch.setenv("TEXO_ALLOW_ENV_SECRETS", "1")
+    result = texo("doctor")
+    assert result.exit_code == 0
+    assert "is in the environment" in result.stdout
+    assert "abcdefgh12345678" not in result.stdout
+
+
+def test_a_key_in_a_file_name_is_not_printed(texo: Texo, workdir: Path) -> None:
+    texo("init")
+    (workdir / f"{FAKE_KEY}.txt").write_text(FAKE_KEY, encoding="utf-8")
+    result = texo("doctor")
+    assert result.exit_code == 1
+    assert FAKE_KEY not in result.stdout.replace("\n", "")

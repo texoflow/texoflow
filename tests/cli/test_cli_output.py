@@ -1,4 +1,4 @@
-"""C-2: the SPEC palette through Rich on a terminal; plain text with NO_COLOR or when piped."""
+"""The Texo Flow palette through Rich on a terminal; plain text with NO_COLOR or when piped."""
 
 from __future__ import annotations
 

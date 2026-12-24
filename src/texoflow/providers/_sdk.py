@@ -10,7 +10,6 @@ from typing import Any
 from texoflow.providers.base import ProviderError
 
 RETRYABLE_STATUS = frozenset({408, 409, 425, 429, 500, 502, 503, 504, 529})
-DEFAULT_MAX_TOKENS = 4096
 DEFAULT_URLS = {
     "openai_compat": "https://api.openai.com/v1",
     "anthropic": "https://api.anthropic.com",
@@ -77,7 +76,7 @@ def refuse_env_headers(variable: str, provider: str) -> None:
 def missing_extra(kind: str, extra: str, package: str) -> ProviderError:
     return ProviderError(
         f"Provider kind '{kind}' needs the '{package}' package, which is not installed.",
-        f"Install it with: pip install 'texoflow[{extra}]'",
+        f'Install it with: pip install "texoflow[{extra}]"',
     )
 
 
@@ -136,7 +135,7 @@ def provider_error(exc: Exception, provider: str, *, local: bool = False) -> Pro
             "Check that the model server on this computer is running (for Ollama: start the "
             "Ollama app or run 'ollama serve') and that base_url in texo.toml matches it."
             if local and connection
-            else "Try again later; the node's retry setting does this automatically."
+            else "Try again later, or give the step a retry setting."
         )
         return ProviderError(f"{provider} {what}.", fix, retryable=True)
     detail = f" ({status})" if status else ""

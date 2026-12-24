@@ -15,9 +15,8 @@ def plan_for(project: Project, name: str) -> Plan:
 def test_support_triage_plan(project: Project) -> None:
     plan = plan_for(project, "support_triage")
     assert plan.order == ("classify", "route", "approve")
-    assert plan.roots == ("classify",)
     assert plan.nodes["route"].preds == ("classify",)
-    assert plan.nodes["classify"].succs == ("route",)
+    assert plan.nodes["classify"].preds == ()
     assert plan.nodes["classify"].model == ModelRef("openai", "gpt-4.1-mini", alias="fast")
     assert plan.nodes["route"].model == ModelRef("openai", "gpt-4.1-mini", alias="fast")
     assert plan.outputs == {"reply": "$approve.value"}
@@ -33,7 +32,7 @@ def test_parallel_branches_share_a_level(project: Project) -> None:
     assert plan.order[0] == "fan_out"
     assert plan.order[-1] == "combine"
     assert set(plan.order[1:4]) == {"legal", "finance", "privacy"}
-    assert plan.nodes["combine"].preds == ("finance", "legal", "privacy")
+    assert plan.nodes["combine"].preds == ("legal", "finance", "privacy")  # edge order
     merged = plan.nodes["combine"].output_type
     assert merged is not None
     assert set(merged.properties or {}) == {"finance", "legal", "privacy"}
@@ -64,7 +63,7 @@ def test_map_branch_transform_and_output_nodes(project: Project) -> None:
     assert summarise.output_type is not None
     assert summarise.output_type.kind == "array"
     assert [e.source for e in plan.nodes["triage"].exprs] == ["$inputs.urgent == true"]
-    assert set(plan.nodes["triage"].succs) == {"approve", "digest"}
+    assert {n for n, node in plan.nodes.items() if "triage" in node.preds} == {"approve", "digest"}
     assert plan.outputs == {"summary": "$digest.text"}
     assert plan.secrets == frozenset({"openai", "hooks"})
     assert plan.nodes["search"].output_type is not None

@@ -25,6 +25,8 @@ class ToolSpec:
 
 @dataclass(frozen=True)
 class ToolCall:
+    """The model asks to run a tool. ``id`` ties the tool's result to this request."""
+
     id: str
     name: str
     arguments: dict[str, Any] = field(default_factory=dict)
@@ -34,6 +36,8 @@ class ToolCall:
 
 @dataclass(frozen=True)
 class Message:
+    """One turn of a conversation. A ``tool`` message answers the call ``tool_call_id``."""
+
     role: Role
     content: str = ""
     tool_calls: tuple[ToolCall, ...] = ()
@@ -43,6 +47,8 @@ class Message:
 
 @dataclass(frozen=True)
 class ChatRequest:
+    """Everything a model is asked in one call."""
+
     model: str
     messages: tuple[Message, ...]
     tools: tuple[ToolSpec, ...] = ()
@@ -50,16 +56,21 @@ class ChatRequest:
     """JSON Schema the reply must follow (structured output), if any."""
     temperature: float = 0.0
     max_tokens: int | None = None
+    """The longest answer to pay for; None leaves it to the adapter or the provider."""
 
 
 @dataclass(frozen=True)
 class Usage:
+    """What a call used. Zero for both means that the provider did not say."""
+
     input_tokens: int = 0
     output_tokens: int = 0
 
 
 @dataclass(frozen=True)
 class ChatResponse:
+    """A model's answer: text, or tools it wants to use first."""
+
     text: str = ""
     tool_calls: tuple[ToolCall, ...] = ()
     usage: Usage = Usage()
@@ -72,7 +83,12 @@ class ChatResponse:
 class Provider(Protocol):
     """Anything that can answer a chat request."""
 
-    async def complete(self, request: ChatRequest) -> ChatResponse: ...
+    async def complete(self, request: ChatRequest) -> ChatResponse:
+        """Answer ``request``, or raise ``ProviderError``. Called side by side for parallel steps.
+
+        Leave retries and budgets to the runtime, and never put a key into an error.
+        """
+        ...
 
 
 class ProviderError(RunError):

@@ -1,4 +1,4 @@
-"""T-2: the offline wizard recommends a pattern and a template that exists, from rules alone."""
+"""The offline wizard recommends a pattern and a template that exists, from rules alone."""
 
 from __future__ import annotations
 

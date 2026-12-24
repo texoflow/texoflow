@@ -1,4 +1,4 @@
-"""Canvas editing (PLAN E-3): drag steps in, remove with the keyboard, override an agent's task."""
+"""Canvas editing: drag steps in, remove with the keyboard, override an agent's task."""
 
 from __future__ import annotations
 

@@ -15,8 +15,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -28,9 +29,28 @@ from texoflow.runtime.checkpoints import NodeRecord
 from texoflow.runtime.context import ApprovalRequest, RunContext
 from texoflow.runtime.values import Scope, ensure_json
 from texoflow.security.redact import redact, redact_value
-from texoflow.spec.nodes import BranchNode, HumanApprovalNode
+from texoflow.spec.nodes import BranchNode, HumanApprovalNode, ToolNode
 
 Recorder = Callable[[NodeRecord], None]
+TOOL_END_WAIT_S = 30.0
+"""How long a failing run waits for tool steps whose thread is still at work."""
+
+
+@dataclass
+class Effort:
+    """What a step has taken so far. Kept apart from its result, so a failure has it too."""
+
+    started: float = field(default_factory=time.perf_counter)
+    attempts: int = 0
+    budget: Budget | None = None
+
+    @property
+    def cost_usd(self) -> float:
+        return self.budget.spent if self.budget is not None else 0.0
+
+    @property
+    def duration_s(self) -> float:
+        return time.perf_counter() - self.started
 
 
 @dataclass
@@ -75,25 +95,45 @@ def _convert(error: Exception, node: str) -> RunError:
     )
 
 
+def _tool_at_work(error: RunError) -> bool:
+    """A timeout that left a tool working in its thread: nothing may start the step again, not
+    even with the fallback model, or the tool would run twice."""
+    return error.diagnostic.code == "timeout" and not error.retryable
+
+
+def _steps_in(pn: PlanNode) -> Iterator[str]:
+    """The step and every step inside it (a loop's or a map's)."""
+    yield pn.id
+    for inner in pn.body.nodes.values() if pn.body is not None else ():
+        yield from _steps_in(inner)
+
+
 class Executor:
     """Runs plans. One executor can run many plans and nested graphs."""
 
     async def run_node(self, ctx: RunContext, pn: PlanNode, scope: Scope, budget: Budget) -> Any:
         return (await self.attempt(ctx, pn, scope, budget)).output
 
-    async def attempt(self, ctx: RunContext, pn: PlanNode, scope: Scope, parent: Budget) -> Outcome:
+    async def attempt(
+        self,
+        ctx: RunContext,
+        pn: PlanNode,
+        scope: Scope,
+        parent: Budget,
+        effort: Effort | None = None,
+    ) -> Outcome:
         """Run one node with its retries, timeout and fallback model."""
+        effort = effort or Effort()
         spec = pn.spec
         attempts = spec.retry.attempts if spec.retry else 1
         backoff = spec.retry.backoff_s if spec.retry else 0.0
         models = [pn.model, *([pn.fallback] if pn.fallback is not None else [])]
         budget = parent.child(None, f"node '{pn.id}'", "")
-        started = time.perf_counter()
-        count = 0
+        effort.budget = budget
         error: RunError | None = None
         for index, model in enumerate(models):
             for attempt in range(attempts):
-                count += 1
+                effort.attempts += 1
                 call = NodeCall(ctx, pn, scope, budget, model, self)
                 try:
                     output = await self._once(call)
@@ -107,19 +147,25 @@ class Executor:
                         meta["fallback_model"] = model.alias or model.model if model else None
                     return Outcome(
                         output=output,
-                        attempts=count,
+                        attempts=effort.attempts,
                         cost_usd=budget.spent,
-                        duration_s=time.perf_counter() - started,
+                        duration_s=effort.duration_s,
                         meta=meta,
                     )
-                if isinstance(error, BudgetError | PermissionDenied):
+                if isinstance(error, BudgetError | PermissionDenied) or _tool_at_work(error):
                     raise error
                 if not error.retryable or attempt == attempts - 1:
                     break
-                ctx.emit("node_retry", pn.id, attempt=count, error=error.message)
+                ctx.emit("node_retry", pn.id, attempt=effort.attempts, error=error.message)
                 await asyncio.sleep(backoff * (2**attempt))
             if index + 1 < len(models) and error is not None:
-                ctx.emit("node_retry", pn.id, attempt=count, error=error.message, fallback=True)
+                ctx.emit(
+                    "node_retry",
+                    pn.id,
+                    attempt=effort.attempts,
+                    error=error.message,
+                    fallback=True,
+                )
         if error is None:  # pragma: no cover - the loop above runs at least once
             raise RunError(
                 "The step did not run.",
@@ -139,7 +185,7 @@ class Executor:
                 async with asyncio.timeout(timeout):
                     output = await handler(call)
             except TimeoutError:
-                in_thread = call.id in call.ctx.threads_started
+                in_thread = not call.ctx.threads_started.isdisjoint(_steps_in(call.pn))
                 raise RunError(
                     f"Node '{call.id}' took longer than {timeout:g} s.",
                     "Raise timeout_s on the node, or make its work smaller."
@@ -181,6 +227,11 @@ class Executor:
         return await _Scheduler(self, ctx, plan, scope, budget, record).run(done or {})
 
 
+def _failed(task: asyncio.Task[Outcome]) -> bool:
+    """Whether a finished step has no result (an approval that waits or says no counts too)."""
+    return task.cancelled() or task.exception() is not None
+
+
 class _Scheduler:
     """One pass over one graph: starts nodes as soon as they can run, records each result."""
 
@@ -201,6 +252,7 @@ class _Scheduler:
         self._record = record
         self.status: dict[str, str] = {}
         self.running: dict[asyncio.Task[Outcome], str] = {}
+        self.efforts: dict[str, Effort] = {}
         self.outcome = GraphOutcome(results=scope.results)
 
     def record(self, node: NodeRecord) -> None:
@@ -225,16 +277,44 @@ class _Scheduler:
             self.schedule()
             while self.running:
                 finished, _ = await asyncio.wait(self.running, return_when=asyncio.FIRST_COMPLETED)
-                for task in finished:
+                # Results before failures: a failure ends the run, and what other steps did must
+                # be saved by then, or resuming would do (and pay for) it again.
+                for task in sorted(finished, key=_failed):
                     if self.settle(task, self.running.pop(task)):
                         return self.outcome
                 self.schedule()
+        except RunError:
+            await self.let_tools_end()
+            raise
         finally:
-            for task in self.running:
-                task.cancel()
-            if self.running:
-                await asyncio.gather(*self.running, return_exceptions=True)
+            await self.wind_down()
         return self.outcome
+
+    async def let_tools_end(self) -> None:
+        """Give tool steps that work in a thread time to end, so that their result is saved.
+
+        The thread cannot be stopped. Without its result the step would run again on resume.
+        """
+        at_work = [
+            task
+            for task, node_id in self.running.items()
+            if isinstance(self.plan.nodes[node_id].spec, ToolNode)
+            and node_id in self.ctx.threads_started
+        ]
+        if at_work and self._record is not None:
+            await asyncio.wait(at_work, timeout=TOOL_END_WAIT_S)
+
+    async def wind_down(self) -> None:
+        """Stop what still runs, and save the steps that ended in the meantime."""
+        for task in self.running:
+            task.cancel()
+        if self.running:
+            await asyncio.gather(*self.running, return_exceptions=True)
+        for task, node_id in self.running.items():
+            if not _failed(task):
+                with contextlib.suppress(RunError):  # the run has its error already
+                    self.settle(task, node_id)
+        self.running.clear()
 
     def was_rejected(self, node_id: str) -> bool:
         """Whether a saved approval step was answered with anything but yes, and ends the run."""
@@ -282,8 +362,28 @@ class _Scheduler:
 
     def start(self, node_id: str) -> None:
         self.ctx.emit("node_started", node_id)
-        work = self.executor.attempt(self.ctx, self.plan.nodes[node_id], self.scope, self.budget)
+        effort = self.efforts[node_id] = Effort()
+        work = self.executor.attempt(
+            self.ctx, self.plan.nodes[node_id], self.scope, self.budget, effort
+        )
         self.running[asyncio.create_task(work, name=node_id)] = node_id
+
+    def fail(self, node_id: str, error: RunError) -> None:
+        """Record a step that failed, with what it took all the same."""
+        effort = self.efforts[node_id]
+        self.record(
+            NodeRecord(
+                node_id=node_id,
+                status="failed",
+                error=str(error),
+                cost_usd=effort.cost_usd,
+                attempts=effort.attempts,
+                duration_s=effort.duration_s,
+            )
+        )
+        if isinstance(error, PermissionDenied):
+            self.ctx.emit("permission_denied", node_id, message=error.message)
+        self.ctx.emit("node_failed", node_id, error=error.message)
 
     def settle(self, task: asyncio.Task[Outcome], node_id: str) -> bool:
         """Record a finished task. True when the run must stop here (an approval rejected)."""
@@ -314,11 +414,19 @@ class _Scheduler:
             self.ctx.emit("node_finished", node_id, approved=False)
             self.outcome.rejected = node_id
             return True
+        except asyncio.CancelledError:
+            # Stopping a run cancels the wait for this task, never this result: only the step's
+            # own code (an async tool) can have raised it.
+            error = RunError(
+                f"Node '{node_id}' cancelled itself.",
+                "Check its tool: an asyncio.CancelledError left the tool function.",
+                node=node_id,
+                code="cancelled",
+            )
+            self.fail(node_id, error)
+            raise error from None
         except RunError as error:
-            self.record(NodeRecord(node_id=node_id, status="failed", error=str(error)))
-            if isinstance(error, PermissionDenied):
-                self.ctx.emit("permission_denied", node_id, message=error.message)
-            self.ctx.emit("node_failed", node_id, error=error.message)
+            self.fail(node_id, error)
             raise
         self.status[node_id] = "completed"
         self.scope.results[node_id] = result.output

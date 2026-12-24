@@ -1,4 +1,4 @@
-"""C-1 and S-4: ``texo lint`` reports every problem, and fails closed on the trifecta."""
+"""``texo lint`` reports every problem, and fails closed on the trifecta."""
 
 from __future__ import annotations
 

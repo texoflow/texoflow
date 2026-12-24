@@ -1,4 +1,4 @@
-"""The ``*.agent.yaml`` format: a named, reusable worker (SPEC "Agents")."""
+"""The ``*.agent.yaml`` format: a named, reusable worker."""
 
 from __future__ import annotations
 

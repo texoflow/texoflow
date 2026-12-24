@@ -6,9 +6,11 @@ import inspect
 from typing import Any, cast
 
 from texoflow.compile.expr import evaluate_condition
+from texoflow.errors import RunError
 from texoflow.nodes.base import ApprovalPending, NodeCall, Rejected
 from texoflow.runtime.context import ApprovalRequest, Decision, render, template_variables
 from texoflow.runtime.values import ExprScope, resolve
+from texoflow.security.redact import redact
 from texoflow.spec.nodes import (
     BranchNode,
     HumanApprovalNode,
@@ -20,6 +22,7 @@ from texoflow.spec.nodes import (
 
 
 async def run_branch(call: NodeCall) -> Any:
+    """The first case whose condition holds decides the next step; else the default."""
     spec = cast(BranchNode, call.pn.spec)
     names = ExprScope(call.scope)
     for case, expr in zip(spec.cases, call.pn.exprs, strict=True):
@@ -29,26 +32,38 @@ async def run_branch(call: NodeCall) -> Any:
 
 
 async def run_merge(call: NodeCall) -> Any:
+    """Join the outputs of the steps before this one, leaving out those that did not run."""
     spec = cast(MergeNode, call.pn.spec)
-    finished = [p for p in call.pn.preds if p not in call.scope.skipped]
+    results = call.scope.results
+    finished = [
+        p
+        for p in call.pn.preds
+        if p not in call.scope.skipped
+        # A branch that chose another step did not lead here.
+        and (p not in call.pn.branches or results[p]["goto"] == call.id)
+    ]
     if spec.mode == "list":
-        return [call.scope.results[p] for p in finished]
-    return {p: call.scope.results[p] for p in finished}
+        return [results[p] for p in finished]
+    return {p: results[p] for p in sorted(finished)}
 
 
 async def run_parallel(call: NodeCall) -> Any:
+    """Pass the input on: the edges leaving this step start its branches together."""
     return resolve(cast(ParallelNode, call.pn.spec).input, call.scope)
 
 
 async def run_input(call: NodeCall) -> Any:
+    """The inputs of the workflow."""
     return dict(call.scope.inputs)
 
 
 async def run_output(call: NodeCall) -> Any:
+    """The values this step sets as outputs."""
     return resolve(dict(cast(OutputNode, call.pn.spec).values), call.scope)
 
 
 async def run_transform(call: NodeCall) -> Any:
+    """Fill in a template, or build an object from other steps' values."""
     spec = cast(TransformNode, call.pn.spec)
     value = resolve(spec.input, call.scope)
     if spec.template is not None:
@@ -58,6 +73,7 @@ async def run_transform(call: NodeCall) -> Any:
 
 
 async def run_approval(call: NodeCall) -> Any:
+    """Take a person's decision on the value, or pause the run until there is one."""
     spec = cast(HumanApprovalNode, call.pn.spec)
     value = resolve(spec.input, call.scope)
     ctx = call.ctx
@@ -66,9 +82,17 @@ async def run_approval(call: NodeCall) -> Any:
         request = ApprovalRequest(
             run_id=ctx.run_id, node=call.id, message=_message(spec, call.id), value=value
         )
-        answer = ctx.approve(request)
-        if inspect.isawaitable(answer):
-            answer = await answer
+        try:
+            answer = ctx.approve(request)
+            if inspect.isawaitable(answer):
+                answer = await answer
+        except Exception as exc:
+            raise RunError(
+                f"The approve callback failed: {type(exc).__name__}: {redact(str(exc))[:300]}",
+                "Fix the function passed as approve=. Nothing was approved; resume the run after.",
+                node=call.id,
+                code="approve_failed",
+            ) from exc
         decision = answer if isinstance(answer, Decision) else Decision(approved=answer is True)
     if decision is None:
         raise ApprovalPending(

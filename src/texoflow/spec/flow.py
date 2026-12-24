@@ -1,4 +1,4 @@
-"""The ``*.flow.yaml`` format (SPEC "Technical specification")."""
+"""The ``*.flow.yaml`` format."""
 
 from __future__ import annotations
 

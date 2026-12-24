@@ -40,6 +40,7 @@ from texoflow.security.permissions import (
     is_provider_key,
 )
 from texoflow.security.redact import redact_value
+from texoflow.spec.common import names_text_file
 from texoflow.spec.yamlio import AGENT_SUFFIX, FLOW_SUFFIX, load_agent, load_flow
 
 if TYPE_CHECKING:
@@ -53,7 +54,6 @@ MAX_FOLDER_BYTES = 400_000
 MAX_FOLDER_ENTRIES = 10_000
 """Files and folders ``read_folder`` looks at: it runs in a thread that cannot be stopped."""
 TEXT_SUFFIXES = (".md", ".txt")
-CONTEXT_PARAMETER = "texo"
 
 
 class ToolContext:
@@ -124,7 +124,7 @@ class ToolContext:
         text = got.body.decode(got.encoding, errors="replace")
         result: dict[str, Any] = {"status": got.status, "headers": got.headers, "text": text}
         if "json" in got.headers.get("content-type", ""):
-            with contextlib.suppress(json.JSONDecodeError, RecursionError):
+            with contextlib.suppress(ValueError, RecursionError):
                 result["json"] = json.loads(text)
         plain = ensure_json(result, f"The response to tool '{self.tool}'", outside=True)
         masked: dict[str, Any] = redact_value(plain)  # a server may send back the key it got
@@ -153,7 +153,27 @@ class ToolContext:
                 "Use 'await texo.fetch(...)' in async tools.",
                 node=self.node,
             )
-        return asyncio.run_coroutine_threadsafe(work, self._loop).result()
+        try:
+            future = asyncio.run_coroutine_threadsafe(work, self._loop)
+        except RuntimeError:  # the loop is closed
+            work.close()
+            raise self._run_ended() from None
+        while True:
+            try:
+                return future.result(timeout=1)
+            except TimeoutError:
+                if future.done():
+                    raise
+                if self._loop.is_closed():  # nobody will ever answer: do not wait forever
+                    work.close()
+                    raise self._run_ended() from None
+
+    def _run_ended(self) -> RunError:
+        return RunError(
+            f"Tool '{self.tool}' asked for a web page after its run had ended.",
+            "Raise the timeout of the step or the workflow, or make the tool faster.",
+            node=self.node,
+        )
 
     # ---------------------------------------------------------------- files
 
@@ -301,9 +321,8 @@ def _prompts_named_in(path: Path, _changed: int, _size: int) -> frozenset[str]:
             waiting += item.values()
             for key in ("prompt", "system", "instructions"):
                 text = item.get(key)
-                text = text.strip() if isinstance(text, str) else ""
-                if text.endswith(TEXT_SUFFIXES) and "\n" not in text and len(text) < 256:
-                    names.add(text)
+                if isinstance(text, str) and names_text_file(text):
+                    names.add(text.strip())
         elif isinstance(item, list):
             waiting += item
     return frozenset(names)

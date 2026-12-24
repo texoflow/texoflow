@@ -19,7 +19,9 @@ class PlanNode:
     id: str
     spec: Node
     preds: tuple[str, ...] = ()
-    succs: tuple[str, ...] = ()
+    """The steps before this one, in edge order."""
+    branches: frozenset[str] = frozenset()
+    """Those of ``preds`` that are branches: they may have chosen another step."""
     output_type: FieldSpec | None = None
     """None means the type is not known in advance (``any``)."""
     agent: AgentBody | None = None
@@ -48,7 +50,3 @@ class Plan:
     """Flow output name → the value (usually a reference) that fills it."""
     secrets: frozenset[str] = frozenset()
     """Every secret the flow may use; all are declared in ``permissions.secrets``."""
-
-    @property
-    def roots(self) -> tuple[str, ...]:
-        return tuple(n for n in self.order if not self.nodes[n].preds)

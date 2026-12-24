@@ -1,4 +1,4 @@
-"""The full list of routes. Adding one means deciding that it is safe (PLAN U-7)."""
+"""The full list of routes. Adding one means deciding that it is safe."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""The determinism score shown in the editor (PLAN E-8)."""
+"""The determinism score shown in the editor."""
 
 from __future__ import annotations
 

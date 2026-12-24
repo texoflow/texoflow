@@ -35,7 +35,7 @@ class Diagnostic:
             object.__setattr__(self, "node", redact(self.node))
 
     def render(self) -> str:
-        """Plain-text form: ``file:line: [node] message`` then ``Fix: ...``."""
+        """As plain text: ``file:line: error: node 'x': message``, then ``Fix: ...``."""
         where = ""
         if self.file is not None:
             where = f"{self.file.as_posix()}"

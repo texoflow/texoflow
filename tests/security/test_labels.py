@@ -1,4 +1,4 @@
-"""Phase 9 security review: untrusted and private labels must not get lost on the way."""
+"""Untrusted and private labels must not get lost on the way."""
 
 from __future__ import annotations
 

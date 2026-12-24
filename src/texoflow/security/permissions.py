@@ -88,6 +88,7 @@ class Grant:
 
     @classmethod
     def of(cls, permissions: Permissions, label: str = "flow") -> Grant:
+        """A grant with one layer."""
         return cls((permissions,), (label,))
 
     def narrow(self, permissions: Permissions, label: str) -> Grant:
@@ -96,6 +97,7 @@ class Grant:
 
     @property
     def private_network(self) -> bool:
+        """Whether every layer allows addresses on this computer and in the local network."""
         return bool(self.layers) and all(layer.private_network for layer in self.layers)
 
     def hosts(self) -> tuple[str, ...]:
@@ -103,12 +105,11 @@ class Grant:
         return tuple(self.layers[0].network) if self.layers else ()
 
     def allows_host(self, host: str) -> bool:
+        """Whether every layer lists ``host``."""
         return bool(self.layers) and all(host_allowed(host, layer.network) for layer in self.layers)
 
-    def allows_secret(self, name: str) -> bool:
-        return bool(self.layers) and all(name in layer.secrets for layer in self.layers)
-
     def allows_file(self, relative: str, mode: FileMode) -> bool:
+        """Whether every layer lists this path of the project. What may be written may be read."""
         if not self.layers:
             return False
         return all(
@@ -125,6 +126,7 @@ class Grant:
         return "flow"
 
     def check_host(self, host: str, *, node: str | None, what: str) -> None:
+        """Raise ``PermissionDenied``, naming the layer that refuses, unless all allow ``host``."""
         for layer, label in zip(self.layers, self.labels, strict=True):
             if not host_allowed(host, layer.network):
                 denied(
@@ -140,6 +142,7 @@ class Grant:
             )
 
     def check_secret(self, name: str, *, node: str | None) -> None:
+        """Raise ``PermissionDenied`` unless every layer declares this secret."""
         if not self.layers:
             denied(
                 f"Secret '{name}' is not declared.",
@@ -217,9 +220,15 @@ class Grant:
 
 
 _SECRET_NAMES = frozenset(
-    {".git", ".texo", ".ssh", ".aws", ".gnupg", ".npmrc", ".pypirc", ".netrc", ".git-credentials"}
-)
-_SECRET_SUFFIXES = (".env", ".pem", ".key", ".p12", ".pfx", ".jks", ".keystore")
+    {
+        ".git", ".texo", ".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker",
+        ".npmrc", ".pypirc", ".netrc", "_netrc", ".git-credentials", ".pgpass", ".vault-token",
+    }
+)  # fmt: skip
+_SECRET_PREFIXES = (".env", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")
+_SECRET_SUFFIXES = (
+    ".env", ".pem", ".key", ".ppk", ".p12", ".pfx", ".pkcs12", ".jks", ".keystore", ".gpg", ".kdbx",
+)  # fmt: skip
 
 # Files a flow may never write, whatever its permissions say: code and settings that run
 # later (a tool module, texo.toml, an agent file, CI) would turn a write into code execution,
@@ -287,7 +296,7 @@ def _blocked_part(part: str) -> bool:
     name = _windows_name(part)
     return (
         name in _SECRET_NAMES
-        or name.startswith((".env", "id_rsa", "id_ed25519", "id_ecdsa"))
+        or name.startswith(_SECRET_PREFIXES)
         or name.endswith(_SECRET_SUFFIXES)
     )
 

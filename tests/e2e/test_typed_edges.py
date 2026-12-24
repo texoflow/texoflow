@@ -1,4 +1,4 @@
-"""Typed edges (PLAN E-6): the editor refuses a join that `run()` would refuse, and says why."""
+"""Typed edges: the editor refuses a join that `run()` would refuse, and says why."""
 
 from __future__ import annotations
 

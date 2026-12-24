@@ -1,4 +1,4 @@
-"""C-1: ``texo test`` runs *.test.yaml cases against recordings."""
+"""``texo test`` runs *.test.yaml cases against recordings."""
 
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ def test_recording_must_be_a_plain_file_name() -> None:
 
 
 def test_tests_send_no_real_requests() -> None:
-    # Phase 5 review M7: a test replays answers and never reaches the network.
+    # A test replays answers and never reaches the network.
     import httpx
 
     from texoflow.cli.commands import _no_network

@@ -1,4 +1,4 @@
-"""Flows, agents, layouts and templates over the JSON API (PLAN U-6)."""
+"""Flows, agents, layouts and templates over the JSON API."""
 
 from __future__ import annotations
 

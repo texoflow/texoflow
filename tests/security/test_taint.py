@@ -1,4 +1,4 @@
-"""S-5: untrusted content is tagged for the model, and the tag follows data along edges."""
+"""Untrusted content is tagged for the model, and the tag follows data along edges."""
 
 from __future__ import annotations
 

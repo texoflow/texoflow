@@ -1,4 +1,4 @@
-"""The agent library (PLAN E-2): search, edit, draft from a description, try, one-off agents."""
+"""The agent library: search, edit, draft from a description, try, one-off agents."""
 
 from __future__ import annotations
 

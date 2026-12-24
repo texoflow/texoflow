@@ -1,4 +1,4 @@
-"""S-3: requests never reach private, local or metadata addresses, even through DNS tricks."""
+"""Requests never reach private, local or metadata addresses, even through DNS tricks."""
 
 from __future__ import annotations
 
@@ -55,6 +55,7 @@ async def get(url: str, g: Grant, *addresses: str, **options: object) -> object:
         "192.168.1.1",
         "100.64.0.1",  # carrier-grade NAT
         "::1",
+        "fec0::1",  # site-local, no longer used
         "fe80::1",
         "fc00::1",
         "::ffff:127.0.0.1",  # IPv4-mapped loopback

@@ -1,4 +1,4 @@
-"""Node types for ``*.flow.yaml`` (SPEC "Node types in v0.1").
+"""Node types for ``*.flow.yaml``.
 
 Each node is one model, discriminated on ``type``. Value references (``$inputs.x``,
 ``$node.field``) are validated for shape here and resolved by the compiler.

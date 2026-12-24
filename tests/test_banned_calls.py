@@ -1,4 +1,4 @@
-"""Guardrail: dangerous calls must never appear in the package source (PLAN.md Q-1)."""
+"""Guardrail: dangerous calls must never appear in the package source."""
 
 from __future__ import annotations
 

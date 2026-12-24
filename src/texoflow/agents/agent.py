@@ -26,12 +26,22 @@ from texoflow.errors import RunError
 from texoflow.project import CONFIG_NAME, Project
 from texoflow.providers.base import Provider
 from texoflow.runtime.budget import Budget, daily, day_start, tightest
-from texoflow.runtime.context import Providers, RunContext, Runtime, ToolFunction, Tools
+from texoflow.runtime.context import (
+    Providers,
+    RunContext,
+    Runtime,
+    ToolFunction,
+    Tools,
+    in_event_loop,
+)
+from texoflow.runtime.schema import problems, with_defaults
+from texoflow.runtime.values import ensure_json
 from texoflow.security.permissions import Grant
 from texoflow.security.redact import redact_value
 from texoflow.security.secrets import Secrets, SecretSource, source_from
 from texoflow.spec.agent import AgentBody, AgentSpec
-from texoflow.spec.fields import field_labels
+from texoflow.spec.common import check_identifier
+from texoflow.spec.fields import FieldSpec, field_labels, object_of
 from texoflow.spec.yamlio import AGENT_SUFFIX, Document, load_agent, new_document, validate
 
 if TYPE_CHECKING:
@@ -113,7 +123,10 @@ class Agent:
         doc = load_agent(file)
         spec = doc.model
         agent = cls.__new__(cls)
-        agent.body = AgentBody.model_validate(spec.model_dump(exclude={"version", "id"}))
+        agent.body = AgentBody.model_validate(
+            # Only what the file says: save() must not write out every default.
+            spec.model_dump(exclude={"version", "id"}, exclude_unset=True)
+        )
         agent.project = project or _project_for(file.resolve())
         agent.provider = provider
         agent.providers = providers
@@ -130,7 +143,11 @@ class Agent:
         return f"Agent(name={self.body.name!r}, model={self.body.model!r})"
 
     def save(self, path: str | Path | None = None) -> Path:
-        """Save as ``agents/<id>.agent.yaml``; comments in an existing file are kept."""
+        """Save as ``agents/<id>.agent.yaml``.
+
+        A file that is there already gets this agent's settings in place of its own; its comments
+        stay.
+        """
         if path is None:
             if self._doc is None:
                 raise RunError(
@@ -148,10 +165,17 @@ class Agent:
                 code="bad_path",
             )
         agent_id = target.name.removesuffix(AGENT_SUFFIX)
+        try:
+            check_identifier(agent_id, "agent id")
+        except ValueError as exc:
+            raise RunError(str(exc), "Rename the file.", code="bad_path") from None
         spec = AgentSpec.model_validate(
             {"version": 1, "id": agent_id, **self.body.model_dump(exclude_unset=True)}
         )
         if self._doc is not None and self._doc.path.resolve() == target.resolve():
+            self._doc.model = spec
+        elif target.exists():
+            self._doc = load_agent(target)
             self._doc.model = spec
         else:
             self._doc = new_document(spec, target)
@@ -174,9 +198,7 @@ class Agent:
 
     def run(self, input: Any = None, /, **fields: Any) -> AgentResult:  # noqa: A002 - reads well
         """Run the agent once: ``run("text")`` or ``run(question="...")``."""
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
+        if not in_event_loop():
             return asyncio.run(self.arun(input, **fields))
         raise RunError(
             "Agent.run() cannot be called from async code.",
@@ -193,6 +215,8 @@ class Agent:
                 code="bad_input",
             )
         value = fields if fields else input
+        if self.body.input_schema is not None and isinstance(value, Mapping):
+            value = _checked_input(self.name, self.body.input_schema, value)
         project = self.project or _project_for(Path.cwd())
         source = source_from(self.secrets, project.root)
         runtime = Runtime(
@@ -233,12 +257,30 @@ class Agent:
                     untrusted_input=bool(field_labels(self.body.input_schema).untrusted),
                 )
         finally:
+            ctx.close()
             if store is not None:
                 store.save_spend(run_id, budget.spent)
         # Like RunResult: what leaves the runtime has secret values masked.
         result.output = redact_value(result.output)
         result.tool_calls = redact_value(result.tool_calls)
         return result
+
+
+def _checked_input(
+    name: str, fields: Mapping[str, FieldSpec], value: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The agent's input, checked against its input_schema, with defaults filled in."""
+    expected = object_of(dict(fields))
+    plain = ensure_json(value, f"The input of agent '{name}'")
+    found = problems(plain, expected)
+    if found:
+        raise RunError(
+            f"The input of agent '{name}' does not match its input_schema: {'; '.join(found)}.",
+            f"Pass the fields it declares: {', '.join(fields)}.",
+            code="bad_input",
+        )
+    checked: dict[str, Any] = with_defaults(plain, expected)
+    return checked
 
 
 def _ledger(project: Project, run_id: str, name: str) -> SqliteStore:

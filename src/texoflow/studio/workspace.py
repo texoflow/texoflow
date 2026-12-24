@@ -6,10 +6,12 @@ found by comparing names with the folder listing, so a request can never point a
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import threading
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +41,7 @@ from texoflow.spec.yamlio import (
     parse_yaml,
     read_text,
     save_layout,
+    to_plain,
     validate,
 )
 
@@ -197,6 +200,9 @@ class Workspace:
         path = self._layout_path(self.flow_path(name))
         layout = validate(Layout, dict(data), path)
         with self._writing:
+            if "viewport" not in data:  # what the page does not send stays as it is in the file
+                with contextlib.suppress(SpecError):
+                    layout.viewport = load_layout(path).viewport
             save_layout(layout, path)
         return layout.model_dump(mode="json")
 
@@ -304,8 +310,9 @@ class Workspace:
                         "Reload it to see the new version, then make your change again.",
                         code="changed_on_disk",
                     )
-                model = validate(kind.model, dict(data), path)
-                doc = Document(path, model, parse_yaml(read_text(path), path))
+                tree = parse_yaml(read_text(path), path)
+                exact = _exact(dict(data), to_plain(tree), path)
+                doc = Document(path, validate(kind.model, exact, path), tree)
             text = doc.to_text()
             self._check_text(kind, text, path)
             atomic_write(path, text)
@@ -366,8 +373,55 @@ class Workspace:
 
 
 def _revision(path: Path) -> str:
-    """Identifies a file's exact content."""
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    """Identifies a file's exact content. A file that cannot be opened anyway has none."""
+    try:
+        if path.stat().st_size > MAX_FILE_BYTES:
+            return ""
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def _exact(new: Any, old: Any, path: Path) -> Any:
+    """What the browser sent, with the large whole numbers of the file put back.
+
+    JavaScript has no whole numbers above 2**53: an id like 1234567890123456789 comes back as
+    1234567890123456800. One that cannot be matched with its place in the file stops the save.
+    """
+    large = {float(n): n for n in _large_numbers(old)}
+    if not large:
+        return new
+    restored = _put_back(new, old)
+    for n in _large_numbers(restored):
+        if float(n) in large and n != large[float(n)]:
+            raise TexoError(
+                f"{path.name} holds the number {large[float(n)]}, which a browser cannot keep "
+                "exactly. Nothing was saved.",
+                "Put the number in quotes in the file, or make this change in your editor.",
+                code="large_number",
+            )
+    return restored
+
+
+def _put_back(new: Any, old: Any) -> Any:
+    if isinstance(new, dict) and isinstance(old, dict):
+        return {k: _put_back(v, old.get(k)) for k, v in new.items()}
+    if isinstance(new, list) and isinstance(old, list):
+        return [_put_back(v, o) for v, o in zip_longest(new, old[: len(new)])]
+    rounded = _is_large(old) and _is_large(new) and float(new) == float(old)
+    return old if rounded else new
+
+
+def _is_large(value: Any) -> bool:
+    return isinstance(value, int) and 2**53 < abs(value) < 10**300
+
+
+def _large_numbers(value: Any) -> Iterator[int]:
+    if isinstance(value, dict | list):
+        for item in value.values() if isinstance(value, dict) else value:
+            yield from _large_numbers(item)
+    elif _is_large(value):
+        yield value
 
 
 def _as_warning(d: Diagnostic) -> Diagnostic:

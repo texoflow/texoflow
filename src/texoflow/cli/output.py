@@ -1,4 +1,4 @@
-"""Terminal output: the SPEC palette through a Rich theme, plain text when piped or NO_COLOR.
+"""Terminal output: the Texo Flow palette through a Rich theme, plain text when piped or NO_COLOR.
 
 Colour always comes with a word ("error", "ok", "blocked"), never alone, so plain output loses
 nothing. Tables become two-space aligned columns when the output is not a terminal, so they
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
     from texoflow.errors import Diagnostic
 
-# Mid-tones of the SPEC palette: readable on both light and dark terminal backgrounds.
+# Mid-tones of the Texo Flow palette: readable on both light and dark terminal backgrounds.
 THEME = {
     "accent": "#6B82E0",  # indigo
     "running": "#C98A00",  # saffron

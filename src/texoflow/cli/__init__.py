@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import errno
 import io
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from traceback import extract_tb
 from typing import Any, NoReturn
 
 import typer
@@ -47,6 +50,26 @@ def _root(
     """Texo Flow: weave AI agents into secure, auditable workflows."""
 
 
+def _reader_gone(error: Exception) -> bool:
+    """Whether the program our output went to has ended (``texo ... | head -1``)."""
+    if not isinstance(error, OSError) or error.filename is not None:
+        return False
+    if error.errno != errno.EPIPE and not (sys.platform == "win32" and error.errno == errno.EINVAL):
+        return False
+    # What is still waiting to be written goes nowhere, or Python complains again at the end.
+    os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    return True
+
+
+def _place(error: Exception) -> str:
+    """The line of Texo Flow an unexpected error came from, for the report. Never its values."""
+    package = Path(__file__).parents[1]
+    frames = [f for f in extract_tb(error.__traceback__) if package in Path(f.filename).parents]
+    if not frames:
+        return ""
+    return f" at {Path(frames[-1].filename).relative_to(package).as_posix()}:{frames[-1].lineno}"
+
+
 def _call(command: Callable[..., int], *args: Any, **kwargs: Any) -> None:
     """Run one command; errors print as 'what went wrong' then 'Fix:' and exit with 1."""
     try:
@@ -58,9 +81,11 @@ def _call(command: Callable[..., int], *args: Any, **kwargs: Any) -> None:
     except Exception as exc:  # noqa: BLE001 - never show a traceback: its text could hold a key
         from texoflow.security.redact import redact  # noqa: PLC0415
 
+        if _reader_gone(exc):
+            raise typer.Exit(code=0) from None
         _fail(
             TexoError(
-                f"Unexpected error: {redact(type(exc).__name__)}.",
+                f"Unexpected error: {redact(type(exc).__name__)}{_place(exc)}.",
                 "Please report it at https://github.com/texoflow/texoflow/issues "
                 "with the command you ran.",
                 code="internal",
@@ -264,12 +289,15 @@ def secrets_set(
         "server, and servers on this computer, are always allowed.",
     ),
 ) -> None:
-    """Store a key in the OS keychain. The value is typed at a hidden prompt, never echoed."""
+    """Store a key in the OS keychain. The value is typed at a hidden prompt, or piped in."""
     from texoflow.security.secrets import check_name, set_secret  # noqa: PLC0415 - fast start-up
 
     try:
         check_name(name)  # before the prompt, which would otherwise repeat a pasted key
-        value = typer.prompt("Value (hidden)", hide_input=True, confirmation_prompt=False)
+        if sys.stdin.isatty():
+            value = typer.prompt("Value (hidden)", hide_input=True, confirmation_prompt=False)
+        else:  # texo secrets set openai < file
+            value = sys.stdin.readline()
         set_secret(name, value.strip(), hosts=host)
     except TexoError as error:
         _fail(error)

@@ -1,4 +1,4 @@
-"""Regression tests for the Phase 2 security review (each uses the reviewer's exploit input)."""
+"""Files written to do harm are refused quickly and with a plain message."""
 
 from __future__ import annotations
 

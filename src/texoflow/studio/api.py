@@ -36,6 +36,14 @@ Handler = Callable[[Request], Awaitable[Response]]
 B = TypeVar("B", bound=SpecModel)
 
 
+class _Json(JSONResponse):
+    """JSON in ASCII only. Half a character (a lone surrogate) in a request can then be named in
+    the answer; as UTF-8 it could not be sent, and the error would end in a traceback."""
+
+    def render(self, content: Any) -> bytes:
+        return json.dumps(content, allow_nan=False, separators=(",", ":")).encode("ascii")
+
+
 class SaveBody(SpecModel):
     """``revision`` is the one the editor loaded, or null to create a new file."""
 
@@ -141,19 +149,19 @@ class Api:
 
         return call
 
-    def _error(self, exc: TexoError, status: int = 400) -> JSONResponse:
+    def _error(self, exc: TexoError, status: int = 400) -> Response:
         if isinstance(exc, NotFoundError):
             status = 404
         elif isinstance(exc, ConflictError):
             status = 409
         found = exc.diagnostics if isinstance(exc, SpecError) else [exc.diagnostic]
         shown = [self.workspace.diagnostic(d) for d in found]
-        return JSONResponse({"error": {**shown[0], "diagnostics": shown}}, status_code=status)
+        return _Json({"error": {**shown[0], "diagnostics": shown}}, status_code=status)
 
     # ------------------------------------------------------------- project
 
     async def project(self, request: Request) -> Response:
-        return JSONResponse(await asyncio.to_thread(self.workspace.overview))
+        return _Json(await asyncio.to_thread(self.workspace.overview))
 
     async def schema(self, request: Request) -> Response:
         kind = request.path_params["kind"]
@@ -161,15 +169,13 @@ class Api:
             raise NotFoundError(
                 "There is no such format.", "Use flow, agent or layout.", code="not_found"
             )
-        return JSONResponse(json_schema(kind))
+        return _Json(json_schema(kind))
 
     async def templates(self, request: Request) -> Response:
         found = await asyncio.to_thread(templates)
         keys = ("name", "title", "description", "flow")
         drawn = await asyncio.to_thread(lambda: {name: drawing(name) for name in found})
-        return JSONResponse(
-            [{k: getattr(t, k) for k in keys} | drawn[t.name] for t in found.values()]
-        )
+        return _Json([{k: getattr(t, k) for k in keys} | drawn[t.name] for t in found.values()])
 
     async def add_template(self, request: Request) -> Response:
         """Copy a bundled template into the project. Existing files are never overwritten."""
@@ -181,78 +187,72 @@ class Api:
                 "There is no such template.", f"Pick one of: {', '.join(known)}.", code="not_found"
             )
         written = await asyncio.to_thread(self.workspace.add_template, name)
-        return JSONResponse(
-            {"flow": known[name].flow, "created": written.created, "kept": written.kept}
-        )
+        return _Json({"flow": known[name].flow, "created": written.created, "kept": written.kept})
 
     async def questions(self, request: Request) -> Response:
-        return JSONResponse([asdict(question) for question in QUESTIONS])
+        return _Json([asdict(question) for question in QUESTIONS])
 
     async def advise(self, request: Request) -> Response:
         """The offline wizard: rules only, no model and no network."""
         body = _parse(AdviceBody, await _body(request))
-        return JSONResponse(asdict(recommend(body.answers)))
+        return _Json(asdict(recommend(body.answers)))
 
     # ----------------------------------------------------- flows and agents
 
     async def flows(self, request: Request) -> Response:
-        return JSONResponse(await asyncio.to_thread(self.workspace.flows))
+        return _Json(await asyncio.to_thread(self.workspace.flows))
 
     async def flow(self, request: Request) -> Response:
-        return JSONResponse(
-            await asyncio.to_thread(self.workspace.flow, request.path_params["name"])
-        )
+        return _Json(await asyncio.to_thread(self.workspace.flow, request.path_params["name"]))
 
     async def save_flow(self, request: Request) -> Response:
         body = _parse(SaveBody, await _body(request))
         name = request.path_params["name"]
-        return JSONResponse(
+        return _Json(
             await asyncio.to_thread(self.workspace.save_flow, name, body.spec, body.revision)
         )
 
     async def save_layout(self, request: Request) -> Response:
         body = _parse(LayoutBody, await _body(request))
         name = request.path_params["name"]
-        return JSONResponse(await asyncio.to_thread(self.workspace.save_layout, name, body.layout))
+        return _Json(await asyncio.to_thread(self.workspace.save_layout, name, body.layout))
 
     async def check_flow(self, request: Request) -> Response:
         body = _parse(CheckBody, await _body(request))
-        return JSONResponse(await asyncio.to_thread(self.workspace.check_flow, body.spec))
+        return _Json(await asyncio.to_thread(self.workspace.check_flow, body.spec))
 
     async def agents(self, request: Request) -> Response:
-        return JSONResponse(await asyncio.to_thread(self.workspace.agents))
+        return _Json(await asyncio.to_thread(self.workspace.agents))
 
     async def agent(self, request: Request) -> Response:
-        return JSONResponse(
-            await asyncio.to_thread(self.workspace.agent, request.path_params["name"])
-        )
+        return _Json(await asyncio.to_thread(self.workspace.agent, request.path_params["name"]))
 
     async def save_agent(self, request: Request) -> Response:
         body = _parse(SaveBody, await _body(request))
         name = request.path_params["name"]
-        return JSONResponse(
+        return _Json(
             await asyncio.to_thread(self.workspace.save_agent, name, body.spec, body.revision)
         )
 
     async def try_agent(self, request: Request) -> Response:
         body = _parse(TryBody, await _body(request))
-        return JSONResponse(await self.trials.try_agent(request.path_params["name"], body.input))
+        return _Json(await self.trials.try_agent(request.path_params["name"], body.input))
 
     async def draft_agent(self, request: Request) -> Response:
         body = _parse(DraftBody, await _body(request))
-        return JSONResponse(await self.trials.draft_agent(body.description))
+        return _Json(await self.trials.draft_agent(body.description))
 
     # ---------------------------------------------------------------- runs
 
     async def recent_runs(self, request: Request) -> Response:
-        return JSONResponse(await asyncio.to_thread(self.runs.recent, request.path_params["name"]))
+        return _Json(await asyncio.to_thread(self.runs.recent, request.path_params["name"]))
 
     async def start_run(self, request: Request) -> Response:
         body = _parse(RunBody, await _body(request))
-        return JSONResponse({"run_id": await self.runs.start(body.flow, body.inputs)})
+        return _Json({"run_id": await self.runs.start(body.flow, body.inputs)})
 
     async def run(self, request: Request) -> Response:
-        return JSONResponse(await asyncio.to_thread(self.runs.get, request.path_params["run_id"]))
+        return _Json(await asyncio.to_thread(self.runs.get, request.path_params["run_id"]))
 
     async def resume_run(self, request: Request) -> Response:
         body = _parse(ResumeBody, await _body(request))
@@ -263,13 +263,13 @@ class Api:
                 code="bad_request",
             )
         run_id = await self.runs.resume(request.path_params["run_id"], **body.model_dump())
-        return JSONResponse({"run_id": run_id})
+        return _Json({"run_id": run_id})
 
     async def stop_run(self, request: Request) -> Response:
         await _body(request)
         run_id = request.path_params["run_id"]
         await self.runs.stop(run_id)
-        return JSONResponse(await asyncio.to_thread(self.runs.get, run_id))
+        return _Json(await asyncio.to_thread(self.runs.get, run_id))
 
     async def events(self, request: Request) -> Response:
         if self.hub.full:

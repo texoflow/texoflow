@@ -13,6 +13,7 @@ from texoflow.spec.nodes import LoopNode, MapNode
 
 
 async def run_map(call: NodeCall) -> Any:
+    """Run the inner step for every item, side by side; the outputs in the items' order."""
     spec = cast(MapNode, call.pn.spec)
     body = call.pn.body
     if body is None:  # pragma: no cover - the compiler always builds the step
@@ -50,6 +51,7 @@ async def run_map(call: NodeCall) -> Any:
 
 
 async def run_loop(call: NodeCall) -> Any:
+    """Repeat the inner steps until the condition holds or the rounds are used up."""
     spec = cast(LoopNode, call.pn.spec)
     body = call.pn.body
     if body is None:  # pragma: no cover - the compiler always builds the body

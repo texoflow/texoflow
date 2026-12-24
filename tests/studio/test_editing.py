@@ -1,4 +1,4 @@
-"""What the editor needs from the server in Phase 7: checks, the score, "Try it" and drafts."""
+"""What the editor needs from the server: checks, the score, "Try it" and drafts."""
 
 from __future__ import annotations
 

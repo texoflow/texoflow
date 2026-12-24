@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run every check Texo Flow requires before a phase exit or a release.
+# Run every check Texo Flow requires before a push or a release.
 # Runs all steps, prints a summary, and exits non-zero if any step failed.
 #
 #   bash scripts/check.sh            # everything

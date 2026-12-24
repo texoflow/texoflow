@@ -159,7 +159,7 @@ def _add_tools(root: Path, info: Template, written: Written) -> None:
     text = config.read_text(encoding="utf-8")
     try:
         present = tomllib.loads(text).get("tools", {})
-    except tomllib.TOMLDecodeError:
+    except (ValueError, RecursionError):
         written.kept.append(f"{CONFIG_NAME} (could not be read; add the tools yourself)")
         return
     missing = {n: f for n, f in info.tools.items() if n not in present}
@@ -211,14 +211,17 @@ def _ignore_history(root: Path, written: Written) -> None:
     if ignore.is_symlink():
         written.kept.append(".gitignore (a link; add .texo/ yourself)")
         return
-    text = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
+    try:
+        text = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
+    except (UnicodeDecodeError, OSError):  # PowerShell's ">" writes UTF-16
+        written.kept.append(".gitignore (not UTF-8 text; add .texo/ yourself)")
+        return
     lines = {line.strip() for line in text.splitlines()}
     if GITIGNORE_LINE in lines or ".texo" in lines:
         return
     joiner = "" if not text or text.endswith("\n") else "\n"
-    ignore.write_text(
-        f"{text}{joiner}# Texo Flow run history\n{GITIGNORE_LINE}\n", encoding="utf-8"
-    )
+    with ignore.open("a", encoding="utf-8", newline="") as file:  # the lines there stay as they are
+        file.write(f"{joiner}# Texo Flow run history\n{GITIGNORE_LINE}\n")
     written.created.append(".gitignore" if not text else ".gitignore (one line added)")
 
 

@@ -1,4 +1,4 @@
-"""Regression tests for the Phase 5 security review."""
+"""Agents run on their own, files nobody may read, and text that hides or pretends."""
 
 from __future__ import annotations
 

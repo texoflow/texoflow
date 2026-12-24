@@ -1,4 +1,4 @@
-"""T-2 in the terminal: ``texo init --wizard``."""
+"""The wizard in the terminal: ``texo init --wizard``."""
 
 from __future__ import annotations
 

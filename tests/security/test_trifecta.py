@@ -1,4 +1,4 @@
-"""S-4: the lethal-trifecta linter flags "read email → post to URL"; the approval variant passes."""
+"""The lethal-trifecta linter flags "read email → post to URL"; the approval variant passes."""
 
 from __future__ import annotations
 
@@ -241,7 +241,7 @@ def test_agent_secrets_count_as_private_but_model_keys_do_not(proj: Project) -> 
 
 
 def test_a_body_node_reading_an_outer_node_keeps_its_taint(proj: Project) -> None:
-    """Review H1: a map body reads private data from outside the map."""
+    """a map body reads private data from outside the map."""
     agent_file(proj, "browser", "tools: [web_search]\n")
     nodes = {
         "notes": {"type": "tool", "tool": "read_notes"},
@@ -258,7 +258,7 @@ def test_a_body_node_reading_an_outer_node_keeps_its_taint(proj: Project) -> Non
 
 
 def test_input_nodes_carry_the_inputs_labels(proj: Project) -> None:
-    """Review H2: $start.<field> is as untrusted or private as $inputs.<field>."""
+    """$start.<field> is as untrusted or private as $inputs.<field>."""
     agent_file(proj, "mailer", "tools: [post_webhook]\n")
     inputs = {
         "ticket": {"type": "string", "trust": "untrusted"},
@@ -281,7 +281,7 @@ def test_input_nodes_carry_the_inputs_labels(proj: Project) -> None:
 
 
 def test_approval_that_continues_on_reject_does_not_guard(proj: Project) -> None:
-    """Review M3: with on_reject: continue a rejected value still flows to the sink."""
+    """with on_reject: continue a rejected value still flows to the sink."""
     approve = {"type": "human_approval", "input": "$summarise.text", "on_reject": "continue"}
     post = {**POST, "body": {"text": "$approve.value"}}
     nodes = {"read": READ, "summarise": SUMMARISE, "approve": approve, "post": post}
@@ -289,7 +289,7 @@ def test_approval_that_continues_on_reject_does_not_guard(proj: Project) -> None
 
 
 def test_untrusted_and_private_into_an_outbound_tool(proj: Project) -> None:
-    """Review L1: no model, but untrusted text may pick the recipient."""
+    """no model, but untrusted text may pick the recipient."""
     inputs = {
         "reply_to": {"type": "string", "trust": "untrusted"},
         "contract": {"type": "string", "sensitivity": "private"},

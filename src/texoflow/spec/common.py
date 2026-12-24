@@ -9,30 +9,13 @@ from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field
 
+from texoflow.security.redact import KEY_KINDS
+
 MAX_ID_LENGTH = 64
 MAX_NODES = 500
 """Nodes per graph (a flow or a loop body). Far beyond real flows; keeps checks fast."""
 MAX_EDGES = 2_000
 _SECRET_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-_KEY_PREFIXES = (
-    "sk-",
-    "sk_",
-    "pk_live",
-    "rk_live",
-    "ghp_",
-    "gho_",
-    "ghs_",
-    "github_pat_",
-    "glpat-",
-    "xoxb-",
-    "xoxp-",
-    "AKIA",
-    "AIza",
-    "ya29.",
-    "hf_",
-    "gsk_",
-    "r8_",
-)
 RESERVED_NAMES = frozenset({"inputs", "item", "loop", "true", "false", "null", "none"})
 _ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 _REF_RE = re.compile(r"^\$([A-Za-z][A-Za-z0-9_]*)((?:\.[A-Za-z0-9_]+)*)$")
@@ -52,7 +35,7 @@ class SpecModel(BaseModel):
 
 def check_identifier(value: str, what: str = "id") -> str:
     """Validate a node, agent, input or field name."""
-    if not _ID_RE.match(value):
+    if not _ID_RE.fullmatch(value):
         raise ValueError(
             f"{what} '{value}' must start with a letter and use only letters, digits and '_'; "
             "rename it, like support_reply"
@@ -76,10 +59,20 @@ def _not_bool(value: object) -> object:
 Version = Annotated[Literal[1], BeforeValidator(_not_bool)]
 
 
+def names_text_file(text: str) -> bool:
+    """Whether a prompt, system text or instructions names a project file, not the text itself.
+
+    One rule for lint, for running and for the check that no tool writes such a file.
+    """
+    name = text.strip()
+    return "\n" not in name and len(name) < 256 and name.endswith((".md", ".txt"))
+
+
 def looks_like_key(value: str) -> bool:
     """Whether text looks like an API key or token rather than a name."""
     text = value.strip()
-    if text.startswith(_KEY_PREFIXES):
+    # "gh" and the like begin ordinary names too: those count with the sign that follows.
+    if text.startswith(tuple(p for p, _ in KEY_KINDS if p != "gh")) or re.match(r"gh[a-z]_", text):
         return True
     classes = sum(
         (
@@ -98,7 +91,7 @@ def check_secret_name(name: str) -> str:
             "this looks like an API key, not a secret name; never put keys in files. "
             "Store it with 'texo secrets set <name>' and use the name here"
         )
-    if not _SECRET_NAME_RE.match(name):
+    if not _SECRET_NAME_RE.fullmatch(name):
         raise ValueError(
             f"secret name is invalid ({len(name)} characters); use up to 64 letters, digits, "
             "'_', '-' or '.'"
@@ -128,7 +121,7 @@ def parse_ref(value: str) -> Ref | None:
     """
     if not value.startswith("$") or value.startswith("$$"):
         return None
-    match = _REF_RE.match(value)
+    match = _REF_RE.fullmatch(value)
     if match is None:
         raise ValueError(
             "starts with '$' but is not a valid reference; use $inputs.<name> or $<node>.<field> "
@@ -186,7 +179,7 @@ _HOST_RE = re.compile(
 
 def check_host(value: str) -> str:
     """A ``permissions.network`` host: ``api.example.com``, ``127.0.0.1`` or ``*.example.com``."""
-    if not _HOST_RE.match(value):
+    if not _HOST_RE.fullmatch(value):
         raise ValueError(
             "this is not a host name; write it like api.example.com (no https:// "
             "or path), or *.example.com for its subdomains"

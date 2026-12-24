@@ -108,11 +108,3 @@ def test_bad_agent_files_are_all_reported(tmp_path: Path) -> None:
         Project(root=root).agents()
     files = {d.file.name for d in exc.value.diagnostics if d.file}
     assert files == {"a.agent.yaml", "b.agent.yaml"}
-
-
-def test_add_agent_registers_in_memory(project: Project) -> None:
-    from texoflow.spec import AgentSpec, new_document
-
-    agent = AgentSpec(version=1, id="extra", name="E", description="d", task="t", model="fast")
-    project.add_agent(new_document(agent, project.root / "agents" / "extra.agent.yaml"))
-    assert "extra" in project.agents()

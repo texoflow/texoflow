@@ -9,11 +9,13 @@ fetched it.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import threading
 from collections.abc import Mapping
 from typing import Any
+from urllib.parse import quote, quote_plus
 
 MIN_SECRET_LENGTH = 8
 """Shorter values are not redacted: masking '1234' everywhere would mangle ordinary text."""
@@ -22,29 +24,58 @@ _lock = threading.Lock()
 _known: dict[str, str] = {}
 
 _KEY_PATTERN = re.compile(
-    r"(?<![A-Za-z0-9])("
+    # Not inside a word, but right after an escape such as \n (in JSON) or %3D (in a URL).
+    r"(?:(?<![A-Za-z0-9])|(?<=\\[nrt])|(?<=%[0-9A-Fa-f]{2}))("
     r"sk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_\-]{16,}"
+    r"|[spr]k_(?:live|test)_[A-Za-z0-9]{16,}"
     r"|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
-    r"|AIza[0-9A-Za-z_\-]{30,}"
-    r"|xox[abpr]-[A-Za-z0-9\-]{10,}"
+    r"|glpat-[A-Za-z0-9_\-]{16,}"
+    r"|AIza[0-9A-Za-z_\-]{30,}|ya29\.[A-Za-z0-9_\-]{20,}|AQ\.[A-Za-z0-9_\-]{30,}"
+    r"|xox[abpr]-[A-Za-z0-9\-]{10,}|xapp-[A-Za-z0-9\-]{10,}"
     r"|hf_[A-Za-z0-9]{20,}"
     r"|gsk_[A-Za-z0-9]{20,}"
-    r"|AKIA[0-9A-Z]{16}"
+    r"|r8_[A-Za-z0-9]{30,}|xai-[A-Za-z0-9]{40,}|pplx-[A-Za-z0-9]{30,}"
+    r"|npm_[A-Za-z0-9]{30,}|pypi-[A-Za-z0-9_\-]{50,}"
+    r"|(?:AKIA|ASIA)[0-9A-Z]{16}"
+    r"|-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----"
+    r"(?:[\s\S]{0,8000}?-----END [A-Z ]{0,20}PRIVATE KEY-----)?"
     r")"
 )
 
 
-_KINDS = (
+KEY_KINDS = (
     ("sk-ant-", "an Anthropic key"),
     ("sk-", "an OpenAI-style key"),
     ("github_pat_", "a GitHub token"),
     ("gh", "a GitHub token"),
+    ("glpat-", "a GitLab token"),
     ("AIza", "a Google API key"),
+    ("AQ.", "a Google API key"),
+    ("ya29.", "a Google access token"),
     ("xox", "a Slack token"),
+    ("xapp-", "a Slack token"),
     ("hf_", "a Hugging Face token"),
     ("gsk_", "a Groq key"),
     ("AKIA", "an AWS access key"),
+    ("ASIA", "an AWS access key"),
+    ("sk_", "a Stripe key"),
+    ("pk_", "a Stripe key"),
+    ("rk_", "a Stripe key"),
+    ("r8_", "a Replicate key"),
+    ("xai-", "an xAI key"),
+    ("pplx-", "a Perplexity key"),
+    ("npm_", "an npm token"),
+    ("pypi-", "a PyPI token"),
+    ("-----BEGIN", "a private key"),
 )
+"""How well-known keys begin. ``spec.common`` refuses the same ones as names of secrets."""
+ANY_KEY = "an API key"
+OWN_KEYS = {
+    "openai_compat": "an OpenAI-style key",
+    "anthropic": "an Anthropic key",
+    "gemini": "a Google API key",
+}
+"""What the key of each kind of provider looks like at the provider's own address."""
 
 
 def key_matches(text: str) -> list[str]:
@@ -54,14 +85,28 @@ def key_matches(text: str) -> list[str]:
 
 def key_kind(key: str) -> str:
     """What a key looks like ("an OpenAI-style key"), safe to show: never the key itself."""
-    return next((kind for prefix, kind in _KINDS if key.startswith(prefix)), "an API key")
+    return next((kind for prefix, kind in KEY_KINDS if key.startswith(prefix)), ANY_KEY)
 
 
 def remember(name: str, value: str) -> None:
-    """Record a secret value so it is masked from now on."""
+    """Record a secret value so it is masked from now on, also as part of a URL or of JSON."""
     if len(value) >= MIN_SECRET_LENGTH:
         with _lock:
             _known[value] = name
+            for spelling in _spellings(value):
+                _known.setdefault(spelling, name)
+
+
+def _spellings(value: str) -> set[str]:
+    """How libraries write ``value`` in the URLs and JSON that end up in their error messages."""
+    in_json = {json.dumps(value)[1:-1], json.dumps(value, ensure_ascii=False)[1:-1]}
+    return {
+        quote(value),
+        quote(value, safe=""),
+        quote_plus(value),
+        *in_json,
+        *(text.replace("/", "\\/") for text in in_json),
+    }
 
 
 def forget_all() -> None:  # used by tests

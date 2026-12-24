@@ -1,6 +1,6 @@
 """The determinism score: how much of a workflow gives the same result for the same input.
 
-SPEC "Reliability" names three kinds of step. Fixed steps are plain code; a bounded step is one
+There are three kinds of step. Fixed steps are plain code; a bounded step is one
 model call with a typed answer; an agentic step lets a model choose tools in a loop. Steps inside
 a loop or map count one by one, and the container itself does not.
 """

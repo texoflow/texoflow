@@ -53,6 +53,8 @@ Taint = dict[str, frozenset[str]]
 
 @dataclass(frozen=True)
 class Finding:
+    """A place where the three meet, with its position in the file."""
+
     node: str
     path: tuple[str | int, ...]
     message: str

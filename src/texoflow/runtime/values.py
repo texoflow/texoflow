@@ -120,10 +120,21 @@ def _step(value: Any, part: str, ref: Ref) -> Any:
 
 
 def lookup(ref: Ref, scope: Scope) -> Any:
-    """The value of one reference."""
+    """The value of one reference, as a copy.
+
+    A template or a tool may change what it is given. That must never reach the saved result of
+    another step: what a person approved would no longer be what is sent.
+    """
     value = scope.root(ref.root)
     for part in ref.path:
         value = _step(value, part, ref)
+    return copy_json(value)
+
+
+def copy_json(value: Any) -> Any:
+    """A copy of a plain JSON value (everything a step produces is one)."""
+    if isinstance(value, Mapping | list):
+        return json.loads(json.dumps(value))
     return value
 
 

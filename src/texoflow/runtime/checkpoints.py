@@ -25,7 +25,7 @@ from texoflow.runtime.values import whole_text
 
 RunStatus = Literal["running", "completed", "paused", "failed", "rejected"]
 NodeStatus = Literal["completed", "skipped", "failed", "pending"]
-RUN_ID_RE = re.compile(r"^[a-f0-9]{16,32}$")
+RUN_ID_RE = re.compile(r"[a-f0-9]{16,32}")
 DB_NAME = "runs.sqlite"
 STALE_AFTER_S = 600.0
 """A run still marked ``running`` with no write for this long is taken to be from a dead process.
@@ -97,14 +97,37 @@ class RunRecord:
 
 
 class RunStore(Protocol):
-    """Where runs are kept. ``SqliteStore`` for real projects, ``MemoryStore`` for one-offs."""
+    """Where runs are kept. ``SqliteStore`` for real projects, ``MemoryStore`` for one-offs.
 
-    def start(self, record: RunRecord) -> None: ...
-    def update(self, record: RunRecord) -> None: ...
-    def save_node(self, run_id: str, node: NodeRecord) -> None: ...
-    def get(self, run_id: str) -> RunRecord | None: ...
-    def nodes(self, run_id: str) -> dict[str, NodeRecord]: ...
-    def recent(self, limit: int = 50) -> list[RunRecord]: ...
+    To keep them elsewhere, write a class with these methods and pass it as ``load(store=...)``.
+    Secrets are masked before they get here. ``resume`` relies on what was saved, so a method must
+    not return before the data is safe.
+    """
+
+    def start(self, record: RunRecord) -> None:
+        """Save a new run."""
+        ...
+
+    def update(self, record: RunRecord) -> None:
+        """Replace what is known about a run (its status, outputs, cost and error)."""
+        ...
+
+    def save_node(self, run_id: str, node: NodeRecord) -> None:
+        """Save a step that ended, in place of an earlier record of the same step."""
+        ...
+
+    def get(self, run_id: str) -> RunRecord | None:
+        """A run, or None if there is none with this id."""
+        ...
+
+    def nodes(self, run_id: str) -> dict[str, NodeRecord]:
+        """The saved steps of a run, by step id."""
+        ...
+
+    def recent(self, limit: int = 50, *, flow: str | None = None) -> list[RunRecord]:
+        """The latest runs, newest first; with ``flow``, only those of that workflow."""
+        ...
+
     def save_spend(self, run_id: str, cost_usd: float) -> None:
         """Record what the run has spent so far (and that it is still alive)."""
         ...
@@ -135,7 +158,7 @@ def _error(text: str | None) -> str | None:
 
 
 def check_run_id(run_id: str) -> str:
-    if not isinstance(run_id, str) or not RUN_ID_RE.match(run_id):
+    if not isinstance(run_id, str) or not RUN_ID_RE.fullmatch(run_id):
         raise RunError(
             f"'{str(run_id)[:40]}' is not a run id.",
             "Use the run_id of a RunResult, or the id after 'run' that texo run prints.",
@@ -153,12 +176,43 @@ class SqliteStore:
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        if not self._ready:
-            self._create()
-        with closing(sqlite3.connect(self.path, timeout=LOCK_WAIT_S)) as conn:
-            conn.execute("PRAGMA foreign_keys = ON")
-            with conn:  # one transaction, committed on success
-                yield conn
+        with self._explained():
+            if not self._ready or not self.path.exists():  # .texo/ may be deleted at any time
+                self._create()
+            with closing(sqlite3.connect(self.path, timeout=LOCK_WAIT_S)) as conn:
+                conn.execute("PRAGMA foreign_keys = ON")
+                with conn:  # one transaction, committed on success
+                    yield conn
+
+    @contextmanager
+    def _explained(self) -> Iterator[None]:
+        """Problems with the file or the disk as an error that says what to do."""
+        try:
+            yield
+        except (sqlite3.Error, OSError) as exc:
+            raise RunError(
+                f"The run history {self.path} could not be used: {exc}.",
+                "Check that the folder can be written to and the disk has room. If the file is "
+                "damaged, delete it and a new one is made. load(..., checkpoints=False) needs "
+                "no file.",
+                code="history",
+            ) from None
+
+    @contextmanager
+    def hold(self) -> Iterator[None]:
+        """Keep the file open during one run.
+
+        SQLite tidies up its log each time the last connection closes. With one connection that
+        stays, that happens once in a run and not after every step (about five times faster).
+        """
+        with self._connect():
+            pass  # makes the file if it is not there
+        with self._explained():
+            conn = sqlite3.connect(self.path, timeout=LOCK_WAIT_S)
+        with closing(conn):
+            with self._explained():
+                conn.execute("SELECT run_id FROM runs LIMIT 1").fetchall()  # opens it for real
+            yield
 
     def _create(self) -> None:
         folder = self.path.parent
@@ -174,12 +228,15 @@ class SqliteStore:
         # Run history holds inputs and results: readable by this user only (on POSIX).
         folder.mkdir(parents=True, mode=0o700, exist_ok=True)
         ignore = folder / ".gitignore"
-        if folder.name == ".texo" and not ignore.exists() and not ignore.is_symlink():
+        if folder.name == ".texo" and not ignore.is_symlink() and not _ignores_all(ignore):
             # Keep it out of git without touching the user's .gitignore.
             ignore.write_text("*\n", encoding="utf-8")
         with contextlib.suppress(FileExistsError):
             # Made here and not by SQLite, so that nobody else can read it even for a moment.
             os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        with contextlib.suppress(OSError):  # one that was there already, or on a shared drive
+            folder.chmod(0o700)
+            self.path.chmod(0o600)
         give_up = time.monotonic() + LOCK_WAIT_S
         while True:
             try:
@@ -270,9 +327,11 @@ class SqliteStore:
 
     def spent_since(self, since: float, *, exclude: str | None = None) -> float:
         # A run active today counts in full, even if it began yesterday: it errs on the safe side.
+        # Never less than nothing: the file may have come with a cloned project.
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT COALESCE(SUM(cost_usd), 0) FROM runs WHERE updated >= ? AND run_id != ?",
+                "SELECT COALESCE(SUM(MAX(cost_usd, 0)), 0) FROM runs"
+                " WHERE updated >= ? AND run_id != ?",
                 (since, exclude or ""),
             ).fetchone()
         return float(row[0])
@@ -307,14 +366,19 @@ class SqliteStore:
             for row in rows
         }
 
-    def recent(self, limit: int = 50) -> list[RunRecord]:
+    def recent(self, limit: int = 50, *, flow: str | None = None) -> list[RunRecord]:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT run_id, flow, fingerprint, status, inputs, outputs, cost_usd, error, "
-                "pending, started, updated FROM runs ORDER BY started DESC LIMIT ?",
-                (max(1, min(limit, 1000)),),
+                "pending, started, updated FROM runs WHERE :flow IS NULL OR flow = :flow "
+                "ORDER BY started DESC LIMIT :limit",
+                {"flow": flow, "limit": max(1, min(limit, 1000))},
             ).fetchall()
         return [_run_from_row(r) for r in rows]
+
+
+def _ignores_all(ignore: Path) -> bool:
+    return ignore.is_file() and ignore.read_text("utf-8", "replace").strip() == "*"
 
 
 def _run_from_row(row: tuple[Any, ...]) -> RunRecord:
@@ -334,18 +398,42 @@ def _run_from_row(row: tuple[Any, ...]) -> RunRecord:
 
 
 class MemoryStore:
-    """Keeps runs in memory only (lost when the process ends). Values are JSON-copied."""
+    """Keeps the latest runs in memory only (lost when the process ends). Values are JSON-copied.
+
+    An app that serves requests for weeks must not fill up with old runs: past ``MAX_RUNS``, the
+    oldest ones that have ended are dropped. What they cost still counts for the daily limit.
+    """
+
+    MAX_RUNS = 500
 
     def __init__(self) -> None:
         self._runs: dict[str, RunRecord] = {}
         self._nodes: dict[str, dict[str, NodeRecord]] = {}
+        self._dropped: list[tuple[float, float]] = []
+        """When dropped runs that cost something were last active, and what they cost."""
 
     def start(self, record: RunRecord) -> None:
         self._runs[record.run_id] = replace(record, inputs=json.loads(_dump(record.inputs)))
         self._nodes[record.run_id] = {}
+        if len(self._runs) > self.MAX_RUNS:
+            self._drop_oldest()
+
+    def _drop_oldest(self) -> None:
+        # In the order they were started. Failed and paused runs can still be resumed: they go
+        # only when nothing else is left to drop.
+        for statuses in ({"completed", "rejected"}, {"failed", "paused"}):
+            for run_id, record in self._runs.items():
+                if record.status in statuses:
+                    del self._runs[run_id], self._nodes[run_id]
+                    two_days_ago = time.time() - 2 * 86_400
+                    self._dropped = [d for d in self._dropped if d[0] > two_days_ago]
+                    if record.cost_usd:
+                        self._dropped.append((record.updated, record.cost_usd))
+                    return
 
     def update(self, record: RunRecord) -> None:
-        self._runs[record.run_id] = replace(record, updated=time.time())
+        started = self._runs[record.run_id].started
+        self._runs[record.run_id] = replace(record, started=started, updated=time.time())
 
     def save_node(self, run_id: str, node: NodeRecord) -> None:
         self._nodes[run_id][node.node_id] = replace(node, output=_load(_dump(node.output)))
@@ -368,16 +456,20 @@ class MemoryStore:
         self._runs[run_id] = replace(record, cost_usd=cost_usd, updated=time.time())
 
     def spent_since(self, since: float, *, exclude: str | None = None) -> float:
-        return sum(
+        kept = sum(
             r.cost_usd for r in self._runs.values() if r.updated >= since and r.run_id != exclude
         )
+        return kept + sum(cost for when, cost in self._dropped if when >= since)
 
     def get(self, run_id: str) -> RunRecord | None:
         return self._runs.get(run_id)
 
     def nodes(self, run_id: str) -> dict[str, NodeRecord]:
-        return dict(self._nodes.get(run_id, {}))
+        return {
+            node_id: replace(node, output=_load(_dump(node.output)), meta=_load(_dump(node.meta)))
+            for node_id, node in self._nodes.get(run_id, {}).items()
+        }
 
-    def recent(self, limit: int = 50) -> list[RunRecord]:
-        runs = sorted(self._runs.values(), key=lambda r: r.started, reverse=True)
-        return runs[:limit]
+    def recent(self, limit: int = 50, *, flow: str | None = None) -> list[RunRecord]:
+        runs = [r for r in self._runs.values() if flow in {None, r.flow}]
+        return sorted(runs, key=lambda r: r.started, reverse=True)[:limit]

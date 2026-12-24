@@ -1,4 +1,4 @@
-"""The inspector (PLAN E-4): forms built from the JSON Schema, saved without losing comments."""
+"""The inspector: forms built from the JSON Schema, saved without losing comments."""
 
 from __future__ import annotations
 

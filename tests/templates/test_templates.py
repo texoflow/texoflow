@@ -1,4 +1,4 @@
-"""T-1: every template lints clean, passes its own tests and runs with ``--demo``."""
+"""Every template lints clean, passes its own tests and runs with ``--demo``."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ NAMES = sorted(templates())
 PHASE_8 = {"support_triage", "research_write", "review_loop", "contract_review", "folder_qa"}
 
 
-def test_the_five_starter_templates_ship() -> None:
+def test_the_starter_templates_ship() -> None:
     assert set(NAMES) >= PHASE_8
 
 

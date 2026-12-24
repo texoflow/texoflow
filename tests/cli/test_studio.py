@@ -38,7 +38,7 @@ def test_studio_without_its_extra_says_what_to_install(
     monkeypatch.setattr(builtins, "__import__", missing)
     result = texo("studio", "--no-open")
     assert result.exit_code == 1
-    assert "pip install 'texoflow[studio]'" in result.stderr
+    assert 'pip install "texoflow[studio]"' in result.stderr
 
 
 def test_studio_serves_until_ctrl_c(

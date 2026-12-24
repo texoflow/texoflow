@@ -10,12 +10,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
+import difflib
 import io
 import json
 import os
 import re
-import tempfile
+import secrets
+import stat
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -76,12 +79,16 @@ def read_text(path: Path) -> str:
             [
                 Diagnostic(
                     f"File not found: {path.as_posix()}",
-                    "Check the path.",
+                    "Check the path."
+                    if path.is_absolute()
+                    else f"Check the path; it was looked up from {Path.cwd().as_posix()}.",
                     file=path,
                     code="not_found",
                 )
             ]
         ) from None
+    except OSError as exc:
+        raise _unreadable(path, exc) from None
     if size > MAX_FILE_BYTES:
         raise SpecError(
             [
@@ -95,6 +102,8 @@ def read_text(path: Path) -> str:
         )
     try:
         return path.read_text(encoding="utf-8-sig")
+    except OSError as exc:  # a folder, no permission, or open in another program
+        raise _unreadable(path, exc) from None
     except UnicodeDecodeError:
         raise SpecError(
             [
@@ -103,6 +112,19 @@ def read_text(path: Path) -> str:
                 )
             ]
         ) from None
+
+
+def _unreadable(path: Path, exc: OSError) -> SpecError:
+    return SpecError(
+        [
+            Diagnostic(
+                f"{path.name} could not be read: {exc.strerror or type(exc).__name__}.",
+                "Check that it is a file, that you may read it, and that no program locks it.",
+                file=path,
+                code="unreadable",
+            )
+        ]
+    )
 
 
 _FLOW_OPEN, _FLOW_CLOSE = "[{", "]}"
@@ -419,8 +441,9 @@ def to_tree(value: Any) -> Any:
         return seq
     if isinstance(value, float) and value.is_integer() and abs(value) < 2**53:
         return int(value)
-    if isinstance(value, str) and _LINE_BREAKS.search(value):
-        # Written as they are, these would be read back as line breaks with the indent added.
+    if isinstance(value, str) and (_LINE_BREAKS.search(value) or value.startswith(("?", ":"))):
+        # Written as they are, line breaks would be read back with the indent added, and "?" or
+        # ":" in a map on one line as the start of a key or a value.
         return DoubleQuotedScalarString(value)
     return value
 
@@ -434,17 +457,44 @@ def merge_into(tree: CommentedMap, data: Mapping[str, Any]) -> None:
             tree[key] = to_tree(new)
             continue
         old = tree[key]
-        if to_plain(old) == new:
+        if _same(to_plain(old), new):
             continue
         if isinstance(old, CommentedMap) and isinstance(new, Mapping):
             merge_into(old, new)
         elif isinstance(old, CommentedSeq) and isinstance(new, list):
-            replacement = to_tree(new)
-            if old.fa.flow_style() and isinstance(replacement, CommentedSeq):
-                replacement.fa.set_flow_style()
-            tree[key] = replacement
+            _merge_list(old, new)
         else:
             tree[key] = to_tree(new)
+
+
+def _same(old: Any, new: Any) -> bool:
+    """Equal, and of the same kind: for Python alone, ``1`` and ``true`` are equal."""
+    if isinstance(old, Mapping) and isinstance(new, Mapping):
+        return old.keys() == new.keys() and all(_same(old[k], new[k]) for k in old)
+    if isinstance(old, list) and isinstance(new, list):
+        return len(old) == len(new) and all(map(_same, old, new))
+    return bool(old == new) and isinstance(old, bool) == isinstance(new, bool)
+
+
+def _merge_list(tree: CommentedSeq, data: list[Any]) -> None:
+    """Update a list in place. Items that stay keep their comments, wherever they move to."""
+    before = [json.dumps(to_plain(item), sort_keys=True) for item in tree]
+    after = [json.dumps(item, sort_keys=True) for item in data]
+    changes = difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes()
+    for _, start, end, new_start, new_end in reversed(  # from the end: positions stay right
+        [change for change in changes if change[0] != "equal"]
+    ):
+        both = min(end - start, new_end - new_start)
+        for index in reversed(range(start + both, end)):
+            del tree[index]
+        for offset, item in enumerate(data[new_start + both : new_end]):
+            tree.insert(start + both + offset, to_tree(item))
+        for offset in range(both):
+            old, new = tree[start + offset], data[new_start + offset]
+            if isinstance(old, CommentedMap) and isinstance(new, Mapping):
+                merge_into(old, new)
+            else:
+                tree[start + offset] = to_tree(new)
 
 
 def dump_tree(tree: Any) -> str:
@@ -481,9 +531,13 @@ def dump_model(model: BaseModel) -> str:
 def atomic_write(path: Path, text: str) -> None:
     """Write via a temporary file in the same folder, then rename over the target."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-    tmp = Path(tmp_name)
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+    # Not tempfile: its files are for one user only, and this one takes the place of a file that
+    # the rest of a team may read. The umask applies; O_EXCL never follows or reuses a file.
+    fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666)
     try:
+        with contextlib.suppress(OSError):  # a new file, or a system without modes
+            tmp.chmod(stat.S_IMODE(path.stat().st_mode))
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
             handle.flush()
@@ -497,6 +551,13 @@ def atomic_write(path: Path, text: str) -> None:
 # -------------------------------------------------------------- documents
 
 
+def _reads_back(text: str, data: Mapping[str, Any]) -> bool:
+    try:
+        return _same(to_plain(parse_yaml(text)), data)
+    except (SpecError, UnicodeError):
+        return False
+
+
 @dataclass
 class Document(Generic[M]):
     """A loaded file: its validated model and the round-trip tree it came from."""
@@ -506,13 +567,31 @@ class Document(Generic[M]):
     tree: CommentedMap
 
     def to_text(self) -> str:
-        """The file text, with the model's current values merged into the original tree."""
+        """The file text, with the model's current values merged into the original tree.
+
+        It is read back first: comments are worth less than a file that says what it should.
+        """
         data = model_data(self.model)
-        if not self.tree:
-            self.tree = canonical_tree(data)
-        else:
+        if self.tree:
             merge_into(self.tree, data)
-        return dump_tree(self.tree)
+            text = dump_tree(self.tree)
+            if _reads_back(text, data):
+                return text
+        self.tree = canonical_tree(data)
+        text = dump_tree(self.tree)
+        if not _reads_back(text, data):
+            raise SpecError(
+                [
+                    Diagnostic(
+                        "This cannot be written so that it reads back the same.",
+                        "This looks like a bug in Texo Flow; please report it with the text you "
+                        "changed last. The file was not changed.",
+                        file=self.path,
+                        code="not_writable",
+                    )
+                ]
+            )
+        return text
 
     def save(self, path: Path | None = None) -> None:
         target = path or self.path

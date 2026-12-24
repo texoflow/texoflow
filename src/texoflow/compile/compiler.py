@@ -12,6 +12,7 @@ from __future__ import annotations
 import ast
 import difflib
 import heapq
+import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,17 +25,18 @@ from texoflow.compile.plan import Plan, PlanNode
 from texoflow.errors import CompileError, Diagnostic, ExprError, Severity, SpecError
 from texoflow.project import ModelRef, Project
 from texoflow.providers._openai_models import TOOL_MODELS, is_openai, tools_refused
+from texoflow.runtime.schema import problems
 from texoflow.security.hidden import hidden_in
 from texoflow.security.permissions import always_blocked, is_provider_key
+from texoflow.security.redact import key_kind, key_matches
 from texoflow.spec.agent import AgentBody, AgentSpec
-from texoflow.spec.common import Limits, Ref, parse_ref
+from texoflow.spec.common import Limits, Ref, names_text_file, parse_ref
 from texoflow.spec.explain import line_of
 from texoflow.spec.fields import (
     TEXT_OUTPUT,
     FieldSpec,
     compatible,
     object_of,
-    value_matches,
 )
 from texoflow.spec.flow import FlowSpec
 from texoflow.spec.nodes import (
@@ -57,7 +59,6 @@ from texoflow.spec.nodes import (
 )
 from texoflow.spec.yamlio import Document, read_text
 
-_FILE_SUFFIXES = (".md", ".txt")
 MAX_DIAGNOSTICS = 200
 
 
@@ -102,12 +103,16 @@ class CompileResult:
         return self.plan
 
 
+_OUTPUTS = "__outputs__"
+"""Stands in for a step where the workflow's own outputs are read."""
+
+
 def _node_path(loc: tuple[str | int, ...], node: str | None) -> str | None:
     """Where a problem is: ``review.writer`` for a step inside the loop ``review``.
 
     The step a ``map`` repeats is called ``node``, as in the file.
     """
-    if node is None:
+    if node is None or node == _OUTPUTS:
         return None
     path: list[str] = []
     parts = list(loc)
@@ -128,7 +133,8 @@ class _Scope:
 
     loc: tuple[str | int, ...]
     ids: list[str]
-    preds: dict[str, set[str]] = field(default_factory=dict)
+    preds: dict[str, dict[str, None]] = field(default_factory=dict)
+    """The steps before each step, in edge order (a dict without values: an ordered set)."""
     succs: dict[str, list[str]] = field(default_factory=dict)
     ancestors: dict[str, set[str]] = field(default_factory=dict)
     types: dict[str, FieldSpec | None] = field(default_factory=dict)
@@ -157,11 +163,6 @@ def _suggest(word: str, options: Iterable[str]) -> str:
         return ""
     match = difflib.get_close_matches(word, choices, n=1, cutoff=0.6)
     return f" Did you mean '{match[0]}'?" if match else ""
-
-
-def _looks_like_file(text: str) -> bool:
-    stripped = text.strip()
-    return "\n" not in stripped and len(stripped) < 256 and stripped.endswith(_FILE_SUFFIXES)
 
 
 def _fields_of(spec: FieldSpec | None) -> list[str]:
@@ -227,7 +228,7 @@ class _Compiler:
     ) -> tuple[str, ...] | None:
         succs: dict[str, list[str]] = {n: [] for n in scope.ids}
         scope.succs = succs
-        scope.preds = {n: set() for n in scope.ids}
+        scope.preds = {n: {} for n in scope.ids}
         for index, (src, dst) in enumerate(edges):
             bad = [n for n in (src, dst) if n not in nodes]
             for name in bad:
@@ -241,7 +242,7 @@ class _Compiler:
                 continue
             if src not in scope.preds[dst]:  # set lookup: duplicate edges are ignored
                 succs[src].append(dst)
-                scope.preds[dst].add(src)
+                scope.preds[dst][src] = None
         position = {n: i for i, n in enumerate(scope.ids)}
         indegree = {n: len(scope.preds[n]) for n in scope.ids}
         # Kahn's algorithm with a heap: ties keep the order nodes appear in the file.
@@ -291,7 +292,7 @@ class _Compiler:
                 )
 
     @staticmethod
-    def _find_cycle(preds: dict[str, set[str]], stuck: set[str]) -> list[str]:
+    def _find_cycle(preds: Mapping[str, Iterable[str]], stuck: set[str]) -> list[str]:
         """Every node left after topological sorting has a stuck predecessor: walk back."""
         current = min(stuck)
         path = [current]
@@ -550,8 +551,23 @@ class _Compiler:
             self.used_secrets.setdefault(secret, f"model '{name}' (provider '{ref.provider}')")
         return ref
 
+    def check_prompt(self, spec: LlmNode, node: str, scope: _Scope) -> None:
+        """The prompt of an llm step: its file, and the names in ``{{ }}`` it will be given."""
+        self.text_or_file(spec.prompt, node, scope, "prompt")
+        text = spec.prompt
+        if names_text_file(text):
+            path = self.project.resolve_path(text.strip())
+            if path is None or not path.is_file() or always_blocked(self.project, path):
+                return  # reported above
+            try:
+                text = read_text(path)
+            except SpecError:
+                return
+        if "{{" in text or "{%" in text:  # otherwise it is sent as it is
+            self._check_template(text, node, scope, "prompt", spec.input)
+
     def text_or_file(self, text: str | None, node: str, scope: _Scope, field_name: str) -> None:
-        if text is None or not _looks_like_file(text):
+        if text is None or not names_text_file(text):
             return
         loc = (*scope.loc, node, field_name)
         path = self.project.resolve_path(text.strip())
@@ -590,7 +606,18 @@ class _Compiler:
     def check_hidden(
         self, value: Any, where: str, loc: tuple[str | int, ...], node: str | None = None
     ) -> None:
-        """Warn about characters nobody reading the file would see, but a model would."""
+        """Refuse keys written into a file; warn about characters only a model would see."""
+        # A digit tells a key from words with hyphens.
+        keys = [k for text in _strings(value) for k in key_matches(text) if re.search(r"\d", k)]
+        if keys:
+            self.report(
+                "key_in_file",
+                f"{where[0].upper()}{where[1:]} holds what looks like {key_kind(keys[0])}.",
+                "Take it out and replace it at its provider. Store the new one with: texo secrets "
+                "set <name>, and name it under auth: or in texo.toml.",
+                loc,
+                node,
+            )
         codes = hidden_in("\n".join(_strings(value)))
         if codes:
             listed = ", ".join(codes[:5]) + (f" and {len(codes) - 5} more" if codes[5:] else "")
@@ -804,13 +831,16 @@ class _Compiler:
 
     def node(self, name: str, spec: Node, scope: _Scope) -> PlanNode:
         """Check one node and resolve what the runtime needs for it."""
-        pn = PlanNode(id=name, spec=spec, preds=tuple(sorted(scope.preds.get(name, ()))))
+        pn = PlanNode(id=name, spec=spec, preds=tuple(scope.preds.get(name, ())))
         _HANDLERS[type(spec)](self, name, spec, scope, pn)
+        fallback = getattr(spec, "fallback_model", None)
+        if isinstance(fallback, str):
+            pn.fallback = self.model(fallback, name, scope, "fallback_model")
         return pn
 
     def llm_node(self, name: str, spec: LlmNode, scope: _Scope, pn: PlanNode) -> None:
         pn.model = self.model(spec.model, name, scope, "model")
-        self.text_or_file(spec.prompt, name, scope, "prompt")
+        self.check_prompt(spec, name, scope)
         self.text_or_file(spec.system, name, scope, "system")
         self.value_type(spec.input, name, scope, f"node '{name}' input")
         pn.output_type = (
@@ -850,7 +880,7 @@ class _Compiler:
     def transform_node(self, name: str, spec: TransformNode, scope: _Scope, pn: PlanNode) -> None:
         self.value_type(spec.input, name, scope, f"node '{name}' input")
         if spec.template is not None:
-            self._check_template(spec.template, name, scope)
+            self._check_template(spec.template, name, scope, "template", spec.input)
             pn.output_type = TEXT_OUTPUT
         else:
             pn.output_type = self.value_type(spec.set, name, scope, f"node '{name}' set")
@@ -879,7 +909,7 @@ class _Compiler:
         pn.output_type = self.value_type(spec.input, name, scope, f"node '{name}' input")
 
     def merge_node(self, name: str, spec: MergeNode, scope: _Scope, pn: PlanNode) -> None:
-        preds = sorted(scope.preds.get(name, ()))
+        preds = pn.preds
         if not preds:
             self.report(
                 "merge_without_inputs",
@@ -1043,13 +1073,22 @@ class _Compiler:
             loop_input=scope.loop_input,
             loop_types=scope.loop_types,
         )
-        inner.preds = {"node": set()}
+        inner.preds = {"node": {}}
         inner.ancestors = {"node": set()}
         step = self.node("node", spec.node, inner)
         pn.body = Plan(name=f"{name}.node", nodes={"node": step}, order=("node",))
         pn.output_type = FieldSpec(type="array", items=step.output_type or FieldSpec())
 
     def loop(self, name: str, spec: LoopNode, scope: _Scope, pn: PlanNode) -> None:
+        if "rounds" in spec.nodes:
+            self.report(
+                "reserved_name",
+                f"Loop '{name}' has a step named 'rounds', which is where a loop puts the number "
+                "of its rounds.",
+                "Give the step another name.",
+                (*scope.loc, name, "nodes", "rounds"),
+                name,
+            )
         loop_input = self.value_type(spec.input, name, scope, f"loop '{name}' input")
         inner = _Scope(
             loc=(*scope.loc, name, "nodes"),
@@ -1085,27 +1124,48 @@ class _Compiler:
             }
         )
 
-    def _check_template(self, template: str, name: str, scope: _Scope) -> None:
+    def _check_template(
+        self, template: str, name: str, scope: _Scope, field_name: str, given: Any
+    ) -> None:
+        """Report a template that cannot be filled in, and names that ``given`` does not have."""
         from jinja2 import TemplateSyntaxError  # noqa: PLC0415 - imported lazily (lightweight)
-        from jinja2.sandbox import SandboxedEnvironment  # noqa: PLC0415
 
+        from texoflow.runtime.templates import names_used  # noqa: PLC0415
+
+        loc = (*scope.loc, name, field_name)
         try:
-            SandboxedEnvironment(autoescape=False).parse(template)
+            names = names_used(template)
         except (RecursionError, MemoryError):
             self.report(
                 "bad_template",
-                f"Transform '{name}' template is nested too deeply to read.",
+                f"The {field_name} of '{name}' is nested too deeply to read.",
                 "Simplify the template.",
-                (*scope.loc, name, "template"),
+                loc,
                 name,
             )
+            return
         except TemplateSyntaxError as exc:
             self.report(
                 "bad_template",
-                f"Transform '{name}' template is not valid: {exc.message}.",
+                f"The {field_name} of '{name}' is not a valid template: "
+                f"{(exc.message or 'unknown').rstrip('.')}.",
                 "Check the {{ }} and {% %} tags.",
-                (*scope.loc, name, "template"),
+                loc,
                 name,
+            )
+            return
+        if given is not None and not isinstance(given, Mapping):
+            return  # its fields are known when it runs
+        known = {"input", *(given or {})}
+        for unknown in sorted(names - known):
+            self.report(
+                "unknown_name",
+                f"The {field_name} of '{name}' uses '{unknown}', which its input does not have.",
+                f"Add '{unknown}' to input: on this step, or correct the name."
+                + _suggest(unknown, known),
+                loc,
+                name,
+                severity="warning",  # "is defined" and default() may ask for a name on purpose
             )
 
     # ---------------------------------------------------------------- graph
@@ -1119,7 +1179,7 @@ class _Compiler:
         plan_nodes: dict[str, PlanNode] = {}
         for node_id in order:
             pn = self.node(node_id, nodes[node_id], scope)
-            pn.succs = tuple(scope.succs[node_id])
+            pn.branches = frozenset(p for p in pn.preds if isinstance(nodes[p], BranchNode))
             scope.types[node_id] = pn.output_type
             plan_nodes[node_id] = pn
         return Plan(name=name, nodes=plan_nodes, order=order)
@@ -1137,13 +1197,6 @@ class _Compiler:
         if plan is None:
             return CompileResult(None, self.diagnostics)
         plan.outputs = self.outputs(scope, plan)
-        for node_id in plan.order:
-            spec = plan.nodes[node_id].spec
-            fallback = getattr(spec, "fallback_model", None)
-            if isinstance(fallback, str):
-                plan.nodes[node_id].fallback = self.model(
-                    fallback, node_id, scope, "fallback_model"
-                )
         self.check_secrets()
         plan.secrets = frozenset(flow.permissions.secrets)
         self.check_trifecta(plan)
@@ -1153,7 +1206,7 @@ class _Compiler:
             flow.model_dump(exclude={"nodes"}), "workflow's settings", ("description",)
         )
         for name, field_spec in flow.inputs.items():
-            if field_spec.default is not None and not value_matches(field_spec.default, field_spec):
+            if field_spec.default is not None and problems(field_spec.default, field_spec):
                 self.report(
                     "bad_default",
                     f"Input '{name}' default does not match its type {field_spec.kind}.",
@@ -1189,8 +1242,8 @@ class _Compiler:
                         )
                     setters[key] = node_id
                     sources[key] = value
-        everything = _Scope(loc=("outputs",), ids=[*scope.ids, "__outputs__"], types=scope.types)
-        everything.ancestors = {"__outputs__": set(scope.ids)}
+        everything = _Scope(loc=("outputs",), ids=[*scope.ids, _OUTPUTS], types=scope.types)
+        everything.ancestors = {_OUTPUTS: set(scope.ids)}
         for key, out in self.flow.outputs.items():
             if out.source is not None:
                 if key in setters:
@@ -1200,7 +1253,7 @@ class _Compiler:
                         "Use one of them.",
                         ("outputs", key),
                     )
-                produced = self.value_type(out.source, "__outputs__", everything, f"output '{key}'")
+                produced = self.value_type(out.source, _OUTPUTS, everything, f"output '{key}'")
                 sources[key] = out.source
             elif key in setters:
                 produced = None

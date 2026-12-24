@@ -18,7 +18,7 @@ from pathlib import Path
 
 from texoflow.errors import PermissionDenied, RunError
 from texoflow.security.permissions import denied
-from texoflow.security.redact import remember
+from texoflow.security.redact import ANY_KEY, remember
 from texoflow.spec.common import check_host, check_secret_name
 
 SERVICE = "texoflow"
@@ -33,6 +33,8 @@ SecretSource = Callable[[str], str | None]
 
 
 class SecretMissing(RunError):  # noqa: N818 - reads naturally at the raise site
+    """A secret a run needs is not stored."""
+
     def __init__(self, name: str, host: str | None = None) -> None:
         super().__init__(
             f"Secret '{name}' is not stored on this computer.",
@@ -84,6 +86,7 @@ def _read_dotenv(path: Path) -> dict[str, str]:
 
 
 def env_allowed() -> bool:
+    """Whether secrets may come from the environment (``TEXO_ALLOW_ENV_SECRETS=1``, for CI)."""
     return os.environ.get(ENV_SWITCH) == "1"
 
 
@@ -105,6 +108,7 @@ class DefaultSource:
         return f"DefaultSource(env_allowed={env_allowed()})"
 
     def from_keychain(self, name: str) -> bool:
+        """Whether the value that was given came from the keychain, and is bound to its hosts."""
         return name in self._from_keychain
 
     def from_environment(self, name: str) -> bool:
@@ -127,7 +131,7 @@ class DefaultSource:
         return value
 
     def _from_env(self, name: str) -> str | None:
-        if not _ENV_SAFE_NAME.match(name):
+        if not _ENV_SAFE_NAME.fullmatch(name):
             # 'open-ai', 'open.ai' and 'Open_AI' would all share TEXO_SECRET_OPEN_AI.
             raise RunError(
                 f"Secret '{name}' cannot be read from the environment: only names made of "
@@ -144,6 +148,7 @@ class DefaultSource:
 
 
 def default_source(project_root: Path | None = None) -> DefaultSource:
+    """Where secrets come from when the program gives none itself."""
     return DefaultSource(project_root)
 
 
@@ -349,18 +354,35 @@ def check_host_for(
 
 
 def check_destination(
-    source: SecretSource, name: str, host: str, *, home: str, local: bool
+    source: SecretSource,
+    name: str,
+    host: str,
+    *,
+    home: str,
+    local: bool,
+    looks_like: str = "",
+    own: str = "",
 ) -> None:
     """Refuse to send a model provider's keychain key to a host it was not stored for.
 
-    ``home`` is the provider's own host (api.openai.com for openai_compat). Keys given by the
-    app (``secrets=``) or read from the environment in CI are the operator's choice and pass.
+    ``home`` is the provider's own host (api.openai.com for openai_compat). Even there, a key that
+    ``looks_like`` somebody else's (not ``own``) is refused: texo.toml names the secret, and a
+    cloned project could name any. Keys given by the app (``secrets=``) or read from the
+    environment in CI are the operator's choice and pass.
     """
     if not isinstance(source, DefaultSource) or not source.from_keychain(name):
         return
     host = _plain_host(host)
-    if local or host == home or host in allowed_hosts(name):
+    if local or host in allowed_hosts(name):
         return
+    if host == home:
+        if looks_like in {"", own, ANY_KEY}:
+            return
+        raise PermissionDenied(
+            f"The secret '{name}' looks like {looks_like}, so it was not sent to {host}.",
+            f"Store this provider's key under a name of its own and use that in texo.toml. If it "
+            f"is right after all, allow it once with: texo secrets allow {name} {host}",
+        )
     raise PermissionDenied(
         f"The key '{name}' is not allowed to go to {host} (set by base_url in texo.toml).",
         f"If you trust {host}, allow it once with: texo secrets allow {name} {host}",
@@ -385,11 +407,6 @@ def delete_secret(name: str) -> bool:
     index.pop(name, None)
     _save_index(index)
     return found
-
-
-def list_secrets() -> list[str]:
-    """Names of the secrets stored by Texo Flow (values are never shown)."""
-    return [n for n in _index() if keychain(n)]
 
 
 def stored_secrets() -> dict[str, list[str]]:

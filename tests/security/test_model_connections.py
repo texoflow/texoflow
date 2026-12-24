@@ -1,4 +1,4 @@
-"""Regression tests for the Phase 4 security review (M1-M6, L1-L10)."""
+"""Keys and connections to model providers: where a key goes, and what never shows one."""
 
 from __future__ import annotations
 

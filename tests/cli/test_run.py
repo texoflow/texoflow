@@ -1,4 +1,4 @@
-"""C-1: ``texo run`` with inputs, replay, pause and resume, and JSON output."""
+"""``texo run`` with inputs, replay, pause and resume, and JSON output."""
 
 from __future__ import annotations
 

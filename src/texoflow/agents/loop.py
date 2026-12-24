@@ -323,12 +323,14 @@ async def run_agent(
             async with asyncio.timeout(agent.limits.timeout_s):
                 result = await loop.run(value)
         except TimeoutError:
+            in_thread = bool(ctx.threads_started) if node is None else node in ctx.threads_started
             raise RunError(
                 f"Agent '{agent.name}' took longer than {agent.limits.timeout_s:g} s.",
-                "Raise limits.timeout_s on the agent, or make its task narrower.",
+                "Raise limits.timeout_s on the agent, or make its task narrower."
+                + (" A Python tool may still be finishing in the background." if in_thread else ""),
                 node=node,
                 code="timeout",
-                retryable=True,
+                retryable=not in_thread,
             ) from None
     result.cost_usd = own.spent
     return result

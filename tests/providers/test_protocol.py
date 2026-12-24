@@ -42,7 +42,7 @@ def test_missing_extra_says_what_to_install(
     monkeypatch.setitem(sys.modules, module, None)  # makes 'import module' raise ImportError
     with pytest.raises(ProviderError) as caught:
         cls(api_key="k")
-    assert f"pip install 'texoflow[{extra}]'" in str(caught.value)
+    assert f'pip install "texoflow[{extra}]"' in str(caught.value)
     assert kind in str(caught.value)
 
 
@@ -58,13 +58,12 @@ def _project(tmp_path: Path, kind: str) -> Project:
 def test_providers_builds_each_kind_with_the_stored_key(
     tmp_path: Path, kind: str, cls: type, extra: str, module: str
 ) -> None:
-    set_secret("main", KEY)
+    set_secret("main", KEY.removeprefix("sk-"))  # shaped like nobody's key in particular
     providers = Providers(_project(tmp_path, kind))
     built = providers.get(ModelRef("main", "m"))
     assert isinstance(built, cls)
     assert providers.get(ModelRef("main", "other")) is built  # one client per provider
-    assert KEY not in repr(built)
-    assert KEY not in repr(providers)
+    assert KEY.removeprefix("sk-") not in repr(built) + repr(providers)
 
 
 async def test_built_adapter_sends_the_key_and_honours_the_timeout(tmp_path: Path) -> None:

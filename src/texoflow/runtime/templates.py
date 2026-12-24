@@ -340,6 +340,14 @@ def _sandbox() -> Callable[[], Any]:
     return BoundedSandbox
 
 
+def names_used(template: str) -> set[str]:
+    """The names a template expects to be given. Raises Jinja2's TemplateSyntaxError."""
+    from jinja2 import meta  # noqa: PLC0415 - lazy (lightweight)
+
+    sandbox = _sandbox()()
+    return set(meta.find_undeclared_variables(sandbox.parse(template))) - set(sandbox.globals)
+
+
 def render(template: str, variables: Mapping[str, Any], what: str) -> str:
     """Fill a template in Jinja2's sandbox: no access to Python internals, files or imports.
 

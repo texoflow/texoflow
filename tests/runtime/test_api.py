@@ -102,7 +102,8 @@ nodes:
 
 def test_inputs_as_keywords_or_mapping_with_defaults(make_flow: FlowFactory) -> None:
     flow = make_flow(INPUTS)
-    assert flow.run(text="hi").outputs == {"echo": {"text": "hi", "count": 2}}
+    # "tags" is optional: a step can read it, as null, when nobody passed it.
+    assert flow.run(text="hi").outputs == {"echo": {"text": "hi", "count": 2, "tags": None}}
     assert flow.run(inputs={"text": "hi", "count": 5}).outputs["echo"]["count"] == 5
 
 

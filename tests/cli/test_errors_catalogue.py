@@ -1,6 +1,6 @@
-"""C-4: an error reads the same in the CLI as everywhere else (``Diagnostic.render``).
+"""An error reads the same in the CLI as everywhere else (``Diagnostic.render``).
 
-The Studio (phase 6) shows the same ``Diagnostic`` objects; this test pins the CLI side, so the
+The Studio shows the same ``Diagnostic`` objects; this test pins the CLI side, so the
 wording a user learns in one place is the wording they see in the other.
 """
 
@@ -65,13 +65,13 @@ def test_every_error_has_a_fix(texo: Texo, workdir: Path) -> None:
 def test_an_unexpected_error_never_shows_its_text(
     texo: Texo, workdir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Phase 5 review M4: a traceback or message could hold a key.
+    # A traceback or message could hold a key.
     def boom(*_args: object) -> int:
         raise ValueError("leaked sk-proj-abcdefghijklmnopqrstuvwxyz0123")
 
     monkeypatch.setattr("texoflow.cli.commands.lint", boom)
     result = texo("lint")
     assert result.exit_code == 1
-    assert "Unexpected error: ValueError." in result.stderr
+    assert "Unexpected error: ValueError at cli/__init__.py:" in result.stderr
     assert "sk-proj" not in result.stdout + result.stderr
     assert "Traceback" not in result.stdout + result.stderr

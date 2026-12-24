@@ -9,7 +9,7 @@ import pytest
 
 from tests.runtime.conftest import FlowFactory
 from texoflow.errors import PermissionDenied
-from texoflow.nodes.io import host_allowed
+from texoflow.security.permissions import host_allowed
 from texoflow.security.secrets import Secrets
 
 SECRET_VALUE = "hk_live_5c9d2e7f1a3b4c6d8e0f"

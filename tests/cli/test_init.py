@@ -1,4 +1,4 @@
-"""C-1: ``texo init`` and ``texo templates``."""
+"""``texo init`` and ``texo templates``."""
 
 from __future__ import annotations
 
@@ -119,3 +119,19 @@ def test_a_template_never_follows_a_linked_folder(tmp_path: Path, folder: str) -
 
 def test_the_easiest_template_is_listed_first() -> None:
     assert list(templates())[:2] == ["hello", "support_triage"]
+
+
+def test_init_only_adds_to_an_existing_gitignore(texo: Texo, workdir: Path) -> None:
+    (workdir / ".gitignore").write_bytes(b"dist/\r\nbuild/\r\n")
+    assert texo("init").exit_code == 0
+    assert (workdir / ".gitignore").read_bytes().startswith(b"dist/\r\nbuild/\r\n")
+    assert b".texo/" in (workdir / ".gitignore").read_bytes()
+
+
+def test_init_leaves_a_gitignore_it_cannot_read(texo: Texo, workdir: Path) -> None:
+    before = "dist/\n".encode("utf-16")  # what PowerShell's ">" writes
+    (workdir / ".gitignore").write_bytes(before)
+    result = texo("init")
+    assert result.exit_code == 0
+    assert (workdir / ".gitignore").read_bytes() == before
+    assert "add .texo/ yourself" in result.stdout.replace("\n", " ")

@@ -1,4 +1,4 @@
-"""Regression tests for the Phase 3 security review (M1-M5, L1-L10)."""
+"""Steps, requests and stored runs stay inside their limits, whatever a workflow or server does."""
 
 from __future__ import annotations
 

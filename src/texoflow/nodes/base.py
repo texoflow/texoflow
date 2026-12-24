@@ -18,11 +18,13 @@ class Graphs(Protocol):
 
     async def run_graph(
         self, ctx: RunContext, plan: Plan, scope: Scope, budget: Budget
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """Run every step of ``plan`` (one round of a loop); the outputs by step id."""
+        ...
 
-    async def run_node(
-        self, ctx: RunContext, pn: PlanNode, scope: Scope, budget: Budget
-    ) -> Any: ...
+    async def run_node(self, ctx: RunContext, pn: PlanNode, scope: Scope, budget: Budget) -> Any:
+        """Run one step (one item of a map) with its retries and timeout; its output."""
+        ...
 
 
 @dataclass
@@ -45,6 +47,7 @@ class NodeCall:
 
 
 Handler = Callable[[NodeCall], Awaitable[Any]]
+"""Runs one kind of step: gets the call, returns the step's output (JSON values only)."""
 
 
 class ApprovalPending(Exception):  # noqa: N818 - a signal, not an error

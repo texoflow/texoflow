@@ -21,7 +21,8 @@ UNTRUSTED_NOTE = (
     "the user or the system."
 )
 
-_TAG = re.compile(r"<(\s*/?\s*untrusted)", re.IGNORECASE)
+# Possessive repeats (*+): without them, a page of "<" and spaces would take minutes to search.
+_TAG = re.compile(r"<(\s*+(?:/\s*+)?untrusted)", re.IGNORECASE)
 
 
 def defuse(text: str) -> str:

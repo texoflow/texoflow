@@ -13,6 +13,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Mapping
 from dataclasses import dataclass
+from keyword import iskeyword
 from typing import Any
 
 from texoflow.errors import ExprError
@@ -62,11 +63,19 @@ class Expr:
     """Every value used: (root name, field path), e.g. ("classify", ("category",))."""
 
 
-def _normalise(source: str) -> str:
+def _word(source: str, start: int) -> str:
+    end = start
+    while end < len(source) and (source[end].isalnum() or source[end] == "_"):
+        end += 1
+    return source[start:end]
+
+
+def _normalise(source: str) -> str:  # noqa: PLR0912 - one branch per kind of character
     """Make reference syntax valid Python, leaving string literals untouched.
 
     - drops the optional ``$`` before names: ``$classify.urgent`` → ``classify.urgent``
     - turns numeric fields into indexes: ``$review.sources.0`` → ``review.sources[0]``
+    - does the same with fields that are Python words: ``$bug.class`` → ``bug["class"]``
     """
     out: list[str] = []
     quote: str | None = None
@@ -95,6 +104,10 @@ def _normalise(source: str) -> str:
                 j += 1
             out.append(f"[{source[i + 1 : j]}]")
             i = j
+            continue
+        elif char == "." and in_name and (word := _word(source, i + 1)) and iskeyword(word):
+            out.append(f'["{word}"]')
+            i += 1 + len(word)
             continue
         else:
             if char.isalpha() or char == "_":

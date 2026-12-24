@@ -1,4 +1,4 @@
-"""Regression tests for the Phase 9 security review of the runtime.
+"""Money and code: every call is charged, and only code the project chose is run.
 
 Spending that was not recorded, tools that ran code from configuration alone, approvals that
 outlived a change of tool code, flow limits that did nothing, and template memory.
@@ -39,6 +39,7 @@ from texoflow.providers import (
 )
 from texoflow.providers.anthropic import AnthropicProvider
 from texoflow.providers.openai_compat import OpenAICompatProvider
+from texoflow.runtime import context
 from texoflow.runtime.budget import Budget, daily
 from texoflow.runtime.checkpoints import MemoryStore
 from texoflow.runtime.context import render
@@ -328,6 +329,13 @@ def _estimate(make_flow: FlowFactory) -> float:
     return make_flow(ONE + "limits: {timeout_s: 0.02}\n", provider=Paid(hangs)).run().cost_usd
 
 
+@pytest.fixture
+def expected_length(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What is set aside for a call is what it is estimated to cost: round numbers to count with."""
+    monkeypatch.setattr(context, "LONGEST_OUTPUT_TOKENS", context.EXPECTED_OUTPUT_TOKENS)
+
+
+@pytest.mark.usefixtures("expected_length")
 def test_calls_in_flight_count_against_the_limit(make_flow: FlowFactory) -> None:
     each = _estimate(make_flow)
     provider = answers(each)  # every call costs what was estimated
@@ -339,6 +347,7 @@ def test_calls_in_flight_count_against_the_limit(make_flow: FlowFactory) -> None
     assert result.cost_usd <= limit + each  # one call over at most, as in a run without a map
 
 
+@pytest.mark.usefixtures("expected_length")
 def test_calls_wait_for_room_instead_of_failing(make_flow: FlowFactory) -> None:
     """A small budget stays usable: most calls cost far less than estimated."""
     each = _estimate(make_flow)
@@ -412,6 +421,7 @@ def test_a_reservation_leaves_no_rounding_dust() -> None:
     assert (budget.spent, budget.reserved, budget.calls) == (0, 0, 0)
 
 
+@pytest.mark.usefixtures("expected_length")
 def test_parallel_branches_share_the_reservations(make_flow: FlowFactory) -> None:
     each = _estimate(make_flow)
     provider = answers(each)
@@ -1242,3 +1252,36 @@ def test_two_projects_with_modules_of_the_same_name_stay_apart(
         roots[2] / "f.flow.yaml", provider=FakeProvider(), tools={"t": lambda query: {"ok": 1}}
     )
     assert given.run().nodes["s"].output == {"ok": 1}
+
+
+def test_long_answers_side_by_side_pass_the_limit_by_one_call_at_most(
+    make_flow: FlowFactory,
+) -> None:
+    async def long_answer(request: ChatRequest) -> ChatResponse:
+        await asyncio.sleep(0.02)
+        return ChatResponse(text="ok", usage=Usage(100, 9_000))
+
+    text = (
+        "inputs: {items: {type: array}}\n"
+        "nodes:\n  each:\n    type: map\n    over: $inputs.items\n    concurrency: 20\n"
+        "    node: {type: llm, model: fast, prompt: Hello}\n"
+    )
+    one = make_flow(ONE, provider=Paid(long_answer), store=MemoryStore()).run().cost_usd
+    limit = one * 1.5
+    provider = Paid(long_answer)
+    result = make_flow(
+        text + f"limits: {{max_cost_usd: {limit:.8f}}}\n", provider=provider, store=MemoryStore()
+    ).run(items=["x"] * 20)
+    assert result.status == "failed"
+    assert result.cost_usd <= limit + one + 1e-9
+
+
+@pytest.mark.parametrize("count", [-5, float("nan"), 10**30, "many"])
+def test_impossible_token_counts_do_not_make_a_call_free(
+    make_flow: FlowFactory, count: Any
+) -> None:
+    async def odd(request: ChatRequest) -> ChatResponse:
+        return ChatResponse(text="ok", usage=Usage(count, count))
+
+    result = make_flow(ONE, provider=Paid(odd), store=MemoryStore()).run()
+    assert 0 < result.cost_usd < 1

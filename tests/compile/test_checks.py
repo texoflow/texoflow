@@ -531,7 +531,7 @@ def test_merge_without_inputs(project: Project) -> None:
 def test_bad_template(project: Project) -> None:
     node = {"type": "transform", "template": "Hello {{ name"}
     d = only(check(project, flow({"t": node})), "bad_template")
-    assert d.message.startswith("Transform 't' template is not valid")
+    assert d.message.startswith("The template of 't' is not a valid template")
 
 
 # --------------------------------------------------------------- outputs

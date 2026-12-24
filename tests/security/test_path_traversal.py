@@ -1,4 +1,4 @@
-"""S-2: file access never leaves the project, and secrets and run history are never reachable."""
+"""File access never leaves the project, and secrets and run history are never reachable."""
 
 from __future__ import annotations
 
@@ -80,6 +80,17 @@ def test_paths_that_leave_the_project_are_refused(proj: Project, path: str) -> N
         ".texo/runs.db",
         ".Texo/runs.db",
         "data/../.texo/runs.db",
+        "data/id_dsa",
+        "data/server.ppk",
+        "data/server.pkcs12",
+        "data/passwords.kdbx",
+        "data/secret.gpg",
+        "_netrc",
+        ".pgpass",
+        ".vault-token",
+        ".kube/config",
+        ".docker/config.json",
+        ".azure/accessTokens.json",
     ],
 )
 def test_secrets_and_history_are_never_reachable(proj: Project, path: str) -> None:
@@ -158,7 +169,6 @@ def test_traversal_through_a_tool_in_a_flow(make_flow: FlowFactory, project_copy
     ],
 )
 def test_common_secret_files_are_never_reachable(proj: Project, path: str) -> None:
-    # Phase 5 review L6.
     with pytest.raises(PermissionDenied):
         EVERYTHING.check_file(proj, path, "read", node="n")
 
@@ -176,7 +186,7 @@ def test_common_secret_files_are_never_reachable(proj: Project, path: str) -> No
     ],
 )
 def test_code_and_config_may_be_read_but_never_written(proj: Project, path: str) -> None:
-    # Phase 5 review M6: writing code or config would run it next time.
+    # Writing code or config would run it next time.
     with pytest.raises(PermissionDenied):
         EVERYTHING.check_file(proj, path, "write", node="n")
 
@@ -187,10 +197,9 @@ def test_data_files_may_still_be_written(proj: Project) -> None:
 
 
 def test_an_empty_grant_allows_nothing() -> None:
-    # Phase 5 review L7: no layers means no permissions, not all of them.
+    # No layers means no permissions, not all of them.
     empty = Grant(())
     assert not empty.private_network
     assert not empty.allows_host("example.com")
-    assert not empty.allows_secret("openai")
     with pytest.raises(PermissionDenied):
         empty.check_secret("openai", node="n")

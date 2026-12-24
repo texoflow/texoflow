@@ -1,4 +1,4 @@
-"""T-2 in the Studio: three questions lead to a template, offline and by keyboard."""
+"""The wizard in the Studio: three questions lead to a template, offline and by keyboard."""
 
 from __future__ import annotations
 

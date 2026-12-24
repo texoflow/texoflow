@@ -62,7 +62,12 @@ async def watch(root: Path, publish: Publish, stop: asyncio.Event) -> None:
     """
     root = root.resolve()
     while not stop.is_set():
-        folders = [root / name for name in FOLDERS if (root / name).is_dir()]
+        # Not through links: a cloned project could have this computer's whole disk watched.
+        folders = [
+            root / name
+            for name in FOLDERS
+            if (root / name).is_dir() and (root / name).resolve().is_relative_to(root)
+        ]
         restart = asyncio.Event()
         try:
             async with asyncio.TaskGroup() as group:

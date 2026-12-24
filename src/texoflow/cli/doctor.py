@@ -11,15 +11,31 @@ import os
 import sys
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from importlib.util import find_spec
 from pathlib import Path
+from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from texoflow.cli import output as out
 from texoflow.cli.commands import plural
 from texoflow.cli.output import escape
 from texoflow.errors import SpecError, TexoError
-from texoflow.project import CONFIG_NAME, Project
-from texoflow.security.redact import key_kind, key_matches
+from texoflow.project import CONFIG_NAME, Project, ProviderConfig
+from texoflow.providers._sdk import DEFAULT_URLS
+from texoflow.providers.pricing import is_local
+from texoflow.security.redact import key_kind, key_matches, redact
+from texoflow.security.secrets import env_allowed
+from texoflow.spec.yamlio import FLOW_SUFFIX
 
+if TYPE_CHECKING:
+    from texoflow.security.secrets import DefaultSource
+
+_PACKAGES = {
+    "openai_compat": ("openai", "openai"),
+    "anthropic": ("anthropic", "anthropic"),
+    "gemini": ("gemini", "google.genai"),
+}
+"""For each kind of provider: the extra of texoflow, and the package it brings."""
 SKIP_DIRS = frozenset(
     {
         ".git",
@@ -129,6 +145,10 @@ def doctor(path: Path | None) -> int:
     version = ".".join(map(str, sys.version_info[:3]))
     out.status("ok", "ok", f"Python {version}")
     start = (path or Path.cwd()).resolve()
+    if not start.exists():
+        raise TexoError(
+            f"There is no folder {start.as_posix()}.", "Check the path.", code="no_folder"
+        )
     project: Project | None = None
     try:
         project = Project.find(start)
@@ -145,8 +165,10 @@ def doctor(path: Path | None) -> int:
                 out.diagnostic(d)
     root = project.root if project is not None else start
     if project is not None:
-        problems += _check_keys(project)
-        problems += _check_flows(project, flow_files(project))
+        _check_packages(project)
+        secrets: dict[str, str] = {}
+        broken = _check_flows(project, flow_files(project), secrets)
+        problems += _check_keys(project, secrets) + broken
         _check_gitignore(project.root)
     found = scan(root)
     leaks = found.leaks
@@ -154,8 +176,14 @@ def doctor(path: Path | None) -> int:
         out.status(
             "note",
             "warning",
-            f"{escape(env)} exists. Texo Flow never reads it; keep keys in the OS keychain "
-            "(texo secrets set <name>) and keep .env files out of git.",
+            f"{escape(redact(env))} exists. "
+            + (
+                "TEXO_ALLOW_ENV_SECRETS is set, so keys in the project's own .env are used. Keep "
+                "it out of git."
+                if env_allowed()
+                else "Texo Flow never reads it; keep keys in the OS keychain "
+                "(texo secrets set <name>) and keep .env files out of git."
+            ),
         )
     _say_unread(found)
     if leaks:
@@ -164,7 +192,7 @@ def doctor(path: Path | None) -> int:
             out.status(
                 "leak",
                 "blocked",
-                f"{escape(leak.path)}:{leak.line}: looks like {escape(leak.kind)}",
+                f"{escape(redact(leak.path))}:{leak.line}: looks like {escape(leak.kind)}",
             )
         out.say(
             "  Fix: remove the key from the file, revoke it with its provider (it may already "
@@ -203,8 +231,42 @@ def _say_unread(found: Scan) -> None:
         )
 
 
-def _check_keys(project: Project) -> int:
-    from texoflow.security.secrets import stored_secrets  # noqa: PLC0415
+def _check_packages(project: Project) -> None:
+    """Name the packages that are missing. A note only: tests on recordings run without them."""
+    for name, provider in sorted(project.config.providers.items()):
+        if provider.kind in _PACKAGES:
+            extra, package = _PACKAGES[provider.kind]
+            try:
+                found = find_spec(package) is not None
+            except ModuleNotFoundError:  # the parent of google.genai
+                found = False
+            if not found:
+                out.status(
+                    "note",
+                    "warning",
+                    f"provider '{escape(name)}' needs the '{package}' package before it can "
+                    f'answer. Install it with: pip install "texoflow{escape(f"[{extra}]")}"',
+                )
+
+
+def _in_environment(source: DefaultSource, secret: str) -> bool:
+    try:
+        return source.from_environment(secret)
+    except TexoError:  # a name that no environment variable can have
+        return False
+
+
+def _other_host(provider: ProviderConfig) -> str | None:
+    """The host a provider's key goes to, unless it is the provider's own or this computer."""
+    address = provider.base_url or DEFAULT_URLS[provider.kind]
+    host = (urlsplit(address).hostname or "").lower().rstrip(".")
+    own = host == urlsplit(DEFAULT_URLS[provider.kind]).hostname
+    return None if own or is_local(address) else host
+
+
+def _check_keys(project: Project, others: dict[str, str]) -> int:
+    """The keys of the providers, and ``others``: secrets by name, with what uses them."""
+    from texoflow.security.secrets import default_source, stored_secrets  # noqa: PLC0415
 
     needed = {
         name: config.secret
@@ -213,16 +275,39 @@ def _check_keys(project: Project) -> int:
     }
     if not needed:
         out.status("ok", "ok", "no provider needs a key (local models)")
+    others = {name: user for name, user in others.items() if name not in needed.values()}
+    names = {*needed.values(), *others}
+    if not names:
         return 0
-    try:
-        stored = stored_secrets()
-    except TexoError as exc:
-        out.status("problem", "error", escape(exc.message))
-        out.say(f"  Fix: {escape(exc.fix)}")
-        return 1
+    source = default_source(project.root)
+    given = {s for s in names if _in_environment(source, s)}
+    stored: dict[str, list[str]] = {}
+    if not given.issuperset(names):
+        try:
+            stored = stored_secrets()
+        except TexoError as exc:
+            out.status("problem", "error", escape(exc.message))
+            out.say(f"  Fix: {escape(exc.fix)}")
+            return 1
     missing = 0
     for provider, secret in sorted(needed.items()):
-        if secret in stored:
+        host = _other_host(project.config.providers[provider])
+        if secret in given:
+            out.status(
+                "ok",
+                "ok",
+                f"key '{escape(secret)}' for provider '{escape(provider)}' is in the environment",
+            )
+        elif secret in stored and host is not None and host not in stored[secret]:
+            missing += 1
+            out.status(
+                "problem",
+                "error",
+                f"key '{escape(secret)}' for provider '{escape(provider)}' is stored, but may not "
+                f"go to {escape(host)}. Fix, if you trust it: texo secrets allow {escape(secret)} "
+                f"{escape(host)}",
+            )
+        elif secret in stored:
             out.status(
                 "ok", "ok", f"key '{escape(secret)}' for provider '{escape(provider)}' is stored"
             )
@@ -234,17 +319,34 @@ def _check_keys(project: Project) -> int:
                 f"key '{escape(secret)}' for provider '{escape(provider)}' is not stored. "
                 f"Fix: texo secrets set {escape(secret)}",
             )
+    for secret, user in sorted(others.items()):
+        if secret in given or secret in stored:
+            out.status("ok", "ok", f"secret '{escape(secret)}' for {escape(user)} is stored")
+        else:
+            missing += 1
+            out.status(
+                "missing",
+                "error",
+                f"secret '{escape(secret)}' for {escape(user)} is not stored. "
+                f"Fix: texo secrets set {escape(secret)}",
+            )
     return missing
 
 
-def _check_flows(project: Project, paths: list[Path]) -> int:
+def _check_flows(project: Project, paths: list[Path], secrets: dict[str, str]) -> int:
+    """Check every workflow, and note the secrets they ask for in ``secrets``."""
     from texoflow.compile import compile_document  # noqa: PLC0415
     from texoflow.spec.yamlio import load_flow  # noqa: PLC0415
 
     broken = 0
     for path in paths:
         try:
-            broken += bool(compile_document(load_flow(path), project).errors)
+            result = compile_document(load_flow(path), project)
+            broken += bool(result.errors)
+            if result.plan is not None:
+                name = path.name.removesuffix(FLOW_SUFFIX)
+                for secret in result.plan.secrets:
+                    secrets.setdefault(secret, f"workflow '{name}'")
         except SpecError:
             broken += 1
     if broken:

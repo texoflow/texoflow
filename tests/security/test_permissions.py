@@ -1,4 +1,4 @@
-"""S-1: permissions are enforced at call time, per flow and per agent; blocked calls are logged."""
+"""Permissions are enforced at call time, per flow and per agent; blocked calls are logged."""
 
 from __future__ import annotations
 
@@ -77,7 +77,8 @@ def perms(**data: Any) -> Permissions:
 def test_empty_grant_allows_nothing() -> None:
     grant = Grant(())
     assert not grant.allows_host("example.com")
-    assert not grant.allows_secret("x")
+    with pytest.raises(PermissionDenied):
+        grant.check_secret("x", node=None)
     assert not grant.allows_file("data/a.md", "read")
     assert not grant.private_network
 
@@ -87,8 +88,9 @@ def test_every_layer_must_allow() -> None:
     grant = Grant.of(flow).narrow(perms(network=["a.example.com"], secrets=["s"]), "agent 'x'")
     assert grant.allows_host("a.example.com")
     assert not grant.allows_host("b.example.com")
-    assert grant.allows_secret("s")
-    assert not grant.allows_secret("t")
+    grant.check_secret("s", node=None)
+    with pytest.raises(PermissionDenied, match="agent 'x'"):
+        grant.check_secret("t", node=None)
 
 
 def test_an_agent_cannot_widen_the_flow() -> None:
@@ -393,7 +395,7 @@ def test_agent_tools_get_the_agents_narrower_grant(make_flow: FlowFactory, built
 
 
 def test_tool_may_not_read_a_model_providers_key(make_flow: FlowFactory, builtins: Path) -> None:
-    # Phase 5 review M8: model keys only ever go to their provider's host.
+    # Model keys only ever go to their provider's host.
     def plain(texo: ToolContext) -> str:
         texo.secret("openai")
         return "used"

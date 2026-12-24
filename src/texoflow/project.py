@@ -30,6 +30,8 @@ from texoflow.spec.flow import is_labelled
 from texoflow.spec.yamlio import AGENT_SUFFIX, Document, load_agent, read_text
 
 CONFIG_NAME = "texo.toml"
+MAX_DOTS_IN_LINE = 1_000
+"""Python's TOML reader takes minutes for a key with very many dots (a.a.a.a...)."""
 # A prefix that marks a secret name in texo.toml, not a secret value.
 SECRET_PREFIX = "secret:"  # noqa: S105  # nosec B105
 _DEVICE_NAMES = frozenset(
@@ -183,7 +185,7 @@ class ToolConfig(SpecModel):
     def _import_path(cls, value: str) -> str:
         if value in BUILTIN_TOOLS:
             return value
-        if not _FUNCTION_RE.match(value):
+        if not _FUNCTION_RE.fullmatch(value):
             raise ValueError(f"function '{value}' must look like 'package.module:function'")
         module, function = value.split(":", 1)
         top = module.split(".", 1)[0]
@@ -246,7 +248,7 @@ class ProjectConfig(SpecModel):
     @classmethod
     def _price_keys(cls, value: dict[str, PriceConfig]) -> dict[str, PriceConfig]:
         for key in value:
-            if not _MODEL_RE.match(key):
+            if not _MODEL_RE.fullmatch(key):
                 raise ValueError(
                     f"price '{key}' must be named 'provider:model', like 'openai:gpt-4.1'"
                 )
@@ -256,7 +258,7 @@ class ProjectConfig(SpecModel):
     @classmethod
     def _provider_model(cls, value: dict[str, str]) -> dict[str, str]:
         for alias, target in value.items():
-            if not _MODEL_RE.match(target):
+            if not _MODEL_RE.fullmatch(target):
                 raise ValueError(
                     f"model alias '{alias}' must point to 'provider:model', like 'ollama:llama3.2'"
                 )
@@ -273,10 +275,12 @@ class ModelRef:
 
 
 def not_in_project(module: str) -> str:
+    """Why a tool function was refused: its module lies outside the project."""
     return f"'{module}' is not part of this project: it is imported from outside its folder."
 
 
 def opt_in_fix(tool: str) -> str:
+    """How to use such a function all the same."""
     return (
         "Write the tool as a function in your project (it can call the package). If you trust "
         f"every way a model may call the package's own function, add installed = true to "
@@ -300,6 +304,12 @@ def _python_files(root: Path, top: str) -> list[Path]:
     return found
 
 
+def _read_toml(text: str) -> dict[str, Any]:
+    if any(line.count(".") > MAX_DOTS_IN_LINE for line in text.splitlines()):
+        raise ValueError(f"a line has more than {MAX_DOTS_IN_LINE:,} dots")
+    return tomllib.loads(text)
+
+
 @dataclass
 class Project:
     """A folder with ``texo.toml``, ``agents/``, ``workflows/`` and ``prompts/``."""
@@ -315,13 +325,17 @@ class Project:
         path = root / CONFIG_NAME
         text = read_text(path)
         try:
-            data = tomllib.loads(text)
-        except tomllib.TOMLDecodeError as exc:
+            data = _read_toml(text)
+        except (ValueError, RecursionError) as exc:  # ValueError: syntax, or 5,000 digits
+            why = "it is nested too deeply" if isinstance(exc, RecursionError) else exc
             raise SpecError(
                 [
                     Diagnostic(
-                        f"texo.toml is not valid TOML: {exc}.",
-                        "Fix the syntax near the reported line.",
+                        f"texo.toml is not valid TOML: {why}.",
+                        "Each [section] and each name may appear once: put these settings into the "
+                        "one that is there."
+                        if "twice" in str(why) or "overwrite" in str(why)
+                        else "Fix the syntax near the reported line.",
                         file=path,
                         code="toml_syntax",
                     )
@@ -494,7 +508,3 @@ class Project:
                 raise SpecError(problems)
             self._agents = found
         return self._agents
-
-    def add_agent(self, doc: Document[AgentSpec]) -> None:
-        """Register an agent that is not (yet) on disk, e.g. created in code."""
-        self.agents()[doc.model.id] = doc

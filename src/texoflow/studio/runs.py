@@ -54,7 +54,10 @@ class Runs:
         """The latest runs of the workflow in ``workflows/<file>.flow.yaml``, newest first."""
         self.workspace.flow_path(file)
         names = {f["flow"] for f in self.workspace.flows() if f["name"] == file}
-        return [_summary(r) for r in self._past() if r.flow in names][:limit]
+        store = self._store()
+        if store is None:
+            return []
+        return [_summary(r) for name in names for r in store.recent(limit, flow=name)]
 
     def get(self, run_id: str) -> dict[str, Any]:
         """One run with every step's result, as saved (secret values are already masked)."""
@@ -91,10 +94,6 @@ class Runs:
                 for value in [nodes[p["node"]].output if p["node"] in nodes else None]
             ],
         }
-
-    def _past(self) -> list[RunRecord]:
-        store = self._store()
-        return store.recent(500) if store is not None else []
 
     def _store(self) -> RunStore | None:
         """The run history; None before the first run (looking must not create files)."""
@@ -201,30 +200,29 @@ class Runs:
     async def _watch_over(
         self, workflow: Workflow, start: Start, began: asyncio.Future[str]
     ) -> RunResult:
-        """Run to the end; a stopped or crashed run is saved as failed, never left running."""
+        """Run to the end. A run that was cut short is saved as failed (``Workflow`` does that);
+        this adds why."""
         try:
             return await start(workflow)
         except asyncio.CancelledError:
-            self._mark_failed(workflow, began, STOPPED)
+            self._say_why(workflow, began, STOPPED)
             raise
         except Exception as exc:
             if began.done():  # before that, _begin reports it to whoever pressed Run
                 log.error("texoflow: a Studio run failed unexpectedly: %s", type(exc).__name__)
-                self._mark_failed(
+                self._say_why(
                     workflow, began, f"The run failed unexpectedly ({type(exc).__name__})."
                 )
             raise
 
-    def _mark_failed(self, workflow: Workflow, began: asyncio.Future[str], why: str) -> None:
+    def _say_why(self, workflow: Workflow, began: asyncio.Future[str], why: str) -> None:
         if not began.done() or began.cancelled():
             return
         run_id = began.result()
         store = workflow.runtime.store
         record = store.get(run_id)
-        if record is None or record.status != "running":
-            return
-        store.update(dataclasses.replace(record, status="failed", error=why))
-        self._announce(Event("run_finished", run_id, data={"status": "failed"}))
+        if record is not None and record.status == "failed":
+            store.update(dataclasses.replace(record, error=why))
 
     def _track(self, event: Event) -> None:
         working = self._working.setdefault(event.run_id, set())

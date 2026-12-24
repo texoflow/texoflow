@@ -1,4 +1,4 @@
-"""Saving and reloading (PLAN E-5): YAML plus layout, and edits made outside the Studio."""
+"""Saving and reloading: YAML plus layout, and edits made outside the Studio."""
 
 from __future__ import annotations
 

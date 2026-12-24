@@ -49,7 +49,10 @@ class FieldSpec(SpecModel):
         if self.type is not None:
             return self.type
         if self.enum is not None:
-            return _scalar_kind(self.enum[0])
+            # [1.0, 2.5] is saved as [1, 2.5]: one fraction makes them all numbers.
+            fraction = any(isinstance(v, float) for v in self.enum)
+            kind = _scalar_kind(self.enum[0])
+            return "number" if fraction and kind == "integer" else kind
         if self.items is not None:
             return "array"
         if self.properties is not None:
@@ -164,21 +167,3 @@ def compatible(produced: FieldSpec | None, expected: FieldSpec) -> bool:
             return compatible(produced.items, expected.items)
         return True
     return have == "integer" and want == "number"
-
-
-def value_matches(value: Any, spec: FieldSpec) -> bool:
-    """Whether a concrete value fits ``spec`` (used for defaults and run inputs)."""
-    if value is None:
-        return not spec.required
-    if spec.enum is not None and value not in spec.enum:
-        return False
-    checks: dict[FieldType, Any] = {
-        "string": lambda v: isinstance(v, str),
-        "number": lambda v: isinstance(v, int | float) and not isinstance(v, bool),
-        "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
-        "boolean": lambda v: isinstance(v, bool),
-        "array": lambda v: isinstance(v, list),
-        "object": lambda v: isinstance(v, dict),
-        "any": lambda v: True,
-    }
-    return bool(checks[spec.kind](value))

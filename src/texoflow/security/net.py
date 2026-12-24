@@ -12,6 +12,8 @@ before and after decompression, and ``timeout_s`` limits the whole request, not 
 from __future__ import annotations
 
 import asyncio
+import codecs
+import contextlib
 import ipaddress
 import socket
 import zlib
@@ -35,13 +37,28 @@ DEFAULT_TIMEOUT_S = 30.0
 RESOLVE_TIMEOUT_S = 10.0
 METADATA_ADDRESSES = frozenset(
     ipaddress.ip_address(a)
-    for a in ("169.254.169.254", "169.254.170.2", "100.100.100.200", "fd00:ec2::254")
+    for a in (
+        "169.254.169.254",
+        "169.254.170.2",
+        "100.100.100.200",  # Alibaba Cloud
+        "168.63.129.16",  # Azure's service for its own machines, on a public address
+        "192.0.0.192",  # Oracle Cloud, older machines
+        "fd00:ec2::254",
+        "fd20:ce::254",  # Google Cloud
+        "fd00:c1::a9fe:a9fe",  # Oracle Cloud
+    )
 )
 """Cloud instance metadata services: they hand out credentials, so they are never reachable."""
 _DROPPED_RESPONSE_HEADERS = frozenset({"set-cookie", "set-cookie2"})
 _FIXED_HEADERS = frozenset(
     {"host", "content-length", "transfer-encoding", "connection", "upgrade", "te", "trailer"}
 )
+
+
+_CHARSETS = (
+    "utf-8", "utf-16", "utf-32", "ascii", "iso8859", "iso2022", "cp125", "cp874", "cp93", "cp94",
+    "cp95", "koi8", "mac-", "gb", "big5", "euc", "shift_jis", "johab", "tis-620",
+)  # fmt: skip
 
 
 async def system_resolver(host: str, port: int) -> list[str]:
@@ -134,7 +151,11 @@ async def checked_address(
 
 def _public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     """A public unicast address (``is_global`` alone lets multicast through)."""
-    return ip.is_global and not (ip.is_multicast or ip.is_reserved or ip.is_unspecified)
+    # fec0::/10: private networks of old, which Python still takes for public.
+    site_local = isinstance(ip, ipaddress.IPv6Address) and ip.is_site_local
+    return ip.is_global and not (
+        ip.is_multicast or ip.is_reserved or ip.is_unspecified or site_local
+    )
 
 
 def _on_this_computer(host: str, address: str) -> bool:
@@ -157,26 +178,34 @@ def _is_ip(host: str) -> bool:
 
 @dataclass(frozen=True)
 class Fetched:
+    """A response, read within the size limit. ``encoding`` is a safe name for ``decode``."""
+
     status: int
     headers: dict[str, str]
     body: bytes
     encoding: str
 
 
+def _ascii_host(parsed: Any) -> str:
+    """The host as it is looked up and sent; ``permissions.network`` names hosts like this."""
+    return str(parsed.raw_host.decode("ascii")).lower()
+
+
 def check_url(url: str, *, has_secret: bool, node: str | None, what: str) -> Any:
     """The parsed ``httpx.URL``: a full http(s) address without credentials."""
     import httpx  # noqa: PLC0415 - lazy
 
-    parts = urlsplit(url)
-    try:
+    parts = parsed = None
+    with contextlib.suppress(httpx.InvalidURL, ValueError):
+        parts = urlsplit(url)
         parsed = httpx.URL(url)  # the parser that sends the request decides the host
-    except httpx.InvalidURL:
-        parsed = None
     if (
         parsed is None
+        or parts is None
         or parts.scheme not in {"https", "http"}
         or not parts.hostname
-        or parsed.host.lower() != parts.hostname.lower()
+        # Both spellings of an international name: bücher.example and xn--bcher-kva.example.
+        or parts.hostname.lower() not in {parsed.host.lower(), _ascii_host(parsed)}
     ):
         raise RunError(
             f"{what}: the url is not a full web address.",
@@ -219,7 +248,7 @@ async def fetch(
     import httpx  # noqa: PLC0415 - lazy
 
     parsed = check_url(url, has_secret=has_secret, node=node, what=what)
-    host = parsed.host.lower()
+    host = _ascii_host(parsed)
     grant.check_host(host, node=node, what=what)
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     try:
@@ -297,7 +326,7 @@ async def _send(
             params=params,
             json=json_body,
             headers=sent,
-            extensions={"sni_hostname": parsed.host.lower()},
+            extensions={"sni_hostname": _ascii_host(parsed)},
         ) as response,
     ):
         body = await _read_limited(response, max_bytes, node, what)
@@ -306,7 +335,20 @@ async def _send(
             for k, v in response.headers.items()
             if k.lower() not in _DROPPED_RESPONSE_HEADERS
         }
-        return Fetched(response.status_code, kept, body, response.encoding or "utf-8")
+        return Fetched(response.status_code, kept, body, _charset(response.encoding))
+
+
+def _charset(named: str | None) -> str:
+    """The server's text encoding if it is an ordinary one, else UTF-8.
+
+    Python also knows "encodings" that are none for web pages (zlib, idna) or that take seconds
+    for a large page (punycode), and the server chooses.
+    """
+    try:
+        name = codecs.lookup(named or "utf-8").name
+    except LookupError:
+        return "utf-8"
+    return name if name.startswith(_CHARSETS) else "utf-8"
 
 
 def _check_status(status: int, host: str, node: str | None, what: str) -> None:

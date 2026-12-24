@@ -8,11 +8,12 @@ from collections.abc import Mapping
 from typing import Any
 
 from texoflow.errors import RunError
-from texoflow.runtime.values import ensure_json
+from texoflow.runtime.values import copy_json, ensure_json
 from texoflow.security.redact import redact_value
 from texoflow.spec.fields import FieldSpec, object_of
 
-_FENCE_RE = re.compile(r"^```[a-zA-Z]*\s*\n(.*)\n```\s*$", re.DOTALL)
+# Never two repeats that can match the same text: a model's reply could then take minutes to read.
+_FENCE_RE = re.compile(r"^```[a-zA-Z]*[^\S\n]*\n(.*)\n```$", re.DOTALL)
 MAX_PROBLEMS = 10
 
 
@@ -49,7 +50,10 @@ def problems(value: Any, spec: FieldSpec, path: str = "") -> list[str]:
 _TYPE_CHECKS: dict[str, Any] = {
     "string": lambda v: isinstance(v, str),
     "number": lambda v: isinstance(v, int | float) and not isinstance(v, bool),
-    "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+    "integer": lambda v: (
+        (isinstance(v, int) and not isinstance(v, bool))
+        or (isinstance(v, float) and v.is_integer())
+    ),
     "boolean": lambda v: isinstance(v, bool),
     "array": lambda v: isinstance(v, list),
     "object": lambda v: isinstance(v, dict),
@@ -59,6 +63,8 @@ _TYPE_CHECKS: dict[str, Any] = {
 def _check(value: Any, spec: FieldSpec, path: str, found: list[str]) -> None:
     if len(found) >= MAX_PROBLEMS:
         return
+    if value is None and not spec.required:
+        return  # the same as leaving it out
     kind = spec.kind
     if kind != "any" and not _TYPE_CHECKS[kind](value):
         found.append(f"{path} should be {kind}, got {_describe(value)}")
@@ -99,13 +105,25 @@ def _describe(value: Any) -> str:
 
 
 def with_defaults(value: Any, spec: FieldSpec) -> Any:
-    """Fill in declared defaults for missing optional fields."""
+    """A checked value with every declared field in it, at any depth.
+
+    A field that was left out gets its default. An optional one without a default gets null, so a
+    later step can always read it.
+    """
+    if value is None and not spec.required:
+        value = copy_json(spec.default)
     if isinstance(value, dict) and spec.properties is not None:
-        filled = dict(value)
+        filled = {k: v for k, v in value.items() if k not in spec.properties}
         for name, field_spec in spec.properties.items():
-            if name not in filled and field_spec.default is not None:
-                filled[name] = field_spec.default
+            if name in value:
+                filled[name] = with_defaults(value[name], field_spec)
+            elif field_spec.default is not None or not field_spec.required:
+                filled[name] = with_defaults(copy_json(field_spec.default), field_spec)
         return filled
+    if isinstance(value, list) and spec.items is not None:
+        return [with_defaults(item, spec.items) for item in value]
+    if spec.kind == "integer" and isinstance(value, float):
+        return int(value)  # 3.0 is a whole number in JSON
     return value
 
 

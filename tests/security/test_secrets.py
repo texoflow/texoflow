@@ -19,9 +19,9 @@ from texoflow.security.secrets import (
     delete_secret,
     env_name,
     fetch,
-    list_secrets,
     set_secret,
     source_from,
+    stored_secrets,
 )
 
 KEY = "sk-test-planted-0123456789abcdef"
@@ -32,10 +32,10 @@ def test_set_list_and_delete(memory_keyring: MemoryKeyring) -> None:
     set_secret("openai", KEY)
     set_secret("anthropic", KEY + "x")
     assert memory_keyring.values[(SERVICE, "openai")] == KEY
-    assert list_secrets() == ["anthropic", "openai"]
+    assert list(stored_secrets()) == ["anthropic", "openai"]
     assert delete_secret("openai") is True
     assert delete_secret("openai") is False
-    assert list_secrets() == ["anthropic"]
+    assert list(stored_secrets()) == ["anthropic"]
 
 
 def test_set_refuses_blank_or_padded_values() -> None:
@@ -54,7 +54,7 @@ def test_a_key_given_as_the_name_is_refused_without_echoing_it() -> None:
 def test_list_skips_names_whose_value_was_removed_elsewhere(memory_keyring: MemoryKeyring) -> None:
     set_secret("openai", KEY)
     del memory_keyring.values[(SERVICE, "openai")]
-    assert list_secrets() == []
+    assert stored_secrets() == {}
 
 
 def test_missing_secret_says_how_to_store_it() -> None:

@@ -1,4 +1,4 @@
-"""One handler per node type (SPEC "Node types in v0.1")."""
+"""One handler per step type (``type:`` in a workflow file)."""
 
 from __future__ import annotations
 
@@ -34,4 +34,4 @@ HANDLERS: dict[str, Handler] = {
     "output": run_output,
 }
 
-__all__ = ["HANDLERS", "ApprovalPending", "Handler", "NodeCall", "Rejected"]
+__all__ = ["HANDLERS", "ApprovalPending", "NodeCall", "Rejected"]

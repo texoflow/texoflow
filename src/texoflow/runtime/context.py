@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import importlib
 import importlib.util
@@ -25,7 +26,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from functools import cache, partial
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 from urllib.parse import urlsplit
 
 from texoflow.errors import BudgetError, PermissionDenied, RunError
@@ -47,10 +48,10 @@ from texoflow.runtime.budget import Budget
 from texoflow.runtime.checkpoints import MemoryStore, RunStore
 from texoflow.runtime.schema import problems
 from texoflow.runtime.templates import render as render  # noqa: PLC0414 - others import it here
-from texoflow.runtime.values import ensure_json, whole_text
+from texoflow.runtime.values import copy_json, ensure_json, whole_text
 from texoflow.security.net import Resolver
 from texoflow.security.permissions import Grant, always_blocked
-from texoflow.security.redact import log, redact, redact_value
+from texoflow.security.redact import OWN_KEYS, key_kind, log, redact, redact_value
 from texoflow.security.secrets import (
     Secrets,
     SecretSource,
@@ -59,12 +60,21 @@ from texoflow.security.secrets import (
     fetch,
 )
 from texoflow.security.untrusted import wrap, wrap_strings
+from texoflow.spec.common import names_text_file
 from texoflow.spec.fields import object_of
 from texoflow.spec.yamlio import read_text
 
+if TYPE_CHECKING:
+    from concurrent.futures import ThreadPoolExecutor
+
 MAX_TOOL_ERROR_CHARS = 300
+MAX_TOOL_THREADS = 32
+"""Plain tool functions one run may have working at the same time (a map's highest concurrency)."""
 EXPECTED_OUTPUT_TOKENS = 1_000
-"""How long an answer is taken to be before it arrives, when the request sets no max_tokens."""
+"""How long an answer is taken to have been when nobody says, and the request sets no max_tokens."""
+LONGEST_OUTPUT_TOKENS = 16_000
+"""How long an answer may turn out to be. Calls that run at the same time set aside this much, so
+that long answers cannot pass a limit together. It only makes calls wait; it is never charged."""
 
 EventKind = Literal[
     "run_started",
@@ -100,7 +110,8 @@ class ApprovalRequest:
     """What the person is asked to approve; secret values in it are masked."""
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "value", redact_value(self.value))
+        # A copy: a callback that edits what it is shown must not change what is then sent.
+        object.__setattr__(self, "value", copy_json(redact_value(self.value)))
 
     @property
     def seal(self) -> str:
@@ -214,8 +225,11 @@ class Providers:
         request: ChatRequest,
         provider: Provider,
         answer: ChatResponse | None = None,
+        *,
+        longest: bool = False,
     ) -> float:
-        """What a call may cost, before it is made or when its answer does not say.
+        """What a call may cost: at most (``longest``) before it is made, or when its answer does
+        not say.
 
         Zero for the providers that cost nothing: fakes, replays and servers on this computer.
         """
@@ -223,7 +237,8 @@ class Providers:
             provider = provider.provider
         if isinstance(provider, FakeProvider | Replayer):
             return 0.0
-        return self._price(ref).cost(_expected_usage(request, answer))
+        unset = LONGEST_OUTPUT_TOKENS if longest else EXPECTED_OUTPUT_TOKENS
+        return self._price(ref).cost(_expected_usage(request, answer, unset))
 
     def _price(self, ref: ModelRef) -> Price:
         config = self.project.config.providers.get(ref.provider)
@@ -309,11 +324,23 @@ class Providers:
         address = config.base_url or DEFAULT_URLS[config.kind]
         host = (urlsplit(address).hostname or "").lower()
         try:
-            check_destination(source, secret, host, home=home, local=is_local(address))
+            check_destination(
+                source,
+                secret,
+                host,
+                home=home,
+                local=is_local(address),
+                looks_like=key_kind(value),
+                own=OWN_KEYS[config.kind],
+            )
         except RunError:
             del value  # not left in this frame for error reporters that capture locals
             raise
         return value
+
+
+def _is_count(tokens: Any) -> bool:
+    return isinstance(tokens, int) and 0 <= tokens <= 1_000_000_000
 
 
 def _tokens(text: str) -> int:
@@ -321,14 +348,14 @@ def _tokens(text: str) -> int:
     return len(text.encode("utf-8", "replace")) // 4
 
 
-def _expected_usage(request: ChatRequest, answer: ChatResponse | None = None) -> Usage:
+def _expected_usage(request: ChatRequest, answer: ChatResponse | None, unset: int) -> Usage:
     """The tokens a call should take, for when the provider has not said (or never will)."""
     sent = [m.content for m in request.messages]
     sent += [json.dumps(call.arguments) for m in request.messages for call in m.tool_calls]
     sent += [t.name + t.description + json.dumps(t.parameters) for t in request.tools]
     if request.output_schema is not None:
         sent.append(json.dumps(request.output_schema))
-    output = request.max_tokens or EXPECTED_OUTPUT_TOKENS
+    output = request.max_tokens or unset
     if answer is not None:
         calls = [call.name + json.dumps(call.arguments) for call in answer.tool_calls]
         output = max(output, sum(_tokens(text) for text in (answer.text, *calls)))
@@ -581,7 +608,7 @@ class Runtime:
     def text(self, value: str) -> str:
         """A prompt or instructions: a project file (one line ending .md/.txt) or inline text."""
         stripped = value.strip()
-        if "\n" in stripped or not stripped.endswith((".md", ".txt")) or len(stripped) >= 256:
+        if not names_text_file(value):
             return value
         if stripped not in self._texts:
             path = self.project.resolve_path(stripped)
@@ -620,6 +647,8 @@ class RunContext:
     on_spend: Callable[[], None] | None = None
     """Called after every paid call (saves the run's spend, so a crash cannot reset it)."""
     threads_started: set[str] = field(default_factory=set)
+    """Steps that called a plain (not async) tool. Its thread cannot be stopped, so such a step is
+    never tried again after a timeout: the tool would run twice at the same time."""
     max_steps: int | None = None
     """The flow's ``limits.max_steps``: model calls in this run, whichever node makes them."""
     max_delegations: int | None = None
@@ -627,6 +656,26 @@ class RunContext:
     steps: int = 0
     delegations: int = 0
     _call_ended: asyncio.Event = field(default_factory=asyncio.Event)
+    _threads: ThreadPoolExecutor | None = None
+
+    async def in_thread(self, call: Callable[[], Any]) -> Any:
+        """Run a plain tool function in a thread that belongs to this run.
+
+        Not in the event loop's own threads: the loop looks up host names there, so tools that
+        fill them while they wait for ``fetch_sync`` would wait for each other. Those threads are
+        also waited for when ``run()`` ends, which would undo the workflow's timeout.
+        """
+        if self._threads is None:
+            from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415 - lazy
+
+            self._threads = ThreadPoolExecutor(MAX_TOOL_THREADS, thread_name_prefix="texoflow-tool")
+        context = contextvars.copy_context()
+        return await asyncio.get_running_loop().run_in_executor(self._threads, context.run, call)
+
+    def close(self) -> None:
+        """Let go of the tool threads when the run ends. One that still works is not waited for."""
+        if self._threads is not None:
+            self._threads.shutdown(wait=False, cancel_futures=True)
 
     def emit(self, kind: EventKind, node: str | None = None, **data: Any) -> None:
         callback = self.runtime.on_event
@@ -642,9 +691,9 @@ class RunContext:
     ) -> ChatResponse:
         """One provider call inside the budget. The spend is saved at once.
 
-        The call's estimated cost is set aside first, so calls running at the same time count
-        against each other. It becomes the call's cost unless the real one is known: a call that
-        is cancelled, times out or breaks off may still be billed, and nobody will say how much.
+        What a long answer would cost is set aside first, so calls running at the same time count
+        against each other. A call that is cancelled, times out or breaks off may still be billed,
+        and nobody will say how much: it is charged an estimate.
         """
         budget.check(node)
         self._take_step(node)
@@ -652,7 +701,8 @@ class RunContext:
         provider = providers.get(ref)
         request = replace(request, model=ref.model)
         estimate = providers.estimate(ref, request, provider)
-        while not budget.reserve(estimate, node):
+        reserved = providers.estimate(ref, request, provider, longest=True)
+        while not budget.reserve(reserved, node):
             await self._call_ended.wait()
         cost = estimate
         handled = sys.exc_info()[1]
@@ -667,7 +717,7 @@ class RunContext:
                 cost = 0.0
             raise
         finally:  # also when this call is cancelled (a timeout, or the run being stopped)
-            budget.settle(estimate, cost)
+            budget.settle(reserved, cost)
             self._call_ended.set()  # wakes the calls that wait for room
             self._call_ended = asyncio.Event()
             if self.on_spend is not None:
@@ -684,8 +734,11 @@ class RunContext:
     ) -> float:
         """What an answered call cost; an estimate if the answer does not say."""
         providers = self.runtime.providers
-        # Some gateways send null, or no usage at all (which arrives here as zero tokens).
+        # Some gateways send null, no usage at all (which arrives here as zero tokens), or numbers
+        # that cannot be right. A wrong count must not make a call free.
         usage = Usage(response.usage.input_tokens or 0, response.usage.output_tokens or 0)
+        if not (_is_count(usage.input_tokens) and _is_count(usage.output_tokens)):
+            usage = Usage()
         if response.cost_usd is None and usage == Usage():
             cost = providers.estimate(ref, request, provider, response)
             if cost:
@@ -737,7 +790,13 @@ class RunContext:
             )
         try:
             if isinstance(arguments, Mapping):
-                kwargs = {str(k): v for k, v in arguments.items()} | extra
+                fields = config.input_schema or {}
+                kwargs = {
+                    str(k): v
+                    for k, v in arguments.items()
+                    # Null for an optional field means "left out": the function's default counts.
+                    if v is not None or k not in fields or fields[k].required
+                } | extra
                 call: Callable[[], Any] = lambda: function(**kwargs)  # noqa: E731
             elif arguments is None:
                 call = lambda: function(**extra)  # noqa: E731
@@ -749,14 +808,15 @@ class RunContext:
                 # A thread cannot be stopped: if this node times out, it must not be retried
                 # while the first call may still be running (it could repeat a side effect).
                 self.threads_started.add(node or name)
-                result = await asyncio.to_thread(call)
+                result = await self.in_thread(call)
                 if inspect.isawaitable(result):
                     result = await result
         except RunError as error:
             if isinstance(error, PermissionDenied):
                 self.emit("permission_denied", node, tool=name, message=error.message)
             raise
-        except Exception as exc:  # noqa: BLE001 - tool code is the user's; any failure is reported
+        # Tool code is the user's: any failure is reported, and sys.exit() must not end the app.
+        except (Exception, SystemExit) as exc:  # noqa: BLE001
             detail = redact(str(exc))[:MAX_TOOL_ERROR_CHARS]  # redact first: a cut hides a key
             raise RunError(
                 f"Tool '{name}' failed: {type(exc).__name__}: {detail}",
@@ -811,6 +871,15 @@ def prompt_with_input(prompt: str, value: Any, what: str, *, untrusted: bool = F
         return prompt
     text = wrap(as_text(value), "input") if untrusted else as_text(value)
     return f"{prompt.rstrip()}\n\nInput:\n{text}"
+
+
+def in_event_loop() -> bool:
+    """Whether the caller is async code, where ``asyncio.run`` cannot be used."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
 
 
 CONTEXT_PARAMETER = "texo"

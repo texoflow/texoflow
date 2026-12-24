@@ -13,6 +13,7 @@ from texoflow.spec.nodes import AgentNode, RouterNode
 
 
 async def run_agent_node(call: NodeCall) -> Any:
+    """Run an agent's tool loop, inside the step's own limits."""
     agent = call.pn.agent
     if agent is None:  # pragma: no cover - the compiler resolves every agent
         raise RunError(f"Node '{call.id}' has no agent.", "Set agent:.", node=call.id)
@@ -31,6 +32,7 @@ async def run_agent_node(call: NodeCall) -> Any:
 
 
 async def run_router(call: NodeCall) -> Any:
+    """Choose one agent for the input, then run it."""
     spec = cast(RouterNode, call.pn.spec)
     value = resolve(spec.input, call.scope)
     picked = await choose(

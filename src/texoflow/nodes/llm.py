@@ -16,6 +16,7 @@ from texoflow.spec.nodes import LlmNode
 
 
 async def run_llm(call: NodeCall) -> Any:
+    """Ask a model once; with an output schema, ask again if the answer does not fit it."""
     spec = cast(LlmNode, call.pn.spec)
     if call.model is None:  # pragma: no cover - the compiler resolves every model
         raise RunError(f"Node '{call.id}' has no model.", "Set model:.", node=call.id)

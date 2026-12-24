@@ -1,4 +1,4 @@
-"""Only this computer's own Studio page may talk to the Studio (PLAN U-5)."""
+"""Only this computer's own Studio page may talk to the Studio."""
 
 from __future__ import annotations
 

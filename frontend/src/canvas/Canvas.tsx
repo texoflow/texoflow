@@ -1,3 +1,5 @@
+/** The workflow as steps joined by threads, moved and joined with the mouse or the keyboard. */
+
 import "@xyflow/react/dist/base.css";
 import "./canvas.css";
 
@@ -49,6 +51,7 @@ import {
   threadOf,
   titleOf,
 } from "../lib/graph";
+import { own } from "../lib/own";
 import type { Flow, FlowSpec, NodeSpec, Run, StepStatus } from "../lib/types";
 import { KINDS } from "../nodes/kinds";
 import { StepCard } from "../nodes/StepCard";
@@ -190,11 +193,11 @@ function Board(props: CanvasProps) {
 
   const mixed = (target: string) => {
     const into = (spec.edges ?? []).filter(([, to]) => to === target);
-    return new Set(into.map(([from]) => threadOf(spec.nodes[from], agents))).size > 1;
+    return new Set(into.map(([from]) => threadOf(own(spec.nodes, from), agents))).size > 1;
   };
   const edges: ThreadEdge[] = (spec.edges ?? []).map(([source, target]) => {
-    const from = spec.nodes[source];
-    const to = spec.nodes[target];
+    const from = own(spec.nodes, source);
+    const to = own(spec.nodes, target);
     return {
       id: `${source}-${target}`,
       type: "thread",
@@ -255,7 +258,7 @@ function Board(props: CanvasProps) {
 
   /** Focus a step on the canvas; the browser then says its name. */
   const go = (id: string) => {
-    screen.current?.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`)?.focus();
+    screen.current?.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`)?.focus();
   };
   // Before React Flow sees the key: its arrow keys move a step instead of going to the next one.
   const press = (event: KeyboardEvent) => {
@@ -299,14 +302,28 @@ function Board(props: CanvasProps) {
   };
 
   // After a click with the mouse nothing on the canvas may have the focus: Delete then removes
-  // what is chosen. Never while the focus is in a panel, where the key means something else.
+  // what is chosen. Only while the last click was on the canvas: words in a panel do not take the
+  // focus either.
+  const clicked = useRef(false);
+  useEffect(() => {
+    const press = (event: PointerEvent) => {
+      clicked.current =
+        event.target instanceof Element && screen.current?.contains(event.target) === true;
+    };
+    window.addEventListener("pointerdown", press, true);
+    return () => {
+      window.removeEventListener("pointerdown", press, true);
+    };
+  }, [screen]);
   useEffect(() => {
     if (!editing) {
       return;
     }
     const erase = (event: globalThis.KeyboardEvent) => {
       const at = document.activeElement;
-      const here = at === document.body || at?.contains(screen.current) || at === screen.current;
+      const here =
+        screen.current?.contains(at) === true ||
+        (clicked.current && at?.contains(screen.current) === true);
       if (!here || (event.key !== "Delete" && event.key !== "Backspace")) {
         return;
       }
@@ -447,7 +464,7 @@ function useView(spec: FlowSpec, placed: Map<string, Point>, subject: string | n
     }
     // A step just added may lie past the edge of the view.
     const at = shown.current === null ? undefined : placed.get(shown.current);
-    const node = shown.current === null ? undefined : spec.nodes[shown.current];
+    const node = shown.current === null ? undefined : own(spec.nodes, shown.current);
     if (at && node) {
       const by = slide(next, at, sizeOf(node), box);
       next.x += by.x;

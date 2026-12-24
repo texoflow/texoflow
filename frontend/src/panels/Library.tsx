@@ -1,4 +1,6 @@
-import { Cpu, PanelLeftClose, Plus, Wrench } from "lucide-react";
+/** The library: agents, kinds of steps and templates, ready to add to the workflow. */
+
+import { Cpu, PanelLeftClose, PenLine, Plus, Wrench } from "lucide-react";
 import { type DragEvent, useState } from "react";
 
 import { DRAG_TYPE, type Dropped } from "../canvas/Canvas";
@@ -32,6 +34,8 @@ interface LibraryProps {
   /** Workflows already in the project, by file name. */
   flows: ReadonlySet<string>;
   selected: string | null;
+  /** Agents whose form has changes that are not saved. */
+  unsaved: ReadonlySet<string>;
   onSelect: (id: string) => void;
   onNewAgent: () => void;
   onAddTemplate: (template: Template) => void;
@@ -78,7 +82,7 @@ function carry(dropped: Dropped) {
 }
 
 function AgentList(props: LibraryProps & { onTemplates: () => void }) {
-  const { agents, selected, onSelect, onTemplates, onNewAgent, editing } = props;
+  const { agents, selected, unsaved, onSelect, onTemplates, onNewAgent, editing } = props;
   const [search, setSearch] = useState("");
   const create = (
     <Button onClick={onNewAgent}>
@@ -123,6 +127,7 @@ function AgentList(props: LibraryProps & { onTemplates: () => void }) {
             <AgentEntry
               agent={agent}
               selected={agent.id === selected}
+              unsaved={unsaved.has(agent.id)}
               draggable={editing?.draggable === true && agent.spec !== null}
               onSelect={() => {
                 onSelect(agent.id);
@@ -149,11 +154,14 @@ function AgentList(props: LibraryProps & { onTemplates: () => void }) {
 interface AgentEntryProps {
   agent: Agent;
   selected: boolean;
+  unsaved: boolean;
   draggable: boolean;
   onSelect: () => void;
 }
 
-function AgentEntry({ agent: { id, spec }, selected, draggable, onSelect }: AgentEntryProps) {
+function AgentEntry(props: AgentEntryProps) {
+  const { agent, selected, unsaved, draggable, onSelect } = props;
+  const { id, spec } = agent;
   const face = spec ? { color: "indigo", ...spec } : { name: readable(id) };
   const tools = spec?.tools?.length ?? 0;
   return (
@@ -176,6 +184,7 @@ function AgentEntry({ agent: { id, spec }, selected, draggable, onSelect }: Agen
           {tools > 0 && (
             <Chip icon={<Wrench size={12} aria-hidden />}>{plural(tools, "tool")}</Chip>
           )}
+          {unsaved && <Chip icon={<PenLine size={12} aria-hidden />}>Not saved</Chip>}
         </span>
       )}
     </button>

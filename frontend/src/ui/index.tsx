@@ -10,6 +10,7 @@ import {
   CircleX,
   Hand,
   LoaderCircle,
+  type LucideIcon,
   Search,
   TriangleAlert,
 } from "lucide-react";
@@ -26,6 +27,7 @@ import {
 } from "react";
 
 import type { ApiError } from "../lib/api";
+import { own } from "../lib/own";
 import type { StepStatus } from "../lib/types";
 
 export const ICON = 16;
@@ -252,13 +254,18 @@ const STATUSES = {
   warning: { word: "Warning", icon: TriangleAlert },
 } as const;
 
+/** A word of a newer version, or of a damaged run history, is shown as it is. */
+function statusOf(value: string): { word: string; icon: LucideIcon } {
+  return own(STATUSES, value) ?? { word: value, icon: CircleDashed };
+}
+
 export function statusWord(value: StepStatus): string {
-  return STATUSES[value].word;
+  return statusOf(value).word;
 }
 
 /** A state as an icon, a word and a colour; never colour alone. */
-export function Status({ value, word }: { value: keyof typeof STATUSES; word?: string }) {
-  const { word: usual, icon: Icon } = STATUSES[value];
+export function Status({ value, word }: { value: keyof typeof STATUSES; word?: string | undefined }) {
+  const { word: usual, icon: Icon } = statusOf(value);
   return (
     <span className={`status status-${value}`}>
       <Icon size={14} aria-hidden />

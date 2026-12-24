@@ -1,3 +1,5 @@
+/** The workflow as a nested list of steps, each of which opens to its settings. */
+
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
 
@@ -12,6 +14,7 @@ import {
   stepStatus,
   titleOf,
 } from "../lib/graph";
+import { own } from "../lib/own";
 import { insideOf, pathOf } from "../lib/scope";
 import type { FlowSpec, NodeSpec, Run } from "../lib/types";
 import { detail, StepMark } from "../nodes/StepCard";
@@ -46,7 +49,7 @@ export function Outline(props: OutlineProps) {
   // A step opened from elsewhere (a problem, the run) comes into sight.
   useEffect(() => {
     if (selected !== null) {
-      page.current?.querySelector(`[data-step="${selected}"]`)?.scrollIntoView({ block: "nearest" });
+      page.current?.querySelector(`[data-step="${CSS.escape(selected)}"]`)?.scrollIntoView({ block: "nearest" });
     }
   }, [selected]);
   return (
@@ -201,7 +204,7 @@ function waitsFor(id: string, spec: FlowSpec, agents: Agents): string {
   const before = (spec.edges ?? [])
     .filter(([, target]) => target === id)
     .map(([source]) => {
-      const step = spec.nodes[source];
+      const step = own(spec.nodes, source);
       return step ? titleOf(source, step, agents) : readable(source);
     });
   return before.length === 0 ? "Starts first" : `After ${before.join(", ")}`;

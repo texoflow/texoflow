@@ -379,7 +379,7 @@ class SqliteStore:
             rows = conn.execute(
                 "SELECT run_id, flow, fingerprint, status, inputs, outputs, cost_usd, error, "
                 "pending, started, updated FROM runs WHERE :flow IS NULL OR flow = :flow "
-                "ORDER BY started DESC LIMIT :limit",
+                "ORDER BY started DESC, rowid DESC LIMIT :limit",
                 {"flow": flow, "limit": max(1, min(limit, 1000))},
             ).fetchall()
         return [_run_from_row(r) for r in rows]
@@ -482,5 +482,6 @@ class MemoryStore:
         }
 
     def recent(self, limit: int = 50, *, flow: str | None = None) -> list[RunRecord]:
-        runs = [r for r in self._runs.values() if flow in {None, r.flow}]
+        # Latest first already: clocks are coarse, and sorting keeps the order of equal times.
+        runs = [r for r in reversed(self._runs.values()) if flow in {None, r.flow}]
         return sorted(runs, key=lambda r: r.started, reverse=True)[:limit]

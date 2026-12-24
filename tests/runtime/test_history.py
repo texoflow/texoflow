@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+import time
 from pathlib import Path
 
 import pytest
@@ -74,6 +75,17 @@ def test_history_in_memory_is_newest_first_and_a_copy(make_flow: FlowFactory) ->
     assert all(r.started for r in flow.history())
     runs[0].nodes["t"].output["n"] = "changed"
     assert flow.runtime.store.nodes(runs[0].run_id)["t"].output == {"n": 0}
+
+
+@pytest.mark.parametrize("checkpoints", [True, False])
+def test_runs_of_the_same_moment_are_newest_first(
+    make_flow: FlowFactory, monkeypatch: pytest.MonkeyPatch, checkpoints: bool
+) -> None:
+    flow = make_flow(FLOW, checkpoints=checkpoints)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)  # Windows moves its clock every 16 ms
+    runs = [flow.run(n=n) for n in range(4)]
+    assert [r.run_id for r in flow.history()] == [r.run_id for r in reversed(runs)]
 
 
 def test_history_in_memory_does_not_grow_for_ever(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -49,12 +49,14 @@ def test_a_late_answer_does_not_replace_a_newer_one(open_studio: Open, studio_ro
     path = studio_root / "workflows" / "weekly_brief.flow.yaml"
     text = path.read_text("utf-8")
     late: list[tuple[Route, bytes]] = []
+    first = iter([True])
 
     def hold(route: Route) -> None:
-        if late:
-            route.continue_()
-        else:
+        # Decided before the fetch: other requests may come in while it waits for the answer.
+        if next(first, False):
             late.append((route, route.fetch().body()))
+        else:
+            route.continue_()
 
     page.route("**/api/flows/weekly_brief", hold)
     path.write_text(text.replace("Send this", "Mail this"), "utf-8")

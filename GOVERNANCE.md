@@ -1,7 +1,7 @@
 # Governance
 
-Texo Flow is led by one person, the owner of the
-[texoflow organisation](https://github.com/texoflow) on GitHub, who is its author and lead maintainer.
+Texo Flow is led by one person, [Kanakesh](https://github.com/kanakesh2006), its author and lead
+maintainer, who owns the [texoflow organisation](https://github.com/texoflow) on GitHub.
 
 **The lead maintainer** decides what goes in, publishes releases, handles security reports, and can add or
 remove maintainers.

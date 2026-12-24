@@ -10,7 +10,7 @@ readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
-authors = [{ name = "Texo Flow maintainers" }]
+authors = [{ name = "Kanakesh" }]
 keywords = ["agents", "llm", "workflow", "orchestration", "security"]
 classifiers = [
     "Development Status :: 3 - Alpha",

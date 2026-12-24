@@ -3,7 +3,8 @@
 A row is written after every node, so a crashed or paused run resumes from the last finished
 node instead of starting over (and paying again). Values are stored as JSON text only; nothing
 is ever unpickled. Each call opens a short-lived connection, so concurrent runs (and other
-processes such as the Studio) can share the file safely; WAL mode keeps readers unblocked.
+processes such as the Studio) can share the file safely; WAL mode keeps readers unblocked. A run
+also holds one idle connection (``held_open``), which makes those short ones fast.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ import re
 import sqlite3
 import time
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -99,6 +100,10 @@ class RunRecord:
 class RunStore(Protocol):
     """Where runs are kept. ``SqliteStore`` for real projects, ``MemoryStore`` for one-offs."""
 
+    def held_open(self) -> AbstractContextManager[None]:
+        """Wraps the work of one run, so that a store can keep something open meanwhile."""
+        ...
+
     def start(self, record: RunRecord) -> None: ...
     def update(self, record: RunRecord) -> None: ...
     def save_node(self, run_id: str, node: NodeRecord) -> None: ...
@@ -159,6 +164,24 @@ class SqliteStore:
             conn.execute("PRAGMA foreign_keys = ON")
             with conn:  # one transaction, committed on success
                 yield conn
+
+    @contextmanager
+    def held_open(self) -> Iterator[None]:
+        """Hold one idle connection, so that saving a step does not wait for the disk each time.
+
+        Whenever the last connection closes, SQLite copies its log into the main file and deletes
+        the log. Without this, that is after every save: up to half a second on a slow disk, and
+        saves run on the event loop, so nothing else moves meanwhile. Now it is once per run.
+        """
+        if not self._ready:
+            self._create()
+        # Any thread may close it: a run that is dropped is cleaned up wherever that happens.
+        with closing(
+            sqlite3.connect(self.path, timeout=LOCK_WAIT_S, check_same_thread=False)
+        ) as conn:
+            # SQLite opens the log at the first read. Reading to the end leaves no transaction open.
+            conn.execute("SELECT 1 FROM runs LIMIT 1").fetchall()
+            yield
 
     def _create(self) -> None:
         folder = self.path.parent
@@ -339,6 +362,9 @@ class MemoryStore:
     def __init__(self) -> None:
         self._runs: dict[str, RunRecord] = {}
         self._nodes: dict[str, dict[str, NodeRecord]] = {}
+
+    def held_open(self) -> AbstractContextManager[None]:
+        return nullcontext()
 
     def start(self, record: RunRecord) -> None:
         self._runs[record.run_id] = replace(record, inputs=json.loads(_dump(record.inputs)))

@@ -280,18 +280,20 @@ class Workflow:
         checked = _check_inputs(self.spec, dict(inputs) if inputs is not None else values)
         run_id = uuid.uuid4().hex
         now = time.time()
-        self.runtime.store.start(
-            RunRecord(
-                run_id=run_id,
-                flow=self.name,
-                fingerprint=self.fingerprint,
-                status="running",
-                inputs=redact_value(checked),
-                started=now,
-                updated=now,
+        store = self.runtime.store
+        with store.held_open():
+            store.start(
+                RunRecord(
+                    run_id=run_id,
+                    flow=self.name,
+                    fingerprint=self.fingerprint,
+                    status="running",
+                    inputs=redact_value(checked),
+                    started=now,
+                    updated=now,
+                )
             )
-        )
-        return await self._execute(run_id, checked, approve=approve or self.approve)
+            return await self._execute(run_id, checked, approve=approve or self.approve)
 
     def resume(
         self,
@@ -354,14 +356,15 @@ class Workflow:
                 f"resumed {int(STALE_AFTER_S // 60)} minutes after its last step.",
                 code="busy",
             )
-        return await self._execute(
-            run_id,
-            record.inputs,
-            approve=approve or self.approve,
-            decisions=decisions,
-            done=store.nodes(run_id),
-            spent=record.cost_usd,
-        )
+        with store.held_open():
+            return await self._execute(
+                run_id,
+                record.inputs,
+                approve=approve or self.approve,
+                decisions=decisions,
+                done=store.nodes(run_id),
+                spent=record.cost_usd,
+            )
 
     def waiting(self, run_id: str) -> list[ApprovalRequest]:
         """The approvals a paused run waits for, with their values, also from another process."""

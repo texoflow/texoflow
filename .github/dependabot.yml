@@ -21,5 +21,8 @@ updates:
     directory: /frontend
     schedule: {interval: weekly}
     cooldown: {default-days: 7}
+    ignore:
+      # typescript-eslint does not take these yet; look at its peerDependencies before removing this.
+      - {dependency-name: typescript, versions: [">=6.1.0"]}
     groups:
       studio: {patterns: ["*"], update-types: [minor, patch]}

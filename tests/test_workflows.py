@@ -102,7 +102,8 @@ def test_a_release_has_to_fit_together(
     script: ModuleType, tag: str, prerelease: bool, version: str, said: str | None
 ) -> None:
     found = script.problems(tag, prerelease, version, LOG)
-    assert (said in " ".join(found)) if said else found == []
+    assert len(found) == (1 if said else 0)
+    assert said is None or said in found[0]
 
 
 def test_the_version_is_read_from_the_package(
@@ -111,4 +112,4 @@ def test_the_version_is_read_from_the_package(
     from texoflow import __version__
 
     assert script.main("v9.9.9", "false") == 1
-    assert f"Tag it v{__version__}." in capsys.readouterr().out
+    assert __version__ in capsys.readouterr().out

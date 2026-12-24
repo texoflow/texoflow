@@ -17,13 +17,11 @@ VERSION = re.compile(r"\d+\.\d+\.\d+(?P<pre>(?:a|b|rc)\d+)?")
 
 
 def problems(tag: str, prerelease: bool, version: str, changelog: str) -> list[str]:
-    found = []
     match = VERSION.fullmatch(version)
     if match is None:
-        found.append(
-            f"The version is {version}. Set it to one like 0.1.0 or 0.1.0rc1 in _version.py."
-        )
-    elif bool(match["pre"]) != prerelease:
+        return [f"The version is {version}. Set it to one like 0.1.0 or 0.1.0rc1 in _version.py."]
+    found = []
+    if bool(match["pre"]) != prerelease:
         kind = "a pre-release" if match["pre"] else "a full release"
         found.append(f"{version} is {kind}. Set 'pre-release' on GitHub to match.")
     if tag != f"v{version}":

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import difflib
 from collections.abc import Callable, Iterable, Mapping
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -102,12 +103,17 @@ def explain(err: ErrorDetails, where: str) -> tuple[str, str]:
     return f"{where}: {what}.", fix
 
 
+MAX_EXPLAINED = 200
+"""Finding a likely name for each unknown field takes time, and nobody reads 30,000 problems."""
+
+
 def suggest(word: str, options: Iterable[str]) -> str:
     match = difflib.get_close_matches(word, [o for o in options if o != word], n=1, cutoff=0.6)
     return f" Did you mean '{match[0]}'?" if match else ""
 
 
-def _vocabulary() -> list[str]:
+@cache
+def _vocabulary() -> tuple[str, ...]:
     """Every field name used in Texo Flow files, for "did you mean" suggestions."""
     from texoflow.spec import agent, common, fields, flow, nodes  # noqa: PLC0415
 
@@ -116,7 +122,7 @@ def _vocabulary() -> list[str]:
         for obj in vars(module).values():
             if isinstance(obj, type) and issubclass(obj, BaseModel):
                 words.update(_fields(obj))
-    return sorted(words)
+    return tuple(sorted(words))
 
 
 def _fields(model: type[BaseModel]) -> list[str]:
@@ -164,7 +170,17 @@ def diagnose(
     errors: list[ErrorDetails], tree: Any, file: Path | None, model: type[BaseModel]
 ) -> list[Diagnostic]:
     """Each problem once, in the words of the file; ``model`` is what the file should hold."""
-    found = [_diagnostic(err, tree, file, model) for err in errors if not _other_variant(err, tree)]
+    ours = [err for err in errors if not _other_variant(err, tree)]
+    found = [_diagnostic(err, tree, file, model) for err in ours[:MAX_EXPLAINED]]
+    if len(ours) > MAX_EXPLAINED:
+        found.append(
+            Diagnostic(
+                f"Stopped after {MAX_EXPLAINED} problems.",
+                "Fix these first, then check again.",
+                file=file,
+                code="too_many",
+            )
+        )
     return list(dict.fromkeys(found))
 
 

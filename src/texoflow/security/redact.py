@@ -13,9 +13,13 @@ import json
 import logging
 import re
 import threading
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 from urllib.parse import quote, quote_plus
+
+from texoflow.security.hidden import visible
 
 MIN_SECRET_LENGTH = 8
 """Shorter values are not redacted: masking '1234' everywhere would mangle ordinary text."""
@@ -81,6 +85,27 @@ OWN_KEYS = {
 def key_matches(text: str) -> list[str]:
     """Every substring of ``text`` that looks like a well-known API key or token."""
     return [m.group(1) for m in _KEY_PATTERN.finditer(text)]
+
+
+def strings_in(value: Any) -> Iterator[str]:
+    """Every string in a value, the names in mappings included."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            yield item
+        elif isinstance(item, Mapping):
+            stack.extend(item)
+            stack.extend(item.values())
+        elif isinstance(item, list | tuple):
+            stack.extend(item)
+
+
+def written_key(value: Any) -> str | None:
+    """What kind of key is written somewhere in ``value`` ("an OpenAI-style key"), if any."""
+    # A digit tells a key from words with hyphens.
+    keys = (k for text in strings_in(value) for k in key_matches(text) if re.search(r"\d", k))
+    return next(map(key_kind, keys), None)
 
 
 def key_kind(key: str) -> str:
@@ -153,7 +178,11 @@ def _redact_known(text: str) -> str:
 
 
 class RedactingFilter(logging.Filter):
-    """Masks secrets in every record logged through the ``texoflow`` logger."""
+    """Masks secrets in every record logged through the ``texoflow`` logger.
+
+    Hidden characters are written as codes: a path chosen by a model could otherwise clear the
+    terminal or rewrite the text around an approval.
+    """
 
     def filter(self, record: logging.LogRecord) -> bool:
         try:
@@ -161,14 +190,43 @@ class RedactingFilter(logging.Filter):
         except Exception:  # noqa: BLE001 - a malformed record is kept, but masked too
             message = f"{record.msg!s} {record.args!r}"
         if record.exc_info and record.exc_info[1] is not None:
-            record.exc_text = redact(logging.Formatter().formatException(record.exc_info))
+            record.exc_text = visible(redact(logging.Formatter().formatException(record.exc_info)))
             record.exc_info = None
         elif record.exc_text:
-            record.exc_text = redact(record.exc_text)
+            record.exc_text = visible(redact(record.exc_text))
         if record.stack_info:
-            record.stack_info = redact(record.stack_info)
-        record.msg, record.args = redact(message), None
+            record.stack_info = visible(redact(record.stack_info))
+        # One record is one line: the rest of it could pass for something Texo Flow says.
+        record.msg = visible(redact(message)).replace("\n", "[U+000A]")
+        record.args = None
         return True
+
+
+_quiet: ContextVar[bool] = ContextVar("texoflow_quiet", default=False)
+
+
+class _QuietFilter(logging.Filter):
+    """Drops what the HTTP library logs about a request sent inside ``unlogged_request``."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not _quiet.get()
+
+
+_QUIET_FILTER = _QuietFilter()
+
+
+@contextmanager
+def unlogged_request() -> Iterator[None]:
+    """httpx logs every address in full; the query of ours may hold a key or private data.
+
+    Only requests made in here are left out: an app keeps its own log lines.
+    """
+    logging.getLogger("httpx").addFilter(_QUIET_FILTER)  # adding it twice changes nothing
+    before = _quiet.set(True)
+    try:
+        yield
+    finally:
+        _quiet.reset(before)
 
 
 def install() -> logging.Logger:

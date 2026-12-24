@@ -68,6 +68,19 @@ def test_a_standalone_agent_holding_all_three_legs_is_refused(proj: Project) -> 
     assert fake.calls == []
 
 
+@pytest.mark.parametrize("where", ["inline", "file"])
+def test_a_standalone_agent_holding_a_key_is_refused(proj: Project, where: str) -> None:
+    text = "Use sk-proj-0123456789abcdefghijklmnop for it."
+    (proj.root / "help.md").write_text(text, encoding="utf-8")
+    fake = FakeProvider(["never sent"])
+    instructions = text if where == "inline" else "help.md"
+    agent = Agent("A", "d", "t", "fast", instructions=instructions, project=proj, provider=fake)
+    with pytest.raises(RunError, match="holds what looks like an OpenAI-style key") as caught:
+        agent.run("hello")
+    assert "0123456789" not in str(caught.value)
+    assert fake.calls == []
+
+
 def test_a_standalone_agent_with_two_legs_runs(proj: Project) -> None:
     agent = Agent(
         "Reader",

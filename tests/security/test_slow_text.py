@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Iterator
+from pathlib import Path
 
 import httpx
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from tests.conftest import FlowFactory
-from texoflow.errors import RunError, SpecError
+from texoflow.errors import CompileError, RunError, SpecError
 from texoflow.project import Project
 from texoflow.runtime.schema import parse_json_reply
+from texoflow.security.permissions import path_matches
 from texoflow.security.untrusted import defuse
 
 SIZE = 200_000
@@ -96,3 +101,66 @@ def test_ordinary_encodings_are_read(make_flow: FlowFactory, charset: str) -> No
 def test_a_huge_number_from_a_server_is_a_plain_error(make_flow: FlowFactory) -> None:
     with pytest.raises(RunError, match="did not return valid JSON"):
         _answer(make_flow, b"9" * 5_000, "application/json", "json")
+
+
+@pytest.mark.parametrize(
+    ("pattern", "path"),
+    [("**/" * 12 + "x", "a/" * 40 + "b"), ("*a" * 20 + "*x", "a" * 200 + "b")],
+)
+def test_a_file_pattern_with_many_stars(pattern: str, path: str) -> None:
+    assert not path_matches(path, [pattern])
+    assert path_matches(path[:-1] + "x", [pattern])
+
+
+def _as_regex(pattern: str) -> str:
+    spelled = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+    return "".join(
+        spelled.get(part) or re.escape(part) for part in re.findall(r"\*\*/|\*\*|.", pattern)
+    )
+
+
+@given(
+    st.lists(st.sampled_from(["*", "**", "**/", "?", "a", "b", "/"]), min_size=1, max_size=7),
+    st.text("ab/", max_size=9),
+)
+def test_file_patterns_mean_what_a_regular_expression_says(parts: list[str], path: str) -> None:
+    pattern = "".join(parts).strip("/")
+    if "*" in pattern or "?" in pattern:
+        expected = re.fullmatch(_as_regex(pattern), path) is not None
+        assert path_matches(path, [pattern]) == expected
+
+
+def _agents(folder: Path, delegates: dict[str, list[str]]) -> None:
+    (folder / "agents").mkdir(exist_ok=True)
+    for name, others in delegates.items():
+        (folder / "agents" / f"{name}.agent.yaml").write_text(
+            f"version: 1\nid: {name}\nname: {name}\ndescription: d\ntask: t\nmodel: fast\n"
+            f"delegates: [{', '.join(others)}]\n",
+            encoding="utf-8",
+        )
+
+
+def test_agents_that_all_ask_each_other_in_turn(make_flow: FlowFactory, project_copy: Path) -> None:
+    names = [f"a{n}" for n in range(30)]
+    _agents(project_copy, {name: names[n + 1 :] for n, name in enumerate(names)})
+    make_flow("nodes:\n  ask: {type: agent, agent: a0, input: Hi}\n")
+    _agents(project_copy, {"a29": ["a0"]})
+    with pytest.raises(CompileError, match="in a circle: a0 → a29 → a0"):
+        make_flow("nodes:\n  ask: {type: agent, agent: a0, input: Hi}\n")
+
+
+def test_settings_with_many_long_names(tmp_path: Path) -> None:
+    long = ".".join("a" * 990)
+    text = f"[{long}]\n" + "".join(f"k{n}.{long} = 1\n" for n in range(120))
+    (tmp_path / "texo.toml").write_text(text, encoding="utf-8")
+    with pytest.raises(SpecError, match="a name has more than 100 dots"):
+        Project.load(tmp_path)
+
+
+def test_a_file_full_of_mistakes(make_flow: FlowFactory) -> None:
+    wrong = "".join(f"  netwrk{n}: x\n" for n in range(500))
+    with pytest.raises(SpecError) as caught:
+        make_flow("nodes:\n  a: {type: transform, set: {a: 1}}\npermissions:\n" + wrong)
+    assert len(caught.value.diagnostics) == 201
+    assert "Did you mean 'network'?" in caught.value.diagnostics[0].fix
+    assert caught.value.diagnostics[-1].message == "Stopped after 200 problems."

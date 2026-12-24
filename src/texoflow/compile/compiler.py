@@ -12,7 +12,7 @@ from __future__ import annotations
 import ast
 import difflib
 import heapq
-import re
+from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,7 +28,7 @@ from texoflow.providers._openai_models import TOOL_MODELS, is_openai, tools_refu
 from texoflow.runtime.schema import problems
 from texoflow.security.hidden import hidden_in
 from texoflow.security.permissions import always_blocked, is_provider_key
-from texoflow.security.redact import key_kind, key_matches
+from texoflow.security.redact import strings_in, written_key
 from texoflow.spec.agent import AgentBody, AgentSpec
 from texoflow.spec.common import Limits, Ref, names_text_file, parse_ref
 from texoflow.spec.explain import line_of
@@ -607,18 +607,17 @@ class _Compiler:
         self, value: Any, where: str, loc: tuple[str | int, ...], node: str | None = None
     ) -> None:
         """Refuse keys written into a file; warn about characters only a model would see."""
-        # A digit tells a key from words with hyphens.
-        keys = [k for text in _strings(value) for k in key_matches(text) if re.search(r"\d", k)]
-        if keys:
+        key = written_key(value)
+        if key is not None:
             self.report(
                 "key_in_file",
-                f"{where[0].upper()}{where[1:]} holds what looks like {key_kind(keys[0])}.",
+                f"{where[0].upper()}{where[1:]} holds what looks like {key}.",
                 "Take it out and replace it at its provider. Store the new one with: texo secrets "
                 "set <name>, and name it under auth: or in texo.toml.",
                 loc,
                 node,
             )
-        codes = hidden_in("\n".join(_strings(value)))
+        codes = hidden_in("\n".join(strings_in(value)))
         if codes:
             listed = ", ".join(codes[:5]) + (f" and {len(codes) - 5} more" if codes[5:] else "")
             self.report(
@@ -700,22 +699,29 @@ class _Compiler:
             )
 
     def _check_delegate_cycle(self, start: str, node: str, scope: _Scope) -> None:
-        stack: list[tuple[str, list[str]]] = [(start, [start])]
-        while stack:
-            current, path = stack.pop()
+        # Each agent is looked at once: walking every path would not end with many delegates.
+        asked_by: dict[str, str] = {}
+        waiting = deque([start])
+        while waiting:
+            current = waiting.popleft()
             agent = self.library.get(current)
             for nxt in agent.delegates if agent else []:
                 if nxt == start:
+                    path = [start]
+                    while current != start:
+                        path.append(current)
+                        current = asked_by[current]
                     self.report(
                         "delegate_cycle",
-                        f"Agents delegate in a circle: {' → '.join([*path, nxt])}.",
+                        f"Agents delegate in a circle: {' → '.join([start, *reversed(path)])}.",
                         "Remove one of the delegates.",
                         (*scope.loc, node),
                         node,
                     )
                     return
-                if nxt not in path and len(path) < 20:
-                    stack.append((nxt, [*path, nxt]))
+                if nxt not in asked_by:
+                    asked_by[nxt] = current
+                    waiting.append(nxt)
 
     def agent_node(self, name: str, spec: AgentNode, scope: _Scope, pn: PlanNode) -> None:
         if isinstance(spec.agent, str):
@@ -1280,7 +1286,13 @@ class _Compiler:
         from texoflow.security.trifecta import find_trifecta  # noqa: PLC0415 - avoids a cycle
 
         accepted = (self.flow.accept_risk or {}).get("trifecta")
-        for finding in find_trifecta(plan, self.flow.inputs, self.project, self.library):
+        for finding in find_trifecta(
+            plan,
+            self.flow.inputs,
+            self.project,
+            self.library,
+            private_network=self.flow.permissions.private_network,
+        ):
             if accepted:
                 self.report(
                     "trifecta",
@@ -1337,20 +1349,6 @@ def _ref_key(node: ast.expr) -> str:
             return "$" + ".".join([node.id, *reversed(parts)])
         else:
             return ""
-
-
-def _strings(value: Any) -> Iterable[str]:
-    """Every string in a value, the names in mappings included."""
-    stack = [value]
-    while stack:
-        item = stack.pop()
-        if isinstance(item, str):
-            yield item
-        elif isinstance(item, Mapping):
-            stack.extend(item)
-            stack.extend(item.values())
-        elif isinstance(item, list | tuple):
-            stack.extend(item)
 
 
 def _literals(node: ast.expr) -> list[Any]:

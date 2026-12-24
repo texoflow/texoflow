@@ -62,6 +62,20 @@ def test_nothing_runs_between_building_the_packages_and_uploading_them() -> None
         assert "uv run" not in step.get("run", "") or "--only-group dev" in step["run"]
 
 
+def test_packages_are_fetched_by_number() -> None:
+    """A package from PyPI that "try" installs could put other files under the same name."""
+    jobs = workflow("release.yml")["jobs"]
+    assert jobs["build"]["outputs"]["packages"] == "${{ steps.packages.outputs.artifact-id }}"
+    fetched = [
+        step["with"]
+        for job in jobs.values()
+        for step in job.get("steps", [])
+        if "download-artifact" in step.get("uses", "")
+    ]
+    wanted = {"artifact-ids": "${{ needs.build.outputs.packages }}", "path": "dist"}
+    assert fetched == [wanted] * 3
+
+
 def test_publishing_only_uploads_what_was_built_and_tried() -> None:
     jobs = workflow("release.yml")["jobs"]
     assert jobs["build"]["needs"] == "check"

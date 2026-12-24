@@ -18,6 +18,7 @@ from tests.studio.conftest import (
 from texoflow import load
 from texoflow.providers import FakeProvider
 from texoflow.studio import runs as studio_runs
+from texoflow.studio.runs import Runs
 
 
 def _start(studio: Studio, inputs: dict | None = None) -> str:
@@ -208,3 +209,20 @@ def test_an_answer_only_counts_for_the_value_that_was_shown(
     assert studio.send("POST", f"/api/runs/{unseen}/resume", body).status_code == 409
     assert studio.get(f"/api/runs/{unseen}").json()["status"] == "paused"
     assert decide(studio, seen, approved=True).status_code == 200
+
+
+def test_an_answer_without_a_seal_counts_for_nothing(
+    make_studio: MakeStudio, triage_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also when the step starts to wait only after the first look."""
+    studio = make_studio(TO_APPROVAL, triage_root)
+    begin = {"flow": "support_triage", "inputs": TICKET}
+    run_id = studio.send("POST", "/api/runs", begin).json()["run_id"]
+    wait_for_run(studio, run_id, "paused")
+    look = Runs.get
+    monkeypatch.setattr(Runs, "get", lambda self, wanted: {**look(self, wanted), "pending": []})
+    body = {"node": "approve", "approved": True}
+    answered = studio.send("POST", f"/api/runs/{run_id}/resume", body)
+    monkeypatch.undo()
+    assert answered.json()["error"]["code"] == "stale_answer"
+    assert studio.get(f"/api/runs/{run_id}").json()["status"] == "paused"

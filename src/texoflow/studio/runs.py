@@ -128,6 +128,8 @@ class Runs:
                 "Reload the page, read the value, then answer again.",
                 code="stale_answer",
             )
+        if approved is not None:
+            seal = seal or ""  # matches nothing, should the step start to wait just now
         path = self.workspace.flow_path(self._file_of(shown["flow"]))
         return await self._begin(
             path, lambda w: w.aresume(run_id, approved, node=node, note=note, seal=seal)

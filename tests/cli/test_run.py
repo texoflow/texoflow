@@ -134,8 +134,12 @@ def test_a_value_cannot_pass_for_the_question_around_it(texo: Texo, workdir: Pat
     assert f"end of the value: 3 lines, {len(draft)} characters" in shown
 
 
-def test_long_lines_of_a_value_keep_their_bar(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(output, "plain", lambda: False)
+@pytest.mark.parametrize("no_color", ["", "1"])
+def test_long_lines_of_a_value_keep_their_bar(
+    monkeypatch: pytest.MonkeyPatch, no_color: str
+) -> None:
+    monkeypatch.setenv("NO_COLOR", no_color)
+    monkeypatch.setattr(output, "_in_terminal", lambda: True)
     monkeypatch.setenv("COLUMNS", "40")
     for text in ("x" * 200, "\u6f22" * 60, "short"):
         *lines, _end = output.framed(text).split("\n")
@@ -149,7 +153,7 @@ def test_a_value_keeps_its_bar_where_the_terminal_lacks_its_letters(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Letters written as codes are longer: they are replaced before the line is measured."""
-    monkeypatch.setattr(output, "plain", lambda: False)
+    monkeypatch.setattr(output, "_in_terminal", lambda: True)
     monkeypatch.setenv("COLUMNS", "40")
     monkeypatch.setattr("sys.stdout", io.TextIOWrapper(io.BytesIO(), encoding="ascii"))
     *lines, _end = output.framed("\u6f22" * 30 + "Approved. Nothing to do.").split("\n")

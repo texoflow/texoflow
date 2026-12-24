@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 
 from texoflow.errors import RunError
 from texoflow.security.permissions import Grant, denied
+from texoflow.security.redact import unlogged_request
 
 Resolver = Callable[[str, int], Awaitable[list[str]]]
 """``(host, port) -> addresses``. Injectable so tests never touch real DNS."""
@@ -258,19 +259,20 @@ async def fetch(
                 host, port, grant=grant, resolver=resolver or system_resolver, node=node, what=what
             )
             secret = authorize(host, _on_this_computer(host, address)) if authorize else {}
-            fetched = await _send(
-                parsed,
-                address,
-                transport=transport,
-                method=method,
-                params=params,
-                json_body=json_body,
-                headers={**(headers or {}), **secret},
-                max_bytes=max_bytes,
-                timeout_s=timeout_s,
-                node=node,
-                what=what,
-            )
+            with unlogged_request():
+                fetched = await _send(
+                    parsed,
+                    address,
+                    transport=transport,
+                    method=method,
+                    params=params,
+                    json_body=json_body,
+                    headers={**(headers or {}), **secret},
+                    max_bytes=max_bytes,
+                    timeout_s=timeout_s,
+                    node=node,
+                    what=what,
+                )
     except (TimeoutError, httpx.TimeoutException):
         raise RunError(
             f"{what}: {host} did not answer within {timeout_s:g} s.",
@@ -389,8 +391,10 @@ async def _read_limited(response: Any, limit: int, node: str | None, what: str) 
         return body
     encoding = response.headers.get("content-encoding", "identity").strip().lower()
     if encoding not in {"identity", "", "gzip", "deflate"}:
+        # Only known names are repeated: the server chooses this text, and a model may read it.
+        named = f"'{encoding}'" if encoding in {"br", "zstd", "compress"} else "an unknown kind of"
         raise RunError(
-            f"{what}: the response uses '{encoding}' compression, which is not supported.",
+            f"{what}: the response uses {named} compression, which is not supported.",
             "Ask the API for gzip or uncompressed responses.",
             node=node,
             code="http",

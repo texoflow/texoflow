@@ -8,7 +8,6 @@ reach more than both the flow and the agent declared. Every refusal is logged an
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cache
@@ -43,37 +42,83 @@ def host_allowed(host: str, allowed: tuple[str, ...] | list[str]) -> bool:
     return False
 
 
+_STAR, _ANY, _ONE, _FOLDERS, _INSIDE = "*", "**", "?", "**/", "**/ entered"
+
+
 @cache
-def _glob_regex(pattern: str) -> re.Pattern[str]:
-    """``*`` within one folder, ``**`` across folders, ``?`` one character."""
-    out = []
+def _pattern_parts(pattern: str) -> tuple[tuple[str, bool], ...]:
+    """The pattern as (wildcard or character, whether it is a wildcard)."""
+    parts: list[tuple[str, bool]] = []
     i = 0
     while i < len(pattern):
-        if pattern.startswith("**/", i):
-            out.append("(?:.*/)?")
+        if pattern.startswith(_FOLDERS, i):
+            parts += [(_FOLDERS, True), (_INSIDE, True)]
             i += 3
-        elif pattern.startswith("**", i):
-            out.append(".*")
+        elif pattern.startswith(_ANY, i):
+            parts.append((_ANY, True))
             i += 2
-        elif pattern[i] == "*":
-            out.append("[^/]*")
-            i += 1
-        elif pattern[i] == "?":
-            out.append("[^/]")
-            i += 1
         else:
-            out.append(re.escape(pattern[i]))
+            parts.append((pattern[i], pattern[i] in "*?"))
             i += 1
-    return re.compile("".join(out))
+    return tuple(parts)
+
+
+def _reach(parts: tuple[tuple[str, bool], ...], places: Iterable[int]) -> set[int]:
+    """These places in the pattern, and the ones after wildcards that may stand for nothing."""
+    found: set[int] = set()
+    waiting = list(places)
+    while waiting:
+        at = waiting.pop()
+        if at in found:
+            continue
+        found.add(at)
+        if at < len(parts) and parts[at] in {(_STAR, True), (_ANY, True)}:
+            waiting.append(at + 1)
+        elif at < len(parts) and parts[at] == (_FOLDERS, True):
+            waiting += [at + 1, at + 2]
+    return found
+
+
+def _after(part: tuple[str, bool], character: str) -> tuple[int, ...]:
+    """How far ``character`` moves a match on from this part: 0 stays, 1 is the next part."""
+    text, wildcard = part
+    if not wildcard:
+        return (1,) if text == character else ()
+    if text == _ANY:
+        return (0,)
+    if text == _INSIDE:
+        return (0, 1) if character == "/" else (0,)
+    if character == "/" or text == _FOLDERS:
+        return ()
+    return (0,) if text == _STAR else (1,)
+
+
+def _glob_matches(pattern: str, path: str) -> bool:
+    """``*`` within one folder, ``**`` across folders, ``?`` one character.
+
+    All places the match could be at are followed together, one character at a time. A regular
+    expression tries them one after the other, which takes minutes for a pattern with many stars.
+    """
+    parts = _pattern_parts(pattern)
+    places = _reach(parts, [0])
+    for character in path:
+        places = _reach(
+            parts,
+            [at + n for at in places if at < len(parts) for n in _after(parts[at], character)],
+        )
+        if not places:
+            return False
+    return len(parts) in places
 
 
 def path_matches(relative: str, patterns: tuple[str, ...] | list[str]) -> bool:
     """Whether a project-relative POSIX path matches any pattern (a folder grants its contents)."""
     for pattern in patterns:
         clean = pattern.strip("/")
-        if _glob_regex(clean).fullmatch(relative):
-            return True
-        if not any(c in clean for c in "*?") and relative.startswith(clean + "/"):
+        if not any(c in clean for c in "*?"):
+            if relative == clean or relative.startswith(clean + "/"):
+                return True
+        elif _glob_matches(clean, relative):
             return True
     return False
 

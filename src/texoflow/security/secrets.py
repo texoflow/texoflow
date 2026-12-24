@@ -16,7 +16,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
-from texoflow.errors import PermissionDenied, RunError
+from texoflow.errors import RunError
 from texoflow.security.permissions import denied
 from texoflow.security.redact import ANY_KEY, remember
 from texoflow.spec.common import check_host, check_secret_name
@@ -213,9 +213,10 @@ class Secrets:
     def _check_declared(self, name: str) -> None:
         check_name(name)
         if name not in self._allowed:
-            raise PermissionDenied(
+            denied(
                 f"Secret '{name}' is not declared by this flow.",
                 f"Add '{name}' to permissions.secrets.",
+                None,
             )
 
     def __repr__(self) -> str:
@@ -378,14 +379,16 @@ def check_destination(
     if host == home:
         if looks_like in {"", own, ANY_KEY}:
             return
-        raise PermissionDenied(
+        denied(
             f"The secret '{name}' looks like {looks_like}, so it was not sent to {host}.",
             f"Store this provider's key under a name of its own and use that in texo.toml. If it "
             f"is right after all, allow it once with: texo secrets allow {name} {host}",
+            None,
         )
-    raise PermissionDenied(
+    denied(
         f"The key '{name}' is not allowed to go to {host} (set by base_url in texo.toml).",
         f"If you trust {host}, allow it once with: texo secrets allow {name} {host}",
+        None,
     )
 
 

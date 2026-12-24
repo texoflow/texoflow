@@ -32,10 +32,12 @@ THEME = {
 
 def plain() -> bool:
     """True when colour and layout should be off: NO_COLOR is set or stdout is not a terminal."""
-    if os.environ.get("NO_COLOR"):
-        return True
+    return bool(os.environ.get("NO_COLOR")) or not _in_terminal()
+
+
+def _in_terminal() -> bool:
     stream = sys.stdout
-    return not (hasattr(stream, "isatty") and stream.isatty())
+    return hasattr(stream, "isatty") and stream.isatty()
 
 
 def console(*, stderr: bool = False) -> Console:
@@ -79,7 +81,8 @@ def framed(value: str) -> str:
     Every line starts with a bar, also where a long line is broken, and a last line tells the size:
     text inside the value cannot pass for the question or the command around it.
     """
-    width = None if plain() else max(console().width - len(BAR), 20)
+    # Also without colour: a line the terminal breaks itself would go on without a bar.
+    width = max(console().width - len(BAR), 20) if _in_terminal() else None
     lines = [
         f"[muted]{BAR}[/muted]{escape(part)}"
         for line in _printable(_exact(value)).expandtabs(4).split("\n")

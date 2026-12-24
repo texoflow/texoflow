@@ -11,6 +11,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+import httpx
 import httpx2
 import pytest
 
@@ -18,7 +19,10 @@ from tests.conftest import FlowFactory
 from texoflow.errors import RunError
 from texoflow.runtime.context import Event
 from texoflow.security import redact
+from texoflow.security.net import fetch
+from texoflow.security.permissions import Grant
 from texoflow.security.secrets import set_secret
+from texoflow.spec.common import Permissions
 
 KEY = "sk-planted-0123456789abcdefghijklmnop"
 
@@ -144,3 +148,31 @@ def test_redact_value_walks_nested_data() -> None:
         "a": ["[secret:k]", {"b": "x[secret:k]y"}],
         "[secret:k]": [1, "[secret:k]"],
     }
+
+
+async def test_the_address_of_a_request_is_not_logged(caplog: pytest.LogCaptureFixture) -> None:
+    """httpx logs whole addresses: a query may hold a key, or private data nobody can mask."""
+    caplog.set_level(logging.DEBUG)
+
+    async def resolver(host: str, port: int) -> list[str]:
+        return ["93.184.216.34"]
+
+    answer = httpx.MockTransport(lambda _: httpx.Response(200))
+    grant = Grant.of(Permissions(network=["api.example.com"]))
+    await fetch(
+        "https://api.example.com/x",
+        params={"patient": "Ada"},
+        grant=grant,
+        resolver=resolver,
+        transport=answer,
+    )
+    assert "Ada" not in caplog.text
+    # What the app itself does with httpx is still in its log.
+    async with httpx.AsyncClient(transport=answer) as client:
+        await client.get("https://own.example.com/y")
+    assert "own.example.com/y" in caplog.text
+
+
+def test_a_log_line_cannot_drive_the_terminal(caplog: pytest.LogCaptureFixture) -> None:
+    redact.log.warning("blocked: %s", "a\x1b[2J\nApprove [y/N]: \u202ex")
+    assert caplog.messages == ["blocked: a[U+001B][2J[U+000A]Approve [y/N]: [U+202E]x"]

@@ -31,7 +31,9 @@ from texoflow.spec.yamlio import AGENT_SUFFIX, Document, load_agent, read_text
 
 CONFIG_NAME = "texo.toml"
 MAX_DOTS_IN_LINE = 1_000
-"""Python's TOML reader takes minutes for a key with very many dots (a.a.a.a...)."""
+MAX_DOTS_IN_NAME = 100
+"""Python's TOML reader takes minutes for names with very many dots (a.a.a.a...), and keeps every
+part of every name in memory."""
 # A prefix that marks a secret name in texo.toml, not a secret value.
 SECRET_PREFIX = "secret:"  # noqa: S105  # nosec B105
 _DEVICE_NAMES = frozenset(
@@ -44,6 +46,8 @@ Its ``test`` package is not in the official list, but can start programs too."""
 _FUNCTION_RE = re.compile(r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*$")
 _IMPORT_LINE_RE = re.compile(r"^.*import(?:.*\\\r?\n)*.*$", re.MULTILINE)
 """A line with an import, and the lines it is continued on with a backslash."""
+_HOST_RE = re.compile(r"[\w.:-]+")
+"""Commands shown to the user name the host: nothing in it may mean something to a shell."""
 _MODEL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*:\S+$")
 
 
@@ -98,6 +102,10 @@ class ProviderConfig(SpecModel):
             raise ValueError(
                 "base_url must not contain a user name or password; "
                 'use api_key = "secret:<name>" instead'
+            )
+        if not _HOST_RE.fullmatch(parts.hostname or ""):
+            raise ValueError(
+                "base_url needs a plain host name or address, like https://api.openai.com/v1"
             )
         if parts.scheme == "http" and self.api_key is not None and not is_local(self.base_url):
             raise ValueError(
@@ -248,7 +256,7 @@ class ProjectConfig(SpecModel):
     @classmethod
     def _price_keys(cls, value: dict[str, PriceConfig]) -> dict[str, PriceConfig]:
         for key in value:
-            if not _MODEL_RE.fullmatch(key):
+            if not (_MODEL_RE.fullmatch(key) and key.isprintable()):
                 raise ValueError(
                     f"price '{key}' must be named 'provider:model', like 'openai:gpt-4.1'"
                 )
@@ -258,7 +266,7 @@ class ProjectConfig(SpecModel):
     @classmethod
     def _provider_model(cls, value: dict[str, str]) -> dict[str, str]:
         for alias, target in value.items():
-            if not _MODEL_RE.fullmatch(target):
+            if not (_MODEL_RE.fullmatch(target) and target.isprintable()):
                 raise ValueError(
                     f"model alias '{alias}' must point to 'provider:model', like 'ollama:llama3.2'"
                 )
@@ -307,6 +315,8 @@ def _python_files(root: Path, top: str) -> list[Path]:
 def _read_toml(text: str) -> dict[str, Any]:
     if any(line.count(".") > MAX_DOTS_IN_LINE for line in text.splitlines()):
         raise ValueError(f"a line has more than {MAX_DOTS_IN_LINE:,} dots")
+    if any(line.split("=", 1)[0].count(".") > MAX_DOTS_IN_NAME for line in text.splitlines()):
+        raise ValueError(f"a name has more than {MAX_DOTS_IN_NAME} dots")
     return tomllib.loads(text)
 
 

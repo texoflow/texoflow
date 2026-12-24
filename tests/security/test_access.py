@@ -692,7 +692,8 @@ def test_a_prompt_is_the_same_file_in_other_letters(make_flow: FlowFactory, tool
 
 def test_another_workflows_prompt_is_not_writable(make_flow: FlowFactory, tools: Path) -> None:
     """Otherwise a page read by this workflow could write the next one's instructions."""
-    other = tools / "workflows" / "other.flow.yaml"
+    other = tools / "workflows" / "team" / "other.flow.yaml"
+    other.parent.mkdir()
     other.write_text(
         "version: 1\nname: other\nnodes:\n  l:\n    type: loop\n    max_rounds: 1\n    nodes:\n"
         "      a: {type: llm, model: fast, prompt: Hi, system: data/voice.md}\n",

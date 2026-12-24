@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 
 from pydantic import Field, field_validator
@@ -56,7 +57,7 @@ class FlowTests(SpecModel):
     @classmethod
     def _plain_file_name(cls, value: str | None) -> str | None:
         if value is not None and (
-            "/" in value or "\\" in value or ":" in value or value.startswith(".")
+            value.startswith((".", "-")) or not re.fullmatch(r"[\w. -]+", value)
         ):
             raise ValueError(
                 "recording is a file name next to the test file; "

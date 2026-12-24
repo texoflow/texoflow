@@ -7,6 +7,7 @@ Every function returns the process exit code: 0 ok, 1 problems found or the run 
 from __future__ import annotations
 
 import json
+import re
 import sys
 import tempfile
 import time
@@ -170,7 +171,13 @@ def _show_waiting(flow: str, pending: Sequence[ApprovalRequest], hint: str | Non
         out.say(f"[muted]{escape(hint)}[/muted]")
 
 
-def _argument(name: str) -> str:
+def _argument(name: str, instead: str = "<name>") -> str:
+    """``name`` as part of a command to copy, or ``instead`` if a shell could read more into it.
+
+    Names come from files, which may be somebody else's, and shells differ in how they quote.
+    """
+    if name.startswith("-") or not re.fullmatch(r"[\w ./\\:-]+", name):
+        return instead
     return f'"{name}"' if " " in name else name
 
 
@@ -454,8 +461,8 @@ def test(names: Sequence[str]) -> int:
                 f"{escape(file.name)}: there is no recording {escape(recording.name)}",
             )
             out.say(
-                f"[muted]  Fix: record one with: texo run {escape(flow_name)} --record "
-                f"workflows/{escape(recording.name)}[/muted]"
+                f"[muted]  Fix: record one with: texo run {escape(_argument(flow_name))} --record "
+                f"{escape(_argument(f'workflows/{recording.name}', '<file>'))}[/muted]"
             )
             failed += len(doc.model.cases)
             continue

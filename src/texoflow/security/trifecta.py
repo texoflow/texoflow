@@ -139,9 +139,17 @@ class _Scope:
 
 class _Checker:
     def __init__(
-        self, inputs: Mapping[str, FieldSpec], project: Project, library: Mapping[str, AgentSpec]
+        self,
+        inputs: Mapping[str, FieldSpec],
+        project: Project,
+        library: Mapping[str, AgentSpec],
+        *,
+        private_network: bool,
     ) -> None:
         self.inputs = inputs
+        self.private_network = private_network
+        """Whether local addresses can be reached: what servers there answer is private. Many
+        need no login, because only people inside can reach them."""
         self.project = project
         self.library = library
         self.findings: list[Finding] = []
@@ -197,6 +205,8 @@ class _Checker:
                     private.add(f"{label} secret '{name}'")
             if body.permissions.network:
                 outbound.add(f"{label} network access")
+                if body.permissions.private_network and self.private_network:
+                    private.add(f"{label} local network access")
             for delegate in body.delegates:
                 if delegate not in seen and delegate in self.library:
                     seen.add(delegate)
@@ -394,6 +404,8 @@ class _Checker:
     def http(self, node: str, spec: HttpNode, incoming: Taint, path: Any) -> Taint:
         self.sink(node, "HTTP node", incoming, set(), path)
         private = [f"http node '{node}' (authenticated)"] if spec.auth is not None else []
+        if self.private_network:
+            private.append(f"http node '{node}' (may reach the local network)")
         return _merge(incoming, _source([f"http node '{node}' response"], private))
 
 
@@ -401,7 +413,7 @@ def agent_trifecta(
     agent: AgentBody, project: Project, library: Mapping[str, AgentSpec]
 ) -> Finding | None:
     """For an agent run on its own: whether it holds all three legs by itself."""
-    checker = _Checker({}, project, library)
+    checker = _Checker({}, project, library, private_network=True)  # the agent's word counts
     checker.agent(agent.name, [agent], _agent_input([agent]), ())
     return checker.findings[0] if checker.findings else None
 
@@ -411,12 +423,14 @@ def find_trifecta(
     inputs: Mapping[str, FieldSpec],
     project: Project,
     library: Mapping[str, AgentSpec],
+    *,
+    private_network: bool,
 ) -> list[Finding]:
     """Every place in a compiled flow where the three legs meet.
 
     Also marks each model node whose input is untrusted (``PlanNode.untrusted_input``).
     """
-    checker = _Checker(inputs, project, library)
+    checker = _Checker(inputs, project, library, private_network=private_network)
     checker.plan(plan, ("nodes",), _Scope())
     unique: dict[tuple[str | int, ...], Finding] = {}
     for finding in checker.findings:  # a loop body is checked once per round: keep the widest

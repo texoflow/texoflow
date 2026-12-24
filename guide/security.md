@@ -20,7 +20,8 @@ An agent has its own list, and both have to allow it. Some things are never allo
 
 - reading `.env` files, `.git`, `.texo`, or files that usually hold keys, such as `.pem` files or `.ssh`.
   The list covers common names. Keep other secrets out of the project's folder.
-- writing code, settings, prompts, workflows, or anything else that is run or obeyed later
+- writing code, settings, workflows, or anything else that is run or obeyed later. That includes prompts:
+  everything in `prompts/`, and each file that a workflow in `workflows/` or an agent in `agents/` uses as one.
 - reaching a cloud's metadata address, which hands out credentials
 - reaching private or local addresses, unless `private_network: true` is set
 
@@ -38,10 +39,12 @@ what is labelled:
 - inputs: `trust: untrusted` and `sensitivity: private`
 - tools: `output_trust`, `reads_private` and `outbound`, see [Agents](agents.md#tools)
 
-`http` steps and the ready-made tools are labelled already.
+`http` steps and the ready-made tools are labelled already. With `private_network: true`, what an agent or an
+`http` step reads counts as private too, because a server inside your network may answer without a login.
 
 It follows values, not decisions. If untrusted text decides which way a `branch` or `router` goes, or when
-a `loop` ends, that alone is not reported.
+a `loop` ends, that alone is not reported. An `http` step has a fixed address, so it may send untrusted text
+and private data together when no model wrote either of them. Check that the text cannot name a recipient.
 
 **What to do about it:** put a `human_approval` step before the value goes out, or split the work so that
 the agent that reads the untrusted text has no access to private data. If the risk is acceptable, write
@@ -55,7 +58,7 @@ accept_risk:
 It becomes a warning, and the reason stays in the file for the next reader.
 
 Untrusted text is also marked as such when it is shown to a model. That helps, but it is not a protection
-to rely on. In a prompt with double braces, use the `json` filter if you want to pass such text as JSON.
+to rely on, and names of fields inside such data are not marked. In a prompt with double braces, use the `json` filter if you want to pass such text as JSON.
 
 ## Approvals
 
@@ -98,7 +101,7 @@ are refused. It loads nothing from the internet and sends no usage data.
 | A workflow file from somebody else | It cannot run code of its own, reach what it does not list, or use a key at a new host |
 | A redirect or a changed DNS answer leads to an internal server | Redirects are not followed; the address is checked, and the checked address is used |
 | A value looks harmless in the approval and is not | Hidden characters are shown; the answer is sealed to the value |
-| A key ends up in Git | A workflow, agent or prompt with a well-known kind of key is refused; `texo doctor` searches all files |
+| A key ends up in Git | A workflow, agent or prompt with a well-known kind of key is refused; `texo doctor` searches the project, except installed packages and build folders |
 | A loop or a long answer costs a fortune | Limits for each agent, run and day, checked before each call. Calls that run at the same time can go over by one call at most |
 | A website you visit talks to the Studio | It is refused: wrong origin, and no session address |
 | A broken or huge file, answer or template | Everything has a size limit, and nothing is ever run as code |

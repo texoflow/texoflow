@@ -275,7 +275,7 @@ class ToolContext:
         names = set(runtime.prompt_files)
         root = runtime.project.root
         for folder, suffix in (("workflows", FLOW_SUFFIX), ("agents", AGENT_SUFFIX)):
-            for path in root.joinpath(folder).glob(f"*{suffix}"):
+            for path in root.joinpath(folder).rglob(f"*{suffix}"):
                 with contextlib.suppress(OSError):  # removed just now
                     stat = path.stat()
                     names |= _prompts_named_in(path, stat.st_mtime_ns, stat.st_size)

@@ -37,7 +37,7 @@ from texoflow.runtime.context import (
 from texoflow.runtime.schema import problems, with_defaults
 from texoflow.runtime.values import ensure_json
 from texoflow.security.permissions import Grant
-from texoflow.security.redact import redact_value
+from texoflow.security.redact import redact_value, written_key
 from texoflow.security.secrets import Secrets, SecretSource, source_from
 from texoflow.spec.agent import AgentBody, AgentSpec
 from texoflow.spec.common import check_identifier
@@ -196,6 +196,18 @@ class Agent:
                 code="trifecta",
             )
 
+    def _check_keys(self, runtime: Runtime) -> None:
+        """Refuse a key written into the agent or its instructions, as a flow does."""
+        text = runtime.text(self.body.instructions) if self.body.instructions else ""
+        key = written_key([self.body.model_dump(), text])
+        if key is not None:
+            raise RunError(
+                f"The agent '{self.name}' holds what looks like {key}.",
+                "Take it out and replace it at its provider. Store the new one with: texo secrets "
+                "set <name>, and name it in texo.toml.",
+                code="key_in_file",
+            )
+
     def run(self, input: Any = None, /, **fields: Any) -> AgentResult:  # noqa: A002 - reads well
         """Run the agent once: ``run("text")`` or ``run(question="...")``."""
         if not in_event_loop():
@@ -230,6 +242,7 @@ class Agent:
         for tool in self.body.tools:
             runtime.tools.config(tool)  # unknown tools fail before any model call
         self._check_trifecta(project)
+        self._check_keys(runtime)
         run_id = uuid.uuid4().hex
         per_day = project.config.limits.max_cost_usd_per_day
         store = _ledger(project, run_id, self.name) if per_day is not None else None

@@ -301,3 +301,31 @@ def test_untrusted_and_private_into_an_outbound_tool(proj: Project) -> None:
     }
     [message] = trifecta(check(proj, {"send": send}, inputs=inputs))
     assert "may decide where the data goes" in message
+
+
+LOOK = {"type": "http", "method": "GET", "url": "https://hooks.example.com/in"}
+TELL = {"type": "llm", "model": "fast", "prompt": "Sum up.", "input": "$look.output"}
+SEND = {
+    "type": "http",
+    "method": "POST",
+    "url": "https://hooks.example.com/out",
+    "body": {"text": "$tell.text"},
+}
+
+
+@pytest.mark.parametrize("local", [True, False])
+def test_what_a_local_server_answers_is_private(proj: Project, local: bool) -> None:
+    """Servers inside a network often need no login: being inside is the permission."""
+    network = {"network": ["hooks.example.com"], "private_network": local}
+    found = trifecta(check(proj, {"look": LOOK, "tell": TELL, "send": SEND}, permissions=network))
+    assert bool(found) == local
+
+    agent_file(
+        proj,
+        "reader",
+        "tools: [web_search]\npermissions: {network: [hooks.example.com], private_network: true}\n",
+    )
+    asks = {"ask": {"type": "agent", "agent": "reader", "input": "Hi"}}
+    found = trifecta(check(proj, asks, permissions=network))
+    assert bool(found) == local
+    assert not local or "local network access" in found[0]

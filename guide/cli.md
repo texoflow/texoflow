@@ -147,7 +147,7 @@ texo agents try <agent_id> <text> [options]
 
 ## texo secrets set
 
-Store a key in the OS keychain. The value is typed at a hidden prompt, never echoed.
+Store a key in the OS keychain. The value is typed at a hidden prompt, or piped in.
 
 ```
 texo secrets set <name> [options]

@@ -150,6 +150,8 @@ nodes:
     node: {type: llm, model: fast, prompt: Give this article a title., input: $item}
 ```
 
+The result is a list with one output for each item, here `[{text: ...}, {text: ...}]`.
+
 ```bash
 texo run titles -i articles='["First text", "Second text"]'
 ```
@@ -214,8 +216,8 @@ nodes:
 
 - **`retry`** is for failures that may pass, such as a busy server.
 - **`fallback_model`** is used when the first model keeps failing.
-- Each finished step is saved in `.texo/runs.sqlite`. `texo run sturdy --resume <run id>` goes on after
-  the last one, so nothing is paid for twice.
+- Each finished step is saved in `.texo/runs.sqlite`. After a failure, `texo run` prints the command that
+  goes on after the last one, so no finished step is paid for twice.
 - A run cannot be resumed after its workflow, agents, prompts or tools changed. Start a new one.
 
 `.texo/` holds the inputs and results of your runs. It is kept out of Git. Delete it to forget them.

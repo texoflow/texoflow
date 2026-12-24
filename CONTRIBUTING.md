@@ -20,6 +20,9 @@ uv run texo --version
 
 The build puts the Studio into `src/texoflow/studio/static`, which is not in Git.
 
+[How Texo Flow is built](guide/architecture.md) explains the parts, the rules that must stay true, and where
+to add a step, a provider or a command. Start there.
+
 ## Check your change
 
 ```bash
@@ -29,11 +32,19 @@ uv run mypy
 uv run python -m pytest -q -m "not live and not e2e"
 ```
 
+For a change in `frontend/`, run this there:
+
+```bash
+npm run lint
+npm run typecheck
+npm run build
+```
+
 `bash scripts/check.sh` runs everything, with the browser tests, and takes some minutes. The browser tests
-need `uv run playwright install chromium` once.
+need `uv run playwright install chromium` once. On Windows, use Git Bash.
 
 After a change to a command or a file format, run `uv run python scripts/make_reference.py`. It rewrites the
-two reference pages of the guide.
+two reference pages of the guide. After a change to a template, run `uv run python scripts/record_demos.py`.
 
 ## What we look for
 

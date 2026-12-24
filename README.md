@@ -70,6 +70,7 @@ if result.status == "paused":
     print(request.message, request.value)
     result = flow.resume(result.run_id, approved=True, seal=request.seal)
 
+result.raise_for_status()  # if a step failed: what went wrong, and how to fix it
 print(result.outputs["reply"])
 ```
 

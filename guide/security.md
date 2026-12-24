@@ -18,7 +18,8 @@ permissions:
 
 An agent has its own list, and both have to allow it. Some things are never allowed:
 
-- reading `.env` files, private keys, `.git` or `.texo`
+- reading `.env` files, `.git`, `.texo`, or files that usually hold keys, such as `.pem` files or `.ssh`.
+  The list covers common names. Keep other secrets out of the project's folder.
 - writing code, settings, prompts, workflows, or anything else that is run or obeyed later
 - reaching a cloud's metadata address, which hands out credentials
 - reaching private or local addresses, unless `private_network: true` is set
@@ -39,6 +40,9 @@ what is labelled:
 
 `http` steps and the ready-made tools are labelled already.
 
+It follows values, not decisions. If untrusted text decides which way a `branch` or `router` goes, or when
+a `loop` ends, that alone is not reported.
+
 **What to do about it:** put a `human_approval` step before the value goes out, or split the work so that
 the agent that reads the untrusted text has no access to private data. If the risk is acceptable, write
 down why:
@@ -51,7 +55,7 @@ accept_risk:
 It becomes a warning, and the reason stays in the file for the next reader.
 
 Untrusted text is also marked as such when it is shown to a model. That helps, but it is not a protection
-to rely on.
+to rely on. In a prompt with double braces, use the `json` filter if you want to pass such text as JSON.
 
 ## Approvals
 
@@ -65,6 +69,7 @@ used for another one. Nothing approves itself: without an answer, the run stays 
 - A key goes only to its provider's own server, to your own computer, or to hosts you allowed with
   `texo secrets allow`. Changing a workflow or `texo.toml` is not enough to send it elsewhere. This does
   not hold for keys [your program or CI passes in](python.md#secrets-on-a-server).
+- A key that looks like another company's is not sent to a model provider, whatever its name says.
 - A model provider's key is never given to a tool or an `http` step.
 - Values are masked in errors, logs, saved runs and results.
 
@@ -93,8 +98,8 @@ are refused. It loads nothing from the internet and sends no usage data.
 | A workflow file from somebody else | It cannot run code of its own, reach what it does not list, or use a key at a new host |
 | A redirect or a changed DNS answer leads to an internal server | Redirects are not followed; the address is checked, and the checked address is used |
 | A value looks harmless in the approval and is not | Hidden characters are shown; the answer is sealed to the value |
-| A key ends up in Git | Files that hold one are refused; `texo doctor` searches for them |
-| A loop or a long answer costs a fortune | Limits for each step, agent, run and day, checked before each call |
+| A key ends up in Git | A workflow, agent or prompt with a well-known kind of key is refused; `texo doctor` searches all files |
+| A loop or a long answer costs a fortune | Limits for each agent, run and day, checked before each call. Calls that run at the same time can go over by one call at most |
 | A website you visit talks to the Studio | It is refused: wrong origin, and no session address |
 | A broken or huge file, answer or template | Everything has a size limit, and nothing is ever run as code |
 

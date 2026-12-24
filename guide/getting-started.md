@@ -81,7 +81,7 @@ Three places have to agree. This example is for OpenAI; the other two work the s
      secrets: [openai]
    ```
 
-`secret:openai` is the name of the key, not the key. A key typed into a file by mistake is refused.
+`secret:openai` is the name of the key, not the key. A key typed into a workflow by mistake is refused.
 `texo doctor` checks all of this, and looks for keys left in the project's files.
 
 Workflows and agents use the names on the left, `fast` and `smart`. To change the model everywhere,
@@ -119,8 +119,12 @@ max_cost_usd_per_run = 0.50
 max_cost_usd_per_day = 5.00
 ```
 
-The limit is checked before each model call, using a price table that comes with Texo Flow. A model it
-does not know is counted at the highest price in the table. You can give your own:
+`texo init` has written a `[models]` and a `[limits]` section already. Change those: a section can appear
+only once.
+
+The limit is checked before each model call, using a price table that comes with Texo Flow. A call that
+broke off may still be billed, so it counts with an estimate. A model the table does not know is counted at
+the highest price in it. You can give your own:
 
 ```toml
 # texo.toml

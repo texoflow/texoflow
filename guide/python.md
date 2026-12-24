@@ -10,7 +10,11 @@ print(result.outputs["reply"], result.cost_usd)
 ```
 
 `load` reads and checks the workflow, and raises an error that lists every problem. Do it once, when your
-program starts, and call `run` as often as you like.
+program starts, and call `run` as often as you like. A relative path starts at the folder your program was
+started in. To be independent of that, build the path from `Path(__file__).parent`.
+
+If your workflow has an input called `inputs` or `approve`, pass all of them as one mapping:
+`flow.run({"inputs": ...})`.
 
 `run` does not raise when a step fails. Look at `result.status`, or call `raise_for_status()`:
 
@@ -25,7 +29,8 @@ program starts, and call `run` as often as you like.
 
 ## In a web app
 
-Use `arun` in async code:
+Use `arun` in async code. This is also the form for a notebook, where you write
+`result = await flow.arun(...)`.
 
 ```python
 from fastapi import FastAPI
@@ -45,6 +50,10 @@ async def feedback(message: str) -> dict:
 
 `arun` and `aresume` are the async forms of `run` and `resume`. Do not show `result.error` to your
 visitors: it is written for you.
+
+The run history is a file, and each step is written to it before the run goes on. While another program
+holds that file, your event loop waits too. For many runs at once, pass your own `store=`, or use
+`checkpoints=False`, which keeps the last 500 runs in memory.
 
 ## Approvals
 
@@ -96,7 +105,28 @@ flow = load(
 )
 ```
 
-`flow.history()` lists the last runs.
+`flow.history()` lists the last runs. Refused attempts and warnings go to Python's `logging`, under the name
+`texoflow`.
+
+## An agent without a workflow
+
+```python
+from texoflow import Agent
+
+reviewer = Agent(
+    name="Reviewer",
+    description="Checks drafts for factual errors.",
+    task="List each claim the text gives no source for.",
+    model="smart",
+)
+result = reviewer.run("Our kits outsell every other brand.")
+print(result.output, result.cost_usd)
+```
+
+`run` raises an error if the agent fails. `await reviewer.arun(...)` is the async form. The other settings
+have the same names as in an [agent file](agents.md). `Agent.load("agents/reviewer.agent.yaml")` reads one,
+and `reviewer.save("agents/reviewer.agent.yaml")` writes one: its settings replace those in the file, and
+the file's comments stay.
 
 ## Secrets on a server
 
@@ -111,7 +141,8 @@ flow = load("workflows/publish.flow.yaml", secrets=read_secret)
 ```
 
 `secrets` takes a function from a name to a value, or a mapping. For CI there is a simpler way: with
-`TEXO_ALLOW_ENV_SECRETS=1`, a secret named `openai` is read from `TEXO_SECRET_OPENAI`.
+`TEXO_ALLOW_ENV_SECRETS=1`, a secret named `openai` is read from `TEXO_SECRET_OPENAI`, or from a line with
+that name in the project's `.env` file. Without it, `.env` is never read.
 
 Secrets from the keychain go only to the hosts they were stored for. Secrets you pass in are not tied to
 hosts, so check who can change your workflow files.
@@ -125,6 +156,9 @@ flow = load("workflows/ticket.flow.yaml", tools={"find_customer": lambda email: 
 ```
 
 The tool still needs its table in `texo.toml`, with its labels.
+
+A step's `timeout_s` cannot stop a tool that is an ordinary function: Python has no way to end it. The run
+goes on or fails without it, and does not call it a second time. An `async` tool is stopped.
 
 ## Tests
 
@@ -146,7 +180,22 @@ It gives the answers in the order you list them, and keeps what it was asked in 
 `checkpoints=False` keeps the run out of `.texo/`. `texo test` does the same
 [with recorded answers](workflows.md#tests).
 
+## What else `load` takes
+
+| Argument | What it is for |
+| --- | --- |
+| `project` | The folder with `texo.toml`, if the workflow is not inside it |
+| `provider`, `providers` | Your own model provider for everything, or by its name in `texo.toml` |
+| `tools`, `secrets` | See above |
+| `approve`, `on_event` | See above |
+| `store`, `checkpoints` | Where runs are kept |
+| `record` | A file to record the model's answers in |
+| `provider_http_client`, `http_transport` | Your own connections, for tests or a proxy |
+
 ## Providers and connections
+
+Texo Flow does not use `HTTPS_PROXY` and similar settings, so that nothing in the environment can redirect
+your requests. If you need a proxy, pass your own client as described below.
 
 Texo Flow opens and closes connections to model providers itself. Two cases need care:
 

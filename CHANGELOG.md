@@ -7,7 +7,9 @@ will say so here.
 
 ## [Unreleased]
 
-The first version.
+## [0.1.0rc1] - 2026-12-24
+
+A trial of the first version, on TestPyPI only.
 
 ### Added
 
@@ -27,4 +29,5 @@ The first version.
 - Tests on recorded answers, without a model.
 - Six templates, each with a demo that needs no API key.
 
-[Unreleased]: https://github.com/texoflow/texoflow/commits/main
+[Unreleased]: https://github.com/texoflow/texoflow/compare/v0.1.0rc1...main
+[0.1.0rc1]: https://github.com/texoflow/texoflow/releases/tag/v0.1.0rc1

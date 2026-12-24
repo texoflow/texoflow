@@ -1,3 +1,5 @@
+/** How one step is drawn on the canvas, and its small mark in lists. */
+
 import "./nodes.css";
 
 import { Cpu, Wrench } from "lucide-react";

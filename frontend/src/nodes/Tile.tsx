@@ -1,3 +1,5 @@
+/** The coloured tile an agent or a kind of step is recognised by. */
+
 import type { ReactNode } from "react";
 
 import type { NodeType } from "../lib/types";

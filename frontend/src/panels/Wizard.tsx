@@ -1,3 +1,5 @@
+/** "Help me choose": a few questions, then a template that fits the answers. */
+
 import { CircleAlert, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";

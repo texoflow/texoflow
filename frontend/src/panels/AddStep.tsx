@@ -1,3 +1,5 @@
+/** The form that adds a step without a mouse, in the outline and inside loops. */
+
 import { Plus } from "lucide-react";
 import { type RefObject, useRef, useState } from "react";
 import { flushSync } from "react-dom";

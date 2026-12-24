@@ -1,7 +1,8 @@
+/** The names of the design tokens that code uses, and the sizes of what is on the canvas. */
+
 import type { CSSProperties } from "react";
 
-/** Token names that TypeScript code needs. The values live in tokens.css. */
-
+/** The agents' colours. The values live in tokens.css. */
 export const THREADS = [
   "indigo",
   "teal",
@@ -16,10 +17,6 @@ export const THREADS = [
 /** The colour as the tokens name it; "undyed" when it belongs to no agent. */
 function named(thread: string | undefined): string {
   return THREADS.find((known) => known === thread) ?? "undyed";
-}
-
-export function dye(thread: string | undefined): string {
-  return `var(--thread-${named(thread)})`;
 }
 
 /** An agent's three colours, for everything drawn inside the element that gets this style. */

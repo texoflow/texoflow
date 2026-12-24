@@ -1,3 +1,5 @@
+/** Requests to the Studio's own API, and the errors it answers with. */
+
 import type { Diagnostic } from "./types";
 
 /** The session address, `/s/<token>`: every request goes below it. */

@@ -1,3 +1,5 @@
+/** Values as words: amounts, times, and text with nothing hidden in it. */
+
 import type { Json } from "./types";
 
 export function plural(count: number, word: string): string {

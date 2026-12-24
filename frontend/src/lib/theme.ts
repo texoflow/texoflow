@@ -1,3 +1,5 @@
+/** Light, dark or the system's theme, remembered in this browser. */
+
 import { useSyncExternalStore } from "react";
 
 export type Theme = "light" | "dark" | "system";

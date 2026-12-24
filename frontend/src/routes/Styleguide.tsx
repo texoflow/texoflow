@@ -1,3 +1,5 @@
+/** The style guide (/styleguide): every token and base component in both themes. */
+
 import "../canvas/canvas.css";
 import "../panels/panels.css";
 import "./styleguide.css";
@@ -47,7 +49,6 @@ const COLOURS = [
   "ink",
   "ink-muted",
   "indigo",
-  "indigo-strong",
   "indigo-soft",
   "action",
   "action-strong",
@@ -58,7 +59,6 @@ const COLOURS = [
   "madder",
   "madder-soft",
   "weld",
-  "weld-soft",
   "run",
   "live",
   "live-deep",

@@ -1,3 +1,5 @@
+/** The dotted background of the canvas and the pages. */
+
 import { useId } from "react";
 
 import { GRID } from "../theme/tokens";

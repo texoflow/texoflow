@@ -1,3 +1,5 @@
+/** One thread between two steps, in any of its states. */
+
 import type { EdgeState, Point } from "../lib/graph";
 import { dyed } from "../theme/tokens";
 

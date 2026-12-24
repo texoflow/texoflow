@@ -1,3 +1,5 @@
+/** The form for one step: what it runs, what it runs after, and its settings. */
+
 import { BookPlus, Trash2 } from "lucide-react";
 import { useId, useState } from "react";
 

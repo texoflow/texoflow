@@ -1,3 +1,5 @@
+/** The Studio's own icons: one for each kind of agent work and each kind of step. */
+
 import type { ReactNode } from "react";
 
 import type { NodeType } from "../lib/types";
@@ -203,10 +205,10 @@ export const AGENT = {
   ),
 } satisfies Record<string, ReactNode>;
 
-export type AgentGlyph = keyof typeof AGENT;
+type AgentGlyph = keyof typeof AGENT;
 export const AGENT_GLYPHS = Object.keys(AGENT) as AgentGlyph[];
 
-export function isAgentGlyph(name: string | undefined): name is AgentGlyph {
+function isAgentGlyph(name: string | undefined): name is AgentGlyph {
   return name !== undefined && Object.hasOwn(AGENT, name);
 }
 

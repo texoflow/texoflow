@@ -6,7 +6,7 @@ import json
 import re
 from pathlib import Path
 
-from playwright.sync_api import Locator, Page, expect
+from playwright.sync_api import Dialog, Locator, Page, expect
 
 from tests.e2e.conftest import Open, PacedProvider, step
 from texoflow.spec.yamlio import load_agent, load_flow
@@ -171,3 +171,148 @@ def test_a_one_off_agent_goes_to_the_library(open_studio: Open, studio_root: Pat
     flow = load_flow(studio_root / "workflows" / "weekly_brief.flow.yaml").model
     assert flow.nodes["new_agent"].agent == "risk_reader"
     assert load_agent(studio_root / "agents" / "risk_reader.agent.yaml").model.name == "Risk reader"
+
+
+def test_an_agent_changed_on_disk_is_not_overwritten(open_studio: Open, studio_root: Path) -> None:
+    path = studio_root / "agents" / "brief_writer.agent.yaml"
+    open_studio.requests_may_fail = True
+    page = open_studio(studio_root, path="/?flow=weekly_brief")
+    library(page).get_by_role("button", name=re.compile("^Brief writer")).click()
+    page.get_by_role("button", name="Edit agent").click()
+    form = page.get_by_role("form", name="Edit Brief writer")
+    form.get_by_label("Description", exact=True).fill("Mine.")
+    save = form.get_by_role("button", name="Save agent")
+
+    # The page has not heard of the change yet: the server refuses it.
+    page.route("**/api/agents", lambda route: route.abort())
+    path.write_text(path.read_text("utf-8").replace("Write the brief.", "Theirs."), "utf-8")
+    save.click()
+    form.get_by_role("button", name="Save in 1 workflow").click()
+    notice = form.get_by_text("The file changed on disk while you were editing.")
+    expect(notice).to_be_visible()
+    assert "Theirs." in path.read_text("utf-8")
+    form.get_by_role("button", name="Load the file").click()
+    expect(notice).to_have_count(0)
+    expect(form.get_by_label("Task", exact=True)).to_have_value(re.compile("^Theirs[.]"))
+    page.unroute("**/api/agents")
+
+    # The page has heard of it: it says so before anybody saves.
+    form.get_by_label("Description", exact=True).fill("Mine.")
+    path.write_text(path.read_text("utf-8").replace("Theirs.", "Theirs again."), "utf-8")
+    expect(notice).to_be_visible()
+    expect(save).to_be_disabled()
+    form.get_by_role("button", name="Load the file").click()
+    expect(form.get_by_label("Task", exact=True)).to_have_value(re.compile("^Theirs again[.]"))
+    form.get_by_label("Description", exact=True).fill("Mine, on top of theirs.")
+    save.click()
+    form.get_by_role("button", name="Save in 1 workflow").click()
+    expect(form).to_have_count(0)
+    agent = load_agent(path).model
+    assert agent.description == "Mine, on top of theirs."
+    assert agent.task.startswith("Theirs again.")
+
+
+def test_a_half_written_agent_is_kept(open_studio: Open, studio_root: Path) -> None:
+    page = open_studio(studio_root, path="/?flow=weekly_brief")
+    empty_canvas = page.locator(".react-flow__pane")
+    library(page).get_by_role("button", name="New agent").click()
+    new = page.get_by_role("form", name="New agent")
+    new.get_by_label("Task", exact=True).fill("Ten minutes of typing")
+    empty_canvas.click(position={"x": 20, "y": 20})
+    expect(new).to_have_count(0)
+    library(page).get_by_role("button", name="New agent").click()
+    expect(new.get_by_label("Task", exact=True)).to_have_value("Ten minutes of typing")
+
+    entry = library(page).get_by_role("button", name=re.compile("^Brief writer"))
+    entry.click()
+    page.get_by_role("button", name="Edit agent").click()
+    form = page.get_by_role("form", name="Edit Brief writer")
+    form.get_by_label("Task", exact=True).fill("Another ten")
+    empty_canvas.click(position={"x": 20, "y": 20})
+    expect(entry).to_contain_text("Not saved")
+    entry.click()
+    expect(form.get_by_label("Task", exact=True)).to_have_value("Another ten")
+
+    # The browser asks before it closes the tab.
+    asked: list[str] = []
+
+    def stay(dialog: Dialog) -> None:
+        asked.append(dialog.type)
+        dialog.accept()
+
+    page.once("dialog", stay)
+    page.reload()
+    assert asked == ["beforeunload"]
+
+
+def test_cancel_drops_what_was_typed(open_studio: Open, studio_root: Path) -> None:
+    page = open_studio(studio_root, path="/?flow=weekly_brief")
+    entry = library(page).get_by_role("button", name=re.compile("^Brief writer"))
+    entry.click()
+    page.get_by_role("button", name="Edit agent").click()
+    form = page.get_by_role("form", name="Edit Brief writer")
+    form.get_by_label("Task", exact=True).fill("Never mind")
+    form.get_by_role("button", name="Cancel").click()
+    expect(entry).not_to_contain_text("Not saved")
+    page.get_by_role("button", name="Edit agent").click()
+    expect(form.get_by_label("Task", exact=True)).to_have_value(re.compile("^Write the brief."))
+
+
+def test_an_agent_whose_file_is_gone_is_saved_again(open_studio: Open, studio_root: Path) -> None:
+    path = studio_root / "agents" / "brief_writer.agent.yaml"
+    page = open_studio(studio_root, path="/?flow=weekly_brief")
+    library(page).get_by_role("button", name=re.compile("^Brief writer")).click()
+    page.get_by_role("button", name="Edit agent").click()
+    form = page.get_by_role("form", name="Edit Brief writer")
+    form.get_by_label("Task", exact=True).fill("Mine")
+    path.unlink()
+    expect(form).to_contain_text("The file of this agent is not in the project any more.")
+    form.get_by_role("button", name="Save agent").click()
+    form.get_by_role("button", name="Save in 1 workflow").click()
+    expect(form).to_have_count(0)
+    assert load_agent(path).model.task == "Mine"
+
+
+COUNTER = """version: 1
+id: counter
+name: Counter
+description: Counts things.
+task: Count.
+model: smart
+input_schema:
+  n: {type: integer}
+  items: {type: array}
+  loud: {type: boolean}
+  size: {enum: [small, large]}
+  note: {type: string, required: false}
+"""
+
+
+def test_try_it_sends_what_the_agent_asks_for(open_studio: Open, studio_root: Path) -> None:
+    (studio_root / "agents" / "counter.agent.yaml").write_text(COUNTER, "utf-8")
+    page = open_studio(studio_root, PacedProvider(["Two."]), path="/?flow=weekly_brief")
+    sent: list[object] = []
+    page.on(
+        "request",
+        lambda r: sent.append(r.post_data_json["input"]) if r.url.endswith("/try") else None,
+    )
+    entry = library(page).get_by_role("button", name=re.compile("^Counter"))
+    entry.click()
+    trial = page.get_by_role("region", name="Try it")
+    trial.get_by_label("Items").fill('["a", "b"]')
+    trial.get_by_role("button", name="Try it").click()
+    # An empty number is not zero.
+    expect(trial.get_by_label("N", exact=True)).to_be_focused()
+    expect(trial).to_contain_text("Fill this in to try the agent.")
+    assert sent == []
+    trial.get_by_label("N", exact=True).fill("2")
+    trial.get_by_label("Loud").check()
+    trial.get_by_label("Size").select_option("large")
+
+    # What was typed is kept, like the answer.
+    library(page).get_by_role("button", name=re.compile("^Brief writer")).click()
+    entry.click()
+    expect(trial.get_by_label("Loud")).to_be_checked()
+    trial.get_by_role("button", name="Try it").click()
+    expect(trial).to_contain_text("Two.")
+    assert sent == [{"n": 2, "items": ["a", "b"], "loud": True, "size": "large"}]

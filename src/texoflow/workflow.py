@@ -19,8 +19,8 @@ import hashlib
 import json
 import time
 import uuid
-from collections.abc import Callable, Coroutine, Mapping
-from contextlib import AbstractContextManager, nullcontext, suppress
+from collections.abc import Coroutine, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -294,8 +294,9 @@ class Workflow:
         checked = _check_inputs(self.spec, dict(inputs) if inputs is not None else values)
         run_id = uuid.uuid4().hex
         now = time.time()
-        with self._history_open():
-            self.runtime.store.start(
+        store = self.runtime.store
+        with store.held_open():
+            store.start(
                 RunRecord(
                     run_id=run_id,
                     flow=self.name,
@@ -307,13 +308,6 @@ class Workflow:
                 )
             )
             return await self._execute(run_id, checked, approve=approve or self.approve)
-
-    def _history_open(self) -> AbstractContextManager[None]:
-        """Keep the run history open for one run, if the store can (``SqliteStore.hold``)."""
-        hold: Callable[[], AbstractContextManager[None]] = getattr(
-            self.runtime.store, "hold", nullcontext
-        )
-        return hold()
 
     def resume(
         self,
@@ -376,7 +370,7 @@ class Workflow:
                 f"resumed {int(STALE_AFTER_S // 60)} minutes after its last step.",
                 code="busy",
             )
-        with self._history_open():
+        with store.held_open():
             return await self._execute(
                 run_id,
                 record.inputs,

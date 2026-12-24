@@ -358,6 +358,23 @@ def test_concurrent_runs_keep_separate_checkpoints(make_flow: FlowFactory) -> No
         assert set(flow.runtime.store.nodes(run_id)) == {"first", "second"}
 
 
+def test_saving_a_step_does_not_wait_for_a_clean_up(make_flow: FlowFactory) -> None:
+    """SQLite tidies its log away when the last connection closes: slow, so once per run."""
+    logs: list[bool] = []
+    flow = make_flow(APPROVAL, on_event=lambda _: logs.append(log.is_file()))
+    log = flow.project.root / ".texo" / "runs.sqlite-wal"
+    paused = flow.run(draft="Hello")
+    assert len(logs) > 3
+    assert all(logs)
+    assert not log.exists()  # nothing stays open after the run
+
+    logs.clear()
+    assert flow.resume(paused.run_id, approved=True).status == "completed"
+    assert logs
+    assert all(logs)
+    assert not log.exists()
+
+
 def test_memory_store_when_checkpoints_are_off(make_flow: FlowFactory) -> None:
     flow = make_flow(APPROVAL, checkpoints=False)
     paused = flow.run(draft="Hi")

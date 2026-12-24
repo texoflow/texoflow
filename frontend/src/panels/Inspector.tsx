@@ -272,7 +272,7 @@ function agentColours(nodes: Record<string, NodeSpec>, agents: Agents): (string 
   ]);
 }
 
-/** The determinism score, with what it is made of (SPEC "Reliability"). */
+/** The determinism score, with what it is made of. */
 function Predictable(props: {
   determinism: NonNullable<Flow["determinism"]>;
   spec: FlowSpec;

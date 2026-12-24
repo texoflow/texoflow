@@ -2,7 +2,7 @@
 
 import type { NodeType } from "../lib/types";
 
-/** How predictable a step is (SPEC "Three node types, clearly marked"). */
+/** How predictable a step is. */
 export type Family = "agent" | "model" | "fixed" | "person";
 
 export const FAMILIES: Record<Family, { label: string; blurb: string }> = {

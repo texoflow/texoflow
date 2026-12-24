@@ -52,6 +52,16 @@ def test_no_secrets_and_no_text_from_outside_in_a_script(file: Path) -> None:
                 assert step["with"]["persist-credentials"] is False
 
 
+def test_nothing_runs_between_building_the_packages_and_uploading_them() -> None:
+    steps = workflow("release.yml")["jobs"]["build"]["steps"]
+    built = next(i for i, step in enumerate(steps) if step.get("run", "").startswith("uv build"))
+    assert "--require-hashes" in steps[built]["run"]
+    assert steps[built + 1]["uses"].startswith("actions/upload-artifact@")
+    # "uv run" without --only-group would build the project, with tools nobody has pinned.
+    for step in steps[built + 1 :]:
+        assert "uv run" not in step.get("run", "") or "--only-group dev" in step["run"]
+
+
 def test_publishing_only_uploads_what_was_built_and_tried() -> None:
     jobs = workflow("release.yml")["jobs"]
     assert jobs["build"]["needs"] == "check"

@@ -4,6 +4,8 @@
  */
 
 import { readable } from "./graph";
+import { TOO_LARGE } from "./numbers";
+import { own } from "./own";
 import type { Json } from "./types";
 
 export interface Schema {
@@ -21,7 +23,6 @@ export interface Schema {
   minimum?: number;
   maximum?: number;
   exclusiveMinimum?: number;
-  minLength?: number;
   maxLength?: number;
   description?: string;
 }
@@ -150,7 +151,7 @@ const LABELS: Record<string, string> = {
 };
 
 export function labelOf(key: string): string {
-  return LABELS[key] ?? readable(key);
+  return own(LABELS, key) ?? readable(key);
 }
 
 const HINTS: Record<string, string> = {
@@ -171,11 +172,11 @@ const HINTS: Record<string, string> = {
 };
 
 export function hintOf(key: string): string | undefined {
-  return HINTS[key];
+  return own(HINTS, key);
 }
 
 /** The numbers a setting accepts, for the form and its error message. */
-export function boundsOf(schema: Schema): { min?: number; max?: number; above?: number } {
+function boundsOf(schema: Schema): { min?: number; max?: number; above?: number } {
   return {
     ...(schema.minimum === undefined ? {} : { min: schema.minimum }),
     ...(schema.maximum === undefined ? {} : { max: schema.maximum }),
@@ -191,6 +192,9 @@ export function numberProblem(value: number, schema: Schema): string | undefined
   }
   if (schema.type === "integer" && !Number.isInteger(value)) {
     return "Enter a whole number.";
+  }
+  if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
+    return TOO_LARGE;
   }
   if (above !== undefined && value <= above) {
     return `Enter a number above ${String(above)}.`;

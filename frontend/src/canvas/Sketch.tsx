@@ -1,7 +1,10 @@
+/** A small drawing of a template, for lists of them. */
+
 import { getSmoothStepPath, Position } from "@xyflow/react";
 import { type ReactNode, useId } from "react";
 
 import { columnsOf, names, type Point, readable, threadOf } from "../lib/graph";
+import { own } from "../lib/own";
 import { insideOf } from "../lib/scope";
 import type { NodeSpec, Template } from "../lib/types";
 import { AGENT, glyphOf, STEP } from "../nodes/glyphs";
@@ -37,7 +40,7 @@ export function Sketch({ template }: { template: Template }) {
   );
   const columns = columnsOf(template).map((ids) =>
     ids.flatMap((step) => {
-      const node = template.nodes[step];
+      const node = own(template.nodes, step);
       return node ? [{ id: step, node, ...sizeOf(node) }] : [];
     }),
   );

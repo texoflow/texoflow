@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import tomllib
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -64,10 +65,22 @@ def test_a_release_needs_the_checks_to_pass_on_a_mac() -> None:
     versions = [
         step["env"]["UV_PYTHON"] for step in mac["steps"] if "UV_PYTHON" in step.get("env", {})
     ]
-    assert versions == ci["check"]["strategy"]["matrix"]["python"]
+    supported = ci["check"]["strategy"]["matrix"]["python"]
+    assert versions == [supported[0], "3.13", supported[-1]]
     for part in (ci["check"], ci["macos"], mac, *mac["steps"]):
         assert "continue-on-error" not in part
     assert "if" not in ci["macos"]
+
+
+def test_the_package_names_the_python_versions_that_are_checked() -> None:
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    named = [
+        line.rsplit(" ", 1)[-1]
+        for line in project["classifiers"]
+        if line.startswith("Programming Language :: Python :: 3.")
+    ]
+    assert named == workflow("ci.yml")["jobs"]["check"]["strategy"]["matrix"]["python"]
+    assert project["requires-python"] == f">={named[0]}"
 
 
 def test_nothing_runs_between_building_the_packages_and_uploading_them() -> None:

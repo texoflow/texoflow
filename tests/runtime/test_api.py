@@ -216,7 +216,8 @@ def test_parse_json_reply() -> None:
     assert parse_json_reply('```\n{"a": 1}\n```') == {"a": 1}
     with pytest.raises(ValueError, match="not valid JSON"):
         parse_json_reply("nope")
-    with pytest.raises(ValueError, match="nested too deeply"):
+    # Python 3.14 reads this deep on some systems; then our own limit refuses it.
+    with pytest.raises(ValueError, match=r"nested (too deeply|more than 100)"):
         parse_json_reply("[" * 100_000 + "]" * 100_000)
 
 

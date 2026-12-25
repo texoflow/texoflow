@@ -97,6 +97,15 @@ Studio edits the same files as you do: it keeps your comments, and a change is a
 
 ![The same workflow in the dark theme, while the writer is working.](https://raw.githubusercontent.com/texoflow/texoflow/main/guide/images/running-dark.png)
 
+## How it fits together
+
+Everything you make is a text file in your project. The engine checks the files and runs them, in the same
+way from the Studio, the command line or your own program. Run history and keys stay on your computer.
+
+[![How Texo Flow is built. The Studio, the command line and your Python app work on text files in your project. The engine reads and checks them, then runs the steps. Safety rules guard every step, and model providers and websites are reached through two checked doors.](https://raw.githubusercontent.com/texoflow/texoflow/main/texoflow-architecture.png)](https://github.com/texoflow/texoflow/blob/main/texoflow-architecture.svg)
+
+[How Texo Flow is built](https://github.com/texoflow/texoflow/blob/main/guide/architecture.md) goes through each part.
+
 ## What it does for safety
 
 - **Nothing is allowed until it is written down.** Hosts, files and secrets that a workflow does not

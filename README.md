@@ -7,7 +7,8 @@ and is checked for security problems before it runs.
 
 ![An example workflow in the Studio. Two researchers and a writer have finished, and the run waits for a person to approve the text.](https://raw.githubusercontent.com/texoflow/texoflow/main/guide/images/approval-light.png)
 
-> **Status:** 0.1 is in development and not on PyPI yet. The file format may still change before 1.0.
+> **Status:** 0.1 is the first version. The file format may still change before 1.0; the
+> [changelog](https://github.com/texoflow/texoflow/blob/main/CHANGELOG.md) will say so.
 
 ## Five minutes, no API key
 

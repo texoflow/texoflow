@@ -17,9 +17,6 @@ The part in brackets is optional. Take what you need:
 | `anthropic` | Claude |
 | `gemini` | Gemini |
 
-Texo Flow 0.1 is not on PyPI yet. To try it from source, see
-[CONTRIBUTING.md](../CONTRIBUTING.md).
-
 ## Make a project
 
 ```bash

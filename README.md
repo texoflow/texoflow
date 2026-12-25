@@ -56,7 +56,9 @@ texo run support_triage -i ticket="The export button does nothing."
 ```
 
 [Getting started](https://github.com/texoflow/texoflow/blob/main/guide/getting-started.md) shows how to
-use OpenAI, Anthropic or Gemini instead.
+use OpenAI, Anthropic or Gemini instead. Ollama and Gemini have been tried with real models. OpenAI and
+Anthropic have so far been tested only against imitated servers. If something does not work with them,
+please [tell us](https://github.com/texoflow/texoflow/issues).
 
 ## In code
 

@@ -19,7 +19,8 @@ The first version.
 - `load()`, `run()`, `resume()` and `Agent` for Python programs, with async forms.
 - The `texo` command: `init`, `run`, `lint`, `test`, `studio`, `doctor`, `agents`, `secrets`, `templates`.
 - The Studio, a visual editor in the browser, with a canvas, an outline and a light and a dark theme.
-- OpenAI, Anthropic, Gemini, and any server that speaks OpenAI's API, such as Ollama.
+- OpenAI, Anthropic, Gemini, and any server that speaks OpenAI's API, such as Ollama. OpenAI and Anthropic
+  have been tested only against imitated servers, not yet with real models.
 - Permissions for hosts, files and secrets, checked at every call.
 - A check that refuses workflows where untrusted text, private data and a way out meet.
 - Approvals that count for one exact value.

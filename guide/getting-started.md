@@ -50,7 +50,8 @@ If the run pauses and you were not asked, it prints the command that answers it.
 
 ## Use a hosted model
 
-Three places have to agree. This example is for OpenAI; the other two work the same way.
+Three places have to agree. This example is for OpenAI; the other two work the same way. In 0.1.0, OpenAI
+and Anthropic have been tested only against imitated servers, not yet with real models.
 
 1. Store the key. You type it at a hidden prompt, and it goes into your computer's keychain.
 

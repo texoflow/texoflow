@@ -507,7 +507,7 @@ interface Row {
 }
 
 /** A list of named fields with their types, like an agent's answer fields. */
-function FieldsSetting({ value, onChange, label, hint, optional }: ControlProps) {
+function FieldsSetting({ name, value, onChange, label, hint, optional }: ControlProps) {
   const toRows = (v: Json | undefined): Row[] =>
     v !== null && typeof v === "object" && !Array.isArray(v)
       ? Object.entries(v).map(([name, spec]) => ({ name, spec: spec as FieldSpec }))
@@ -537,7 +537,11 @@ function FieldsSetting({ value, onChange, label, hint, optional }: ControlProps)
           {hint}
         </span>
       )}
-      {parsed.length === 0 && <span className="muted">The answer is plain text.</span>}
+      {parsed.length === 0 && (
+        <span className="muted">
+          {name === "output_schema" ? "The answer is plain text." : "None yet."}
+        </span>
+      )}
       {parsed.map((row, index) => {
         const names = parsed.map((r) => r.name);
         const problem = !FIELD_NAME.test(row.name)

@@ -48,6 +48,21 @@ def test_the_flow_settings_show_how_predictable_it_is(open_studio: Open, studio_
     expect(settings).to_contain_text("2 fixed steps, 1 model call and 3 agents.")
 
 
+def test_a_workflow_without_inputs_says_so(open_studio: Open, studio_root: Path) -> None:
+    (studio_root / "workflows" / "plain.flow.yaml").write_text(
+        "version: 1\nname: plain\nnodes: {say: {type: llm, model: fast, prompt: Say hi.}}\n",
+        "utf-8",
+    )
+    page = open_studio(studio_root, path="/?flow=plain")
+    page.get_by_role("button", name="Show inspector").click()
+    for name in ("Inputs", "Outputs"):
+        expect(page.get_by_role("group", name=name, exact=True)).to_contain_text("None yet.")
+    # A model that is asked for no fields does answer in plain text.
+    step(page, "Say").click()
+    answer = page.get_by_role("group", name="Answer fields", exact=True)
+    expect(answer).to_contain_text("The answer is plain text.")
+
+
 TOOLS = """
 [tools.read_folder]
 function = "texoflow.tools:read_folder"

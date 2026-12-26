@@ -20,6 +20,8 @@ Repairs only.
   as `tools: []` says in the file. A button gives the step its agent's tools again.
 - Studio: "Save to library" could open the half-written agent of another step with the same name, in another
   workflow or already removed, and then put that agent into this step. Each step's form is now its own.
+- Studio: a new workflow file, or a template you had added, could take the place of the open workflow. The open
+  one now stays open until you choose another.
 
 ## [0.1.0] - 2026-12-26
 

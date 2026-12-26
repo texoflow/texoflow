@@ -138,7 +138,7 @@ export function Editor() {
     onSaved: project.saved,
   });
   // Unsaved work keeps its workflow open, whatever happens to the file.
-  const name = draft.dirty ? open : pick(state, asked);
+  const name = draft.dirty ? open : pick(state, asked, open);
   if (state && name !== open) {
     setOpen(name);
   }
@@ -892,12 +892,13 @@ function useSchemas(): Schemas | null {
   return schemas;
 }
 
-/** The workflow asked for if it exists, otherwise the first one. */
-function pick(state: ProjectState | null, asked: string | null): string | null {
+/** The workflow asked for if it exists, otherwise the one that is open, otherwise the first one. */
+function pick(state: ProjectState | null, asked: string | null, open: string | null): string | null {
   if (!state) {
     return asked;
   }
-  return (state.flows.find((f) => f.name === asked) ?? state.flows[0])?.name ?? null;
+  const named = (name: string | null) => state.flows.find((f) => f.name === name);
+  return (named(asked) ?? named(open) ?? state.flows[0])?.name ?? null;
 }
 
 interface EditNoticesProps {

@@ -5,6 +5,7 @@ import {
   CircleAlert,
   CircleCheck,
   CircleDashed,
+  FileCode,
   Keyboard,
   ListTree,
   LoaderCircle,
@@ -82,6 +83,7 @@ interface TopBarProps {
   /** Nothing but the start of a workflow yet: running it is possible, but not what comes next. */
   empty: boolean;
   onRun: () => void;
+  onExport: () => void;
   /** There are changes on screen that are not in the file yet. */
   dirty: boolean;
   saving: boolean;
@@ -97,7 +99,7 @@ interface TopBarProps {
 export function TopBar(props: TopBarProps) {
   const { flows, flow, onFlow, view, onView, diagnostics, onProblems } = props;
   const { viewable, running, onStop, quiet, onRun, dirty, saving, onSave, onNewFlow } = props;
-  const { creating, outdated, onShortcuts, checking, unchecked, unfinished, empty } = props;
+  const { onExport, creating, outdated, onShortcuts, checking, unchecked, unfinished, empty } = props;
   const errors = unfinished + (diagnostics?.filter((d) => d.severity === "error").length ?? 0);
   const unsaved = dirty || unfinished > 0;
   return (
@@ -167,6 +169,22 @@ export function TopBar(props: TopBarProps) {
             unchecked={unchecked}
             onClick={onProblems}
           />
+        )}
+        {flow !== null && !creating && (
+          <IconButton
+            label="Export as Python"
+            onClick={onExport}
+            disabled={unsaved || errors > 0 || diagnostics === null}
+            title={
+              unsaved
+                ? "Save your changes first: the saved file is exported"
+                : errors > 0
+                  ? "Fix the errors before exporting"
+                  : "Export as Python"
+            }
+          >
+            <FileCode size={ICON} aria-hidden />
+          </IconButton>
         )}
         {flow !== null && !creating && (
           <Button

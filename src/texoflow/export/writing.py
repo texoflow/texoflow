@@ -39,7 +39,7 @@ def check_place(path: Path, *, replace: bool = False) -> None:
         )
     if not path.exists():
         return
-    if not _is_exported(path):
+    if not is_exported(path):
         raise TexoError(
             f"'{name}' already exists, and it was not written by an export.",
             "Choose another name with --out.",
@@ -60,7 +60,8 @@ def write_exported(exported: Exported, *, replace: bool = False) -> None:
     atomic_write(exported.path, exported.text)
 
 
-def _is_exported(path: Path) -> bool:
+def is_exported(path: Path) -> bool:
+    """Whether an export wrote this file. Only such a file is ever replaced."""
     try:
         with path.open(encoding="utf-8") as file:
             return MARK in file.read(_START)
@@ -81,4 +82,4 @@ def _hides_a_module(path: Path) -> bool:
     return found.origin is None or Path(found.origin).resolve() != path.resolve()
 
 
-__all__ = ["check_place", "write_exported"]
+__all__ = ["check_place", "is_exported", "write_exported"]

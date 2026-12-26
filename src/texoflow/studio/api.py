@@ -1,7 +1,8 @@
 """The Studio's JSON API. ``guard.Guard`` has already checked every request that gets here.
 
 No route takes code, a file path or a shell command: they read and write flow, agent and layout
-files through the spec models, and run workflows that are saved in the project.
+files through the spec models, run workflows that are saved in the project, and write one as a
+Python file whose text and place the server decides.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from texoflow.spec.common import SpecModel
 from texoflow.spec.explain import explain
 from texoflow.spec.schema import SchemaKind, json_schema
 from texoflow.spec.yamlio import MAX_NESTING
+from texoflow.studio import export
 from texoflow.studio.events import Hub
 from texoflow.studio.guard import MAX_BODY_BYTES
 from texoflow.studio.runs import Runs
@@ -75,6 +77,14 @@ class AdviceBody(SpecModel):
     answers: dict[str, str] = Field(max_length=10)
 
 
+class ExportBody(SpecModel):
+    """``revision`` and ``accepted`` come from the file and the list of losses that were shown."""
+
+    revision: str = Field(max_length=64)
+    accepted: list[str] = Field(max_length=50)
+    replace: bool = Field(default=False, strict=True)
+
+
 class RunBody(SpecModel):
     flow: str
     inputs: dict[str, Any] = Field(default_factory=dict)
@@ -108,6 +118,8 @@ class Api:
             self._route("PUT", "/api/flows/{name}/layout", self.save_layout),
             self._route("POST", "/api/check/flow", self.check_flow),
             self._route("GET", "/api/flows/{name}/runs", self.recent_runs),
+            self._route("GET", "/api/flows/{name}/export/{target}", self.show_export),
+            self._route("POST", "/api/flows/{name}/export/{target}", self.write_export),
             self._route("GET", "/api/agents", self.agents),
             self._route("GET", "/api/agents/{name}", self.agent),
             self._route("PUT", "/api/agents/{name}", self.save_agent),
@@ -220,6 +232,18 @@ class Api:
     async def check_flow(self, request: Request) -> Response:
         body = _parse(CheckBody, await _body(request))
         return _Json(await asyncio.to_thread(self.workspace.check_flow, body.spec))
+
+    async def show_export(self, request: Request) -> Response:
+        name, target = request.path_params["name"], request.path_params["target"]
+        return _Json(await asyncio.to_thread(export.preview, self.workspace, name, target))
+
+    async def write_export(self, request: Request) -> Response:
+        """Write the file that was shown, to its usual place in the project folder."""
+        body = _parse(ExportBody, await _body(request))
+        name, target = request.path_params["name"], request.path_params["target"]
+        return _Json(
+            await asyncio.to_thread(export.write, self.workspace, name, target, **body.model_dump())
+        )
 
     async def agents(self, request: Request) -> Response:
         return _Json(await asyncio.to_thread(self.workspace.agents))

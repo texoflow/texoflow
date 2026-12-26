@@ -10,6 +10,8 @@ will say so here.
 ### Fixed
 
 - Studio: a step you had moved could jump back for a moment right after saving. The saved file was right.
+- A value such as `-_` or `0x_` in a file is reported as a mistake. It ended the program with a crash before. The
+  message for a date that does not exist, such as `2026-13-01`, now names the line.
 
 ## [0.1.0] - 2026-12-26
 

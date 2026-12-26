@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 from texoflow.errors import SpecError
@@ -57,8 +57,15 @@ def _load(text: str) -> None:
 
 @FUZZ
 @given(st.text(max_size=400))
+@example("-_")
 def test_random_text_never_crashes(text: str) -> None:
     _load(text)
+
+
+@FUZZ
+@given(st.text(alphabet="-+_.:0129abefoxTZ ", max_size=24))
+def test_almost_numbers_and_dates_never_crash(text: str) -> None:
+    _load(f"name: {text}\n")
 
 
 @FUZZ

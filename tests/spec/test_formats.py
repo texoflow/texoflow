@@ -228,6 +228,16 @@ def test_syntax_error_has_a_line() -> None:
     assert exc.value.diagnostic.line is not None
 
 
+@pytest.mark.parametrize("value", ["-_", "+__", "0x_", "-0b_", "2026-13-01", "2026-02-30"])
+def test_a_value_that_is_no_number_and_no_date_has_a_line(value: str) -> None:
+    with pytest.raises(SpecError) as exc:
+        parse_yaml(f"version: 1\nnodes:\n  a: [1, {value}]\n")
+    assert "looks like a number or a date" in exc.value.message
+    assert "quotes" in exc.value.diagnostic.fix
+    assert exc.value.diagnostic.line == 3
+    assert parse_yaml(f"a: '{value}'\n") == {"a": value}
+
+
 def test_document_must_be_a_mapping() -> None:
     with pytest.raises(SpecError, match="must be a YAML mapping"):
         parse_yaml("- just\n- a list\n")

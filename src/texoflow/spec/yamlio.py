@@ -28,6 +28,7 @@ from typing import Any, Generic, TypeVar
 from pydantic import BaseModel, ValidationError
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from ruamel.yaml.constructor import RoundTripConstructor
 from ruamel.yaml.error import MarkedYAMLError, YAMLError
 from ruamel.yaml.events import (
     AliasEvent,
@@ -36,6 +37,7 @@ from ruamel.yaml.events import (
     NodeEvent,
     ScalarEvent,
 )
+from ruamel.yaml.nodes import ScalarNode
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString
 
 from texoflow.errors import Diagnostic, SpecError
@@ -65,8 +67,28 @@ M = TypeVar("M", bound=BaseModel)
 T = TypeVar("T")
 
 
+class _UnreadableValueError(MarkedYAMLError):
+    """A value written like a number or a date that is neither, such as ``-_`` or ``2026-13-01``."""
+
+
+class _Constructor(RoundTripConstructor):
+    """Says where such a value is: ruamel only raises a bare IndexError or ValueError."""
+
+    def construct_non_recursive_object(self, node: Any, tag: str | None = None) -> Any:
+        try:
+            return super().construct_non_recursive_object(node, tag)
+        except (IndexError, ValueError):
+            if not isinstance(node, ScalarNode):
+                raise
+            raise _UnreadableValueError(
+                problem="a value looks like a number or a date, but is not a valid one",
+                problem_mark=node.start_mark,
+            ) from None
+
+
 def _yaml() -> YAML:
     yaml = YAML(typ="rt", pure=True)
+    yaml.Constructor = _Constructor
     yaml.indent(mapping=2, sequence=4, offset=2)
     yaml.width = 4096  # never re-wrap long lines
     yaml.preserve_quotes = True
@@ -335,6 +357,8 @@ def parse_yaml(text: str, file: Path | None = None) -> CommentedMap:
         fix = "Check indentation and quoting near this line."
         if "duplicate key" in str(exc).lower():
             what, fix = "A key appears twice in the same mapping", "Remove one of them."
+        elif isinstance(exc, _UnreadableValueError):
+            fix = "Correct it, or put it in quotes if it is text."
         raise SpecError(
             [Diagnostic(f"Invalid YAML: {what}.", fix, file=file, line=line, code="yaml_syntax")]
         ) from None

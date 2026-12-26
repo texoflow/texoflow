@@ -238,6 +238,15 @@ def test_router_by_model_reading_descriptions(make_flow: FlowFactory) -> None:
     assert "tech_agent: Technical agent. Diagnoses bugs" in choosing
 
 
+@pytest.mark.parametrize(
+    "answer", [{"agent": "tech_agent"}, {"agent": "tech_agent", "reason": None}]
+)
+def test_a_router_may_give_no_reason(make_flow: FlowFactory, answer: dict[str, Any]) -> None:
+    fake = FakeProvider([answer, {"reply": "Restart it.", "severity": "low"}])
+    result = make_flow(_router(""), provider=fake).run(ticket="app crashes", category="?")
+    assert result.raise_for_status().nodes["route"].meta["reason"] == ""
+
+
 def test_router_falls_back_to_default(make_flow: FlowFactory) -> None:
     fake = FakeProvider([{"agent": "nobody"}, "still wrong", {"reply": "Default reply."}])
     flow = make_flow(_router("default: billing_agent"), provider=fake)

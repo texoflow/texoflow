@@ -48,6 +48,7 @@ Repairs only.
   `record=` also records providers given by name, with `providers={...}`.
 - File permissions may start with `./`, and `.` is the whole project folder, like `**`. They were accepted and then
   allowed nothing. Keys, run history and code stay closed as before.
+- The run history of a router no longer shows "None" as the reason when the model gave none.
 
 ## [0.1.0] - 2026-12-26
 

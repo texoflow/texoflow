@@ -30,6 +30,8 @@ Repairs only.
   a model server sends as an object and not as text.
 - On Windows, `write_file` and `texo.write_text` doubled the blank lines of a text that already had Windows line
   ends.
+- The time a person takes to answer an approval in the terminal, or in an `approve=` function, no longer counts
+  for the workflow's `timeout_s`. A run could fail right after a "yes" that took longer than the limit.
 
 ## [0.1.0] - 2026-12-26
 

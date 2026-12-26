@@ -511,7 +511,8 @@ class Workflow:
         ctx.emit("run_started", resumed=bool(done))
         timeout = self.spec.limits.timeout_s
         try:
-            async with runtime.providers.session(), asyncio.timeout(timeout):
+            async with runtime.providers.session(), asyncio.timeout(timeout) as clock:
+                ctx.clock.start(clock)
                 outcome = await self._executor.graph(
                     ctx, self.plan, scope, budget, record=record, done=prior
                 )

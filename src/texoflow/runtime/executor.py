@@ -276,6 +276,8 @@ class _Scheduler:
         try:
             self.schedule()
             while self.running:
+                if self._record is not None:  # not inside a loop or a map: they are one step
+                    self.ctx.clock.steps(self.running.values())
                 finished, _ = await asyncio.wait(self.running, return_when=asyncio.FIRST_COMPLETED)
                 # Results before failures: a failure ends the run, and what other steps did must
                 # be saved by then, or resuming would do (and pay for) it again.

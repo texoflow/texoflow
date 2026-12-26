@@ -20,9 +20,10 @@ from collections.abc import (
     Awaitable,
     Callable,
     Iterable,
+    Iterator,
     Mapping,
 )
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field, replace
 from functools import cache, partial
 from pathlib import Path
@@ -638,6 +639,67 @@ class Runtime:
         return frozenset(self._texts)
 
 
+class RunClock:
+    """The workflow's ``timeout_s``. It measures the work, not how long a person takes to answer.
+
+    It stands still while all steps that run wait for a person. As soon as another one works it
+    goes on, with the time that was left, so a question never gives a slow step more time.
+    """
+
+    def __init__(self) -> None:
+        self._limit: asyncio.Timeout | None = None
+        self._left: float | None = None
+        """What was left when the clock was stopped; None while it goes."""
+        self._running: frozenset[str] = frozenset()
+        self._asking: set[str] = set()
+
+    def start(self, limit: asyncio.Timeout) -> None:
+        self._limit = limit
+
+    def steps(self, running: Iterable[str]) -> None:
+        """Which steps of the workflow itself run now (a loop or a map counts as one step)."""
+        self._running = frozenset(running)
+        self._set()
+
+    @contextmanager
+    def person(self, step: str) -> Iterator[None]:
+        """``step`` waits for a person, and leaves the other steps time to work."""
+        self._asking.add(step)
+        self._set()
+        try:
+            yield
+        finally:
+            self._asking.discard(step)
+            self._set()
+
+    @contextmanager
+    def standstill(self) -> Iterator[None]:
+        """An ordinary function asks a person: no step goes on until it returns."""
+        loop = asyncio.get_running_loop()
+        since = loop.time()
+        try:
+            yield
+        finally:
+            limit = self._limit
+            when = None if limit is None or limit.expired() else limit.when()
+            if limit is not None and when is not None:
+                limit.reschedule(when + loop.time() - since)
+
+    def _set(self) -> None:
+        limit = self._limit
+        if limit is None or limit.expired():
+            return
+        now = asyncio.get_running_loop().time()
+        when = limit.when()
+        if self._running and self._running <= self._asking:
+            if when is not None:
+                self._left = when - now
+                limit.reschedule(None)
+        elif self._left is not None:
+            limit.reschedule(now + self._left)
+            self._left = None
+
+
 @dataclass
 class RunContext:
     """One run in progress."""
@@ -651,6 +713,7 @@ class RunContext:
     approve: ApproveCallback | None = None
     decisions: dict[str, Decision] = field(default_factory=dict)
     """Approvals given when resuming, by node id."""
+    clock: RunClock = field(default_factory=RunClock)
     on_spend: Callable[[], None] | None = None
     """Called after every paid call (saves the run's spend, so a crash cannot reset it)."""
     threads_started: set[str] = field(default_factory=set)

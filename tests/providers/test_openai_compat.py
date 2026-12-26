@@ -9,7 +9,14 @@ import httpx2
 import pytest
 
 from tests.providers.conftest import Server
-from texoflow.providers.base import ChatRequest, Message, ProviderError, ToolCall, ToolSpec
+from texoflow.providers.base import (
+    ChatRequest,
+    Message,
+    ProviderError,
+    ToolCall,
+    ToolSpec,
+    Usage,
+)
 from texoflow.providers.openai_compat import OpenAICompatProvider
 
 KEY = "sk-test-openai-0123456789abcdef"
@@ -53,6 +60,17 @@ def ask(*messages: Message, **options: Any) -> ChatRequest:
     return ChatRequest(
         model="gpt-test", messages=messages or (Message("user", "Hello"),), **options
     )
+
+
+async def test_a_tool_call_that_was_cut_off_says_so(server: Server) -> None:
+    half = {"id": "c1", "type": "function", "function": {"name": "f", "arguments": '{"q": "ha'}}
+    answer = completion(None, [half])
+    answer["choices"][0]["finish_reason"] = "length"
+    server.answer(answer)
+    with pytest.raises(ProviderError, match="'f' was cut off") as caught:
+        await provider(server).complete(ask())
+    assert caught.value.retryable
+    assert caught.value.usage == Usage(11, 7)  # it was paid for
 
 
 async def test_text_answer_and_usage(server: Server) -> None:

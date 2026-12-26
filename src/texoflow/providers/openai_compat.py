@@ -34,6 +34,7 @@ from texoflow.providers.base import (
     ProviderError,
     ToolCall,
     Usage,
+    cut_off_call,
 )
 from texoflow.providers.pricing import is_local
 from texoflow.security.redact import redact
@@ -176,14 +177,20 @@ class OpenAICompatProvider(OwnsClient):
                 f"The model declined to answer: {redact(str(refusal))[:200]}",
                 "Rephrase the task, or use a different model.",
             )
+        wanted = [
+            call
+            for call in message.tool_calls or []
+            if getattr(call, "type", "function") == "function"
+        ]
+        if choice.finish_reason == "length" and wanted:
+            raise cut_off_call(wanted[-1].function.name)  # before its half JSON is read
         calls = tuple(
             ToolCall(
                 id=call.id,
                 name=call.function.name,
                 arguments=parse_arguments(call.function.arguments, call.function.name),
             )
-            for call in message.tool_calls or []
-            if getattr(call, "type", "function") == "function"
+            for call in wanted
         )
         return ChatResponse(
             text=message.content or "",

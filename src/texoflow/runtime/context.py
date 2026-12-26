@@ -41,7 +41,14 @@ from texoflow.project import (
     opt_in_fix,
 )
 from texoflow.providers._sdk import DEFAULT_URLS
-from texoflow.providers.base import ChatRequest, ChatResponse, Provider, ProviderError, Usage
+from texoflow.providers.base import (
+    ChatRequest,
+    ChatResponse,
+    Provider,
+    ProviderError,
+    Usage,
+    cut_off_call,
+)
 from texoflow.providers.fake import FakeProvider, Recorder, Replayer
 from texoflow.providers.pricing import FREE, Price, is_local, price_for
 from texoflow.runtime.budget import Budget
@@ -722,6 +729,8 @@ class RunContext:
             self._call_ended = asyncio.Event()
             if self.on_spend is not None:
                 self.on_spend()
+        if response.cut_off:
+            _check_cut_off(request, response, node)
         return _plain_response(response)
 
     def _cost(
@@ -827,6 +836,30 @@ class RunContext:
                 model_message=f"Tool '{name}' failed ({type(exc).__name__}).",
             ) from None
         return ensure_json(result, f"Tool '{name}' result")
+
+
+def _check_cut_off(request: ChatRequest, response: ChatResponse, node: str | None) -> None:
+    """What to do with an answer that ends at the model's length limit.
+
+    Half a tool call is not run. Half a text is still of use, so the run goes on with it. Half an
+    answer in JSON does not fit its schema, which ``check_reply`` finds.
+    """
+    if response.tool_calls:
+        raise cut_off_call(whole_text(response.tool_calls[-1].name))
+    if not response.text.strip():
+        raise ProviderError(
+            f"{request.model} reached its length limit before it wrote anything.",
+            "Give it less to read or to think about, or use a model that allows longer answers.",
+            code="cut_off",
+        )
+    if request.output_schema is None:
+        log.warning(
+            "texoflow: the answer of %s%s was cut off at the model's length limit; the run goes on "
+            "with the part there is. Ask for less at a time, or use a model that allows longer "
+            "answers.",
+            request.model,
+            f" in step '{node}'" if node else "",
+        )
 
 
 def _plain_response(response: ChatResponse) -> ChatResponse:

@@ -19,6 +19,9 @@ Repairs only.
 - `{{ order.items }}` in a prompt or template is the field `items`. It was Python's own method of that name, and
   the model got text like `<built-in method items ...>`; the same with `values`, `keys`, `copy`, `get`, `pop`
   and `update`. An input field called `input` can be read too.
+- An answer that was cut off at the model's length limit no longer passes for a whole one. Half a tool call is
+  not run; before, a tool could write an empty file. Cut-off JSON gives an error that says so. A cut-off text
+  goes on as before, with a warning.
 
 ## [0.1.0] - 2026-12-26
 

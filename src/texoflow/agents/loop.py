@@ -265,12 +265,12 @@ class _Loop:
             if self.agent.output_schema is None:
                 self.result.output = {"text": response.text}
                 return self.result
-            checked = check_reply(response.text, self.agent.output_schema)
+            checked = check_reply(response, self.agent.output_schema)
             if checked.ok:
                 self.result.output = checked.value
                 return self.result
             if repaired:
-                raise schema_failure(self.node, checked.problems, f"Agent '{self.agent.name}'")
+                raise schema_failure(self.node, checked, f"Agent '{self.agent.name}'")
             repaired = True
             messages.append(Message(role="assistant", content=response.text))
             messages.append(repair_message(checked.problems))

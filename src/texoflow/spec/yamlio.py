@@ -34,6 +34,7 @@ from ruamel.yaml.events import (
     AliasEvent,
     CollectionEndEvent,
     CollectionStartEvent,
+    Event,
     NodeEvent,
     ScalarEvent,
 )
@@ -277,9 +278,10 @@ def _surely_too_deep(  # noqa: PLR0911, PLR0912, PLR0915 - one state machine rea
     return None
 
 
-def _reject_unsafe_constructs(loader: YAML, text: str, file: Path | None) -> None:
-    """Fail on anchors, aliases, tags and deep nesting before anything is constructed.
+def _safe_events(loader: YAML, text: str, file: Path | None) -> list[Event]:
+    """What the parser finds in the text, all of it checked before anything is constructed.
 
+    Fails on anchors, aliases, tags and deep nesting.
     Events are read lazily, so a document that nests too deeply is stopped as soon as it
     passes the limit, before the parser has to work through the rest of it.
     """
@@ -297,7 +299,9 @@ def _reject_unsafe_constructs(loader: YAML, text: str, file: Path | None) -> Non
             ]
         )
     depth = 0
+    events = []
     for event in loader.parse(io.StringIO(text)):
+        events.append(event)
         problem = None
         if isinstance(event, CollectionStartEvent):
             depth += 1
@@ -329,6 +333,7 @@ def _reject_unsafe_constructs(loader: YAML, text: str, file: Path | None) -> Non
             line = event.start_mark.line + 1 if event.start_mark else None
             code = "too_deep" if depth > MAX_NESTING else "unsafe_yaml"
             raise SpecError([Diagnostic(problem[0], problem[1], file=file, line=line, code=code)])
+    return events
 
 
 def parse_yaml(text: str, file: Path | None = None) -> CommentedMap:
@@ -346,8 +351,9 @@ def parse_yaml(text: str, file: Path | None = None) -> CommentedMap:
         )
     loader = _yaml()  # ruamel round-trip loader: never constructs arbitrary objects
     try:
-        _reject_unsafe_constructs(loader, text, file)
-        tree = loader.load(text)
+        # The parser hands out the checked events again: reading the text is most of the work.
+        loader.parser.state = iter(_safe_events(loader, text, file)).__next__
+        tree = loader.constructor.get_single_data()
     except SpecError:
         raise
     except MarkedYAMLError as exc:

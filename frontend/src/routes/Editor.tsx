@@ -113,8 +113,11 @@ export function Editor() {
   const [switching, setSwitching] = useState<string | null>(null);
   /** What the last change on the canvas did, for everyone (a live region). */
   const [said, setSaid] = useState("");
-  /** A join pulled on the canvas and refused: shown, since the pointer gave no other sign. */
-  const [refused, setRefused] = useState<{ title: string; fix: string } | null>(null);
+  /**
+   * Something that was asked for and refused: a join pulled on the canvas, since the pointer gave
+   * no other sign, or a new workflow while this one is `unsaved`.
+   */
+  const [refused, setRefused] = useState<{ title: string; fix: string; unsaved?: true } | null>(null);
   const bench = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const form = useRef<HTMLFormElement>(null);
@@ -144,6 +147,13 @@ export function Editor() {
   }
   const [unfinished, report] = useUnfinished();
   const unsaved = draft.dirty || unfinished > 0;
+  // What was only in the way of something else is saved, or dropped: so is the notice about it.
+  if (!unsaved && switching !== null) {
+    setSwitching(null);
+  }
+  if (!unsaved && refused?.unsaved) {
+    setRefused(null);
+  }
   const flow = draft.flow && withProject(draft.flow, state?.project.diagnostics ?? []);
   const schemas = useSchemas();
   const trials = useTrials();
@@ -303,6 +313,7 @@ export function Editor() {
       setRefused({
         title: "This workflow has changes that are not saved.",
         fix: "Save them before starting another workflow.",
+        unsaved: true,
       });
     } else {
       setCreating(true);

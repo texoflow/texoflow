@@ -44,6 +44,16 @@ If a run fails or is interrupted, Continue goes on after its last finished step.
 in another program" means that this Studio does not know how the run ended. Continue works once it has been
 quiet for ten minutes. You can start a new run at any time.
 
+## Export it
+
+"Export as Python", next to Save, turns the saved workflow into one Python file that runs without Texo
+Flow. The Studio first shows the whole file, and what it leaves out of what Texo Flow does for a run.
+"Write file" puts it in the project folder and shows the commands to run it.
+
+A file from an earlier export is replaced only when you press "Replace file", and that drops your
+changes in it. A file of your own with the same name is never touched. If the workflow cannot be
+exported, the Studio lists the reasons. In a terminal, [`texo export`](cli.md#texo-export) does the same.
+
 ## Outline and keyboard
 
 ![The outline: the same workflow as a list of steps.](images/outline-light.png)

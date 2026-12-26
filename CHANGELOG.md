@@ -24,6 +24,10 @@ Repairs only.
   goes on as before, with a warning.
 - An answer that Gemini or OpenAI's content filter held back is an error. The step ended with an empty text and
   counted as done.
+- `query:` on an `http` step is added to a query that the `url` already has. It took its place before, so
+  `?api-version=2` was not sent; the same for `params=` in a tool's `texo.fetch`.
+- JSON that starts with a byte order mark, as some Windows servers send it, is read. So are tool arguments that
+  a model server sends as an object and not as text.
 
 ## [0.1.0] - 2026-12-26
 

@@ -191,6 +191,27 @@ def test_fetch_url_is_blocked_for_other_hosts(make_flow: FlowFactory, builtins: 
     assert kinds.index("permission_denied") < kinds.index("node_failed")
 
 
+def test_a_tools_request_keeps_the_query_in_its_address(
+    make_flow: FlowFactory, builtins: Path
+) -> None:
+    async def read_url(url: str, texo: ToolContext) -> Any:
+        return await texo.fetch(url, params={"q": "x"})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = b'\xef\xbb\xbf{"asked": "' + request.url.raw_path + b'"}'  # with a byte order mark
+        return httpx.Response(200, content=body, headers={"Content-Type": "application/json"})
+
+    flow = make_flow(
+        tool_flow(
+            "read_url", "{url: 'https://docs.example.com/a?v=2'}", "  network: [docs.example.com]"
+        ),
+        tools={"read_url": read_url},
+        http_transport=httpx.MockTransport(handler),
+    )
+    output = flow.run().raise_for_status().nodes["call"].output
+    assert output["json"] == {"asked": "/a?v=2&q=x"}
+
+
 def test_read_file_inside_the_grant(make_flow: FlowFactory, builtins: Path) -> None:
     flow = make_flow(tool_flow("read_file", "{path: data/notes.md}", "  files: {read: [data]}"))
     output = flow.run().raise_for_status().nodes["call"].output

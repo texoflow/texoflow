@@ -125,7 +125,7 @@ class ToolContext:
         result: dict[str, Any] = {"status": got.status, "headers": got.headers, "text": text}
         if "json" in got.headers.get("content-type", ""):
             with contextlib.suppress(ValueError, RecursionError):
-                result["json"] = json.loads(text)
+                result["json"] = json.loads(text.removeprefix("\ufeff"))
         plain = ensure_json(result, f"The response to tool '{self.tool}'", outside=True)
         masked: dict[str, Any] = redact_value(plain)  # a server may send back the key it got
         return masked

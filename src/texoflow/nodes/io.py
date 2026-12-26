@@ -90,6 +90,7 @@ async def run_http(call: NodeCall) -> Any:
         parsed: Any = text
     else:
         try:
+            text = text.removeprefix("\ufeff")  # a byte order mark, as some Windows servers send
             parsed = json.loads(text) if text.strip() else None
         except (ValueError, RecursionError):  # ValueError: also a number with 5,000 digits
             raise RunError(

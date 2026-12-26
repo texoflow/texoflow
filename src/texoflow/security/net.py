@@ -311,6 +311,8 @@ async def _send(
     import httpx  # noqa: PLC0415 - lazy
 
     pinned = parsed.copy_with(host=address)  # connect to the address that was checked
+    if params:  # added here: httpx would drop the query that the url already has
+        pinned = pinned.copy_merge_params(params)
     # The caller may not set headers that decide where or how the request is framed.
     own = {k: v for k, v in headers.items() if k.lower() not in _FIXED_HEADERS}
     sent = {"Accept-Encoding": "gzip, deflate", **own}
@@ -325,7 +327,6 @@ async def _send(
         client.stream(
             method,
             pinned,
-            params=params,
             json=json_body,
             headers=sent,
             extensions={"sni_hostname": _ascii_host(parsed)},

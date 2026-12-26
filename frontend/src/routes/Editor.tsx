@@ -135,6 +135,7 @@ export function Editor() {
   const draft = useDraft(project.flow, state?.agents ?? noAgents, {
     gone: project.gone,
     onRestored: project.restored,
+    onSaved: project.saved,
   });
   // Unsaved work keeps its workflow open, whatever happens to the file.
   const name = draft.dirty ? open : pick(state, asked);

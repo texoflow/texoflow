@@ -68,14 +68,16 @@ export interface Draft {
   discard: () => void;
 }
 
-interface Lost {
+interface OnDisk {
   /** The file is not in the project any more, so saving creates it again. */
   gone: boolean;
   onRestored: (saved: Flow) => void;
+  /** The workflow and its positions are both written. */
+  onSaved: () => void;
 }
 
 /** The open workflow as an editable copy, kept apart from the file until it is saved. */
-export function useDraft(flow: Flow | null, agents: Agents, { gone, onRestored }: Lost): Draft {
+export function useDraft(flow: Flow | null, agents: Agents, { gone, onRestored, onSaved }: OnDisk): Draft {
   const [state, setState] = useState<State>(() => fresh(flow));
   const [saving, setSaving] = useState(false);
   const [saveProblem, setSaveProblem] = useState<ApiError | null>(null);
@@ -227,6 +229,7 @@ export function useDraft(flow: Flow | null, agents: Agents, { gone, onRestored }
         onRestored(saved);
       }
       await put(`flows/${name}/layout`, { layout: { version: 1, positions } });
+      onSaved();
       const settled = { ...saved, layout: { positions } };
       setState((current) => {
         if (!here(current)) {
@@ -244,7 +247,7 @@ export function useDraft(flow: Flow | null, agents: Agents, { gone, onRestored }
     } finally {
       setSaving(false);
     }
-  }, [gone, onRestored]);
+  }, [gone, onRestored, onSaved]);
 
   const discard = useCallback(() => {
     setState(fresh(flow));

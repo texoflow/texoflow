@@ -7,6 +7,10 @@ will say so here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Studio: a step you had moved could jump back for a moment right after saving. The saved file was right.
+
 ## [0.1.0] - 2026-12-26
 
 The first version.

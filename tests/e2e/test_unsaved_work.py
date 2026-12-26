@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from playwright.sync_api import Locator, Page, Route, expect
+from playwright.sync_api import APIResponse, Locator, Page, Route, expect
 
 from tests.e2e.conftest import Open, step
 from texoflow.spec.yamlio import load_flow
@@ -229,6 +229,49 @@ def test_a_step_moved_during_a_save_stays_where_it_was_put(
     page.keyboard.press("Control+s")
     expect(save_button(page)).to_have_text("Saved")
     assert card.bounding_box() == moved
+
+
+PLACES = """() => {
+  const card = document.querySelector('.react-flow__node[data-id="approve"]');
+  window.places = new Set();
+  const look = () => { window.places.add(card.style.transform); requestAnimationFrame(look); };
+  look();
+}"""
+"""Every place where the step is drawn from now on, if only for one frame."""
+
+
+def test_a_reload_from_before_the_save_does_not_move_a_step_back(
+    open_studio: Open, studio_root: Path
+) -> None:
+    """The news of the written workflow makes the page read it before its positions are written."""
+    page = open_studio(studio_root, path=FLOW)
+    edit(page)
+    step(page, "Approve").focus()
+    page.keyboard.press("Shift+ArrowDown")
+    layout = Held(page, "**/api/flows/weekly_brief/layout")
+    old: list[tuple[Route, APIResponse]] = []
+    first = iter([True])
+
+    def hold(route: Route) -> None:
+        if route.request.method == "GET" and next(first, False):
+            old.append((route, route.fetch()))
+        else:
+            route.continue_()
+
+    page.route("**/api/flows/weekly_brief", hold)
+    page.keyboard.press("Control+s")
+    layout.wait(1)
+    for _ in range(100):
+        if old:
+            break
+        page.wait_for_timeout(50)
+    layout.release()
+    expect(save_button(page)).to_have_text("Saved")
+    page.evaluate(PLACES)
+    route, answer = old[0]
+    route.fulfill(response=answer)
+    page.wait_for_timeout(500)
+    assert len(page.evaluate("[...window.places]")) == 1
 
 
 def test_text_that_means_nothing_yet_is_an_error(open_studio: Open, studio_root: Path) -> None:

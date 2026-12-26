@@ -127,6 +127,12 @@ export function useProject(flowName: string | null, onRunEvent: (event: StudioEv
     loadFlow(wanted.current);
   }, [load, loadFlow]);
 
+  /** The open workflow was just saved: answers from before that hold an older version of it. */
+  const saved = useCallback(() => {
+    turns.current.flow = ++turns.current.last;
+    loadFlow(wanted.current);
+  }, [loadFlow]);
+
   /** A workflow whose file was gone is saved again: it is listed before the news of it arrives. */
   const restored = useCallback(({ name, spec }: Flow) => {
     setFlowProblem(null);
@@ -160,6 +166,7 @@ export function useProject(flowName: string | null, onRunEvent: (event: StudioEv
     connected,
     load,
     reload,
+    saved,
     restored,
   };
 }

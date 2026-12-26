@@ -118,7 +118,7 @@ texo export <flow> [options]
 
 ## texo doctor
 
-Check your setup and scan the project for leaked API keys.
+Check your setup and local model servers, and scan the project for leaked API keys.
 
 ```
 texo doctor [path]

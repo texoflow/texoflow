@@ -15,6 +15,13 @@ will say so here.
   and mark mistakes. The guide shows how to use it in VS Code.
 - `texo lint --json` prints what it found for programs: file, line, step, code, message and fix. It is JSON also when the
   project cannot be loaded.
+- `texo doctor` asks the model servers on your computer whether they are running. For Ollama, it also says which models
+  are not pulled, and warns when a loaded model has a context so short that longer prompts are cut. A server or model
+  that is missing counts as a problem if a workflow or agent uses it.
+
+### Fixed
+
+- `texo lint` named the problems of an agent file again for each workflow, and counted them each time.
 
 ## [0.1.1] - 2026-12-28
 

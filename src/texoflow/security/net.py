@@ -239,12 +239,14 @@ async def fetch(
     authorize: Authorize | None = None,
     max_bytes: int = 1_000_000,
     timeout_s: float = DEFAULT_TIMEOUT_S,
+    any_status: bool = False,
     node: str | None = None,
     what: str = "A request",
 ) -> Fetched:
     """Send one request with every check above; raise RunError or PermissionDenied.
 
     A caller with a secret passes ``has_secret`` (https only) and ``authorize`` (which hosts).
+    With ``any_status``, a redirect or an error from the server is returned, not raised.
     """
     import httpx  # noqa: PLC0415 - lazy
 
@@ -289,7 +291,8 @@ async def fetch(
             code="http",
             retryable=True,
         ) from None
-    _check_status(fetched.status, host, node, what)
+    if not any_status:
+        _check_status(fetched.status, host, node, what)
     return fetched
 
 

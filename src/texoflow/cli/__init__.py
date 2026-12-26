@@ -267,7 +267,7 @@ def export(
 def doctor(
     path: Path = typer.Argument(None, help="Folder to check (default: here)."),
 ) -> None:
-    """Check your setup and scan the project for leaked API keys."""
+    """Check your setup and local model servers, and scan the project for leaked API keys."""
     from texoflow.cli.doctor import doctor as run_doctor  # noqa: PLC0415
 
     _call(run_doctor, path)

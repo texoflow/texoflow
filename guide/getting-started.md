@@ -48,6 +48,17 @@ texo run support_triage -i ticket="The export button does nothing."
 
 If the run pauses and you were not asked, it prints the command that answers it.
 
+If something does not work, ask:
+
+```bash
+texo doctor
+```
+
+It says whether Ollama is running, whether the models in `texo.toml` are pulled, and how much text a loaded
+model can see. Ollama often gives a model a context of 4,096 tokens, which is a few pages, and cuts longer
+prompts without an error. To raise it, set `OLLAMA_CONTEXT_LENGTH`, for example to 16384, and start Ollama
+again. The model then needs more memory.
+
 ## Use a hosted model
 
 Three places have to agree. This example is for OpenAI; the other two work the same way. So far, OpenAI

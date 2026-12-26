@@ -610,6 +610,14 @@ def test_input_default_must_match_type(project: Project) -> None:
     assert d.message == "Input 'n' default does not match its type integer."
 
 
+@pytest.mark.parametrize("default", [float("nan"), float("inf"), [1, float("-inf")]])
+def test_input_default_must_be_a_number_that_can_be_saved(project: Project, default: Any) -> None:
+    kind = "array" if isinstance(default, list) else "number"
+    spec = flow({"a": llm()}, inputs={"n": {"type": kind, "default": default}})
+    d = only(check(project, spec), "bad_default")
+    assert d.message.startswith("Input 'n' default is not plain JSON data")
+
+
 # --------------------------------------------------- locations in files
 
 

@@ -40,6 +40,7 @@ Repairs only.
 - A workflow with `checkpoints=False` that runs in several threads at once could fail with "dictionary changed
   size during iteration", and two threads could both continue the same run.
 - `$ask.note` of an approval is empty when the person wrote no note. It ended the run before.
+- A `default:` of `.nan` or `.inf` on an input is reported as a mistake. It ended the program with a crash.
 
 ## [0.1.0] - 2026-12-26
 

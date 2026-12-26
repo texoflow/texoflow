@@ -22,10 +22,11 @@ from ruamel.yaml.comments import CommentedMap
 
 from texoflow.compile.expr import Expr, parse_expr
 from texoflow.compile.plan import Plan, PlanNode
-from texoflow.errors import CompileError, Diagnostic, ExprError, Severity, SpecError
+from texoflow.errors import CompileError, Diagnostic, ExprError, RunError, Severity, SpecError
 from texoflow.project import ModelRef, Project
 from texoflow.providers._openai_models import TOOL_MODELS, is_openai, tools_refused
 from texoflow.runtime.schema import problems
+from texoflow.runtime.values import ensure_json
 from texoflow.security.hidden import hidden_in
 from texoflow.security.permissions import always_blocked, is_provider_key
 from texoflow.security.redact import strings_in, written_key
@@ -1222,7 +1223,9 @@ class _Compiler:
             flow.model_dump(exclude={"nodes"}), "workflow's settings", ("description",)
         )
         for name, field_spec in flow.inputs.items():
-            if field_spec.default is not None and problems(field_spec.default, field_spec):
+            if field_spec.default is None:
+                continue
+            if problems(field_spec.default, field_spec):
                 self.report(
                     "bad_default",
                     f"Input '{name}' default does not match its type {field_spec.kind}.",
@@ -1230,6 +1233,12 @@ class _Compiler:
                     ("inputs", name),
                     None,
                 )
+                continue
+            try:
+                ensure_json(field_spec.default, f"Input '{name}' default")
+            except RunError as error:  # .nan or .inf: a run with it could not be saved
+                fix = "Use plain values. A number may not be .nan or .inf."
+                self.report("bad_default", error.message, fix, ("inputs", name), None)
         return CompileResult(plan, self.diagnostics)
 
     def outputs(self, scope: _Scope, plan: Plan) -> dict[str, Any]:

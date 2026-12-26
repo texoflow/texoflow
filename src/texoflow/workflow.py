@@ -216,7 +216,8 @@ def _check_inputs(spec: FlowSpec, values: Mapping[str, Any]) -> dict[str, Any]:
                 "Pass a value of the declared type.",
                 code="bad_input",
             )
-    checked: dict[str, Any] = with_defaults(given, object_of(dict(spec.inputs)))
+    filled = with_defaults(given, object_of(dict(spec.inputs)))
+    checked: dict[str, Any] = ensure_json(filled, "The run inputs with their defaults")
     return checked
 
 

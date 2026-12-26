@@ -53,6 +53,18 @@ def test_whole_numbers(value: Any, fits: bool) -> None:
         assert type(with_defaults(value, spec)) is int
 
 
+def test_a_default_deep_inside_must_be_a_number_that_can_be_saved(make_flow: FlowFactory) -> None:
+    flow = make_flow(
+        """
+        inputs: {o: {type: object, properties: {c: {type: number, default: .nan}}}}
+        nodes: {t: {type: transform, set: {c: $inputs.o.c}}}
+        """
+    )
+    with pytest.raises(RunError, match="with their defaults is not plain JSON data"):
+        flow.run(o={})
+    assert flow.run(o={"c": 1}).ok
+
+
 @pytest.mark.parametrize("given", [{}, {"note": None}])
 def test_an_optional_input_reads_as_null(make_flow: FlowFactory, given: dict[str, Any]) -> None:
     flow = make_flow(

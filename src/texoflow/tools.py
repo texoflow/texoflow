@@ -266,7 +266,8 @@ class ToolContext:
                 node=self.node,
             )
         real.parent.mkdir(parents=True, exist_ok=True)
-        real.write_text(text, encoding="utf-8")
+        # Line ends of Windows in the text stay as they are: written again, \r\n becomes \r\r\n.
+        real.write_text(text, encoding="utf-8", newline="" if "\r" in text else None)
 
     def _prompt_files(self) -> set[str]:
         """Prompt and instructions files of the project: writing one would steer a later call,

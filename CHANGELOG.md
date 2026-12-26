@@ -28,6 +28,8 @@ Repairs only.
   `?api-version=2` was not sent; the same for `params=` in a tool's `texo.fetch`.
 - JSON that starts with a byte order mark, as some Windows servers send it, is read. So are tool arguments that
   a model server sends as an object and not as text.
+- On Windows, `write_file` and `texo.write_text` doubled the blank lines of a text that already had Windows line
+  ends.
 
 ## [0.1.0] - 2026-12-26
 

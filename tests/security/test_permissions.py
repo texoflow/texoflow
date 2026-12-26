@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import sys
 from pathlib import Path
@@ -308,6 +309,21 @@ def test_write_file_needs_write_permission(make_flow: FlowFactory, builtins: Pat
     ).run()
     allowed.raise_for_status()
     assert (builtins / "data" / "out.md").read_text(encoding="utf-8") == "hi"
+
+
+def test_write_file_keeps_windows_line_ends_as_they_are(
+    make_flow: FlowFactory, builtins: Path
+) -> None:
+    text = "one\r\ntwo\n\r\nthree"
+    flow = make_flow(
+        tool_flow(
+            "write_file",
+            f"{{path: data/out.md, text: {json.dumps(text)}}}",
+            "  files: {write: [data]}",
+        )
+    )
+    flow.run().raise_for_status()
+    assert (builtins / "data" / "out.md").read_bytes() == text.encode()
 
 
 def test_unlabelled_tool_may_not_read_files(make_flow: FlowFactory, builtins: Path) -> None:

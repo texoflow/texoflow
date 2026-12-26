@@ -1,0 +1,146 @@
+"""support_triage: Classify a ticket, hand it to the right agent, ask a person before sending.
+
+Written by Texo Flow VERSION from workflows/support_triage.flow.yaml. This file is yours: it runs
+without Texo Flow, and Texo Flow never reads it back.
+
+    pip install "google-genai>=3.12,<4" "httpx2>=2,<3"
+    python support_triage_gemini.py --ticket ...
+
+Texo Flow does more for a run than this file:
+- Run history and going on after a stop. Nothing is saved: a run that breaks off starts again
+  from the beginning.
+- The check for risky combinations. Texo Flow refuses a workflow that mixes untrusted text,
+  private data and a way out. Changes you make to the file are not checked.
+- Spending limits. Costs are not counted. Set a limit in your provider's own settings.
+- Approvals that wait. The file asks in the terminal, or calls your own function, and waits for
+  the answer. It cannot be answered later or in the Studio, and takes no note.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import copy
+import inspect
+import json
+import re
+import sys
+import unicodedata
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from typing import Any
+
+import httpx2
+from google import genai
+from google.genai import types
+from google.genai.client import AsyncClient
+
+# ---------------------------------------------------------------- Prompts, agents and tools
+
+
+@dataclass(frozen=True)
+class Agent:
+    """A worker: the model it uses, what it is told, and the form of its answer."""
+
+    name: str
+    model: str
+    instructions: str
+    task: str
+    answer: dict[str, Any] | None = None
+    check: dict[str, Any] | None = None
+    description: str = ""
+    timeout: float | None = None
+
+
+CLASSIFY_PROMPT = """\
+Classify the support ticket below.
+
+- category: billing (charges, refunds, invoices), bug (something does not work), or other.
+- urgent: true only if the customer cannot work or is losing money right now.
+"""
+
+CLASSIFY_ANSWER = {
+    "type": "object",
+    "properties": {
+        "category": {"type": "string", "enum": ["billing", "bug", "other"]},
+        "urgent": {"type": "boolean"},
+    },
+    "required": ["category", "urgent"],
+    "additionalProperties": False,
+}
+
+BILLING_AGENT = Agent(
+    name="Billing agent",
+    model="fast",
+    instructions="You are Billing agent. Answers questions about charges, refunds and invoices.",
+    task=(
+        "Draft a short, friendly reply to the billing ticket. Promise only what billing policy "
+        "allows."
+    ),
+    answer={
+        "type": "object",
+        "properties": {"reply": {"type": "string"}},
+        "required": ["reply"],
+        "additionalProperties": False,
+    },
+    description="Answers questions about charges, refunds and invoices.",
+)
+
+TECH_AGENT = Agent(
+    name="Tech agent",
+    model="fast",
+    instructions=(
+        "You are Tech agent. Helps with bugs, errors and things that do not work as expected."
+    ),
+    task="Draft a short reply that asks for any missing details and suggests a next step.",
+    answer={
+        "type": "object",
+        "properties": {"reply": {"type": "string"}},
+        "required": ["reply"],
+        "additionalProperties": False,
+    },
+    description="Helps with bugs, errors and things that do not work as expected.",
+)
+
+ROUTE_AGENTS = {"billing_agent": BILLING_AGENT, "tech_agent": TECH_AGENT}
+
+# ---------------------------------------------------------------- The workflow
+
+
+@asynccontextmanager
+async def open_models() -> AsyncIterator[dict[str, Model]]:
+    """The models of this workflow, connected for one run."""
+    async with connect(
+        base_url="http://127.0.0.1:1/",
+        api_key="not-needed",
+        timeout=120.0,
+    ) as local:
+        yield {"fast": Model(local, "small")}
+
+
+async def run(*, ticket: str, approver: Approver | None = None) -> dict[str, Any]:
+    """Classify a ticket, hand it to the right agent, ask a person before sending."""
+    async with open_models() as models, asyncio.timeout(120) as limit:
+        classify = await with_retries(
+            lambda: ask_for_json(
+                models["fast"],
+                with_untrusted_input(CLASSIFY_PROMPT, {"text": ticket}),
+                CLASSIFY_ANSWER,
+                system=UNTRUSTED_NOTE,
+            ),
+            times=2,
+        )
+        route_input = {"ticket": ticket, "category": classify["category"]}
+        if classify["category"] == "billing":
+            chosen = "billing_agent"
+        elif classify["category"] == "bug":
+            chosen = "tech_agent"
+        else:
+            chosen = await choose_agent(models["fast"], ROUTE_AGENTS, route_input, untrusted=True)
+        route = await run_agent(models, ROUTE_AGENTS[chosen], route_input, untrusted=True)
+        limit.reschedule(None)  # a person may take their time
+        if not await is_approved(approver, "Send this reply to the customer?", route["reply"]):
+            raise Stopped("A person said no at 'approve'. Nothing after it was run.")
+        limit.reschedule(asyncio.get_running_loop().time() + 120)
+        return {"reply": route["reply"]}

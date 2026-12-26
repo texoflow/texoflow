@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
+from urllib.parse import urlsplit
 
 from texoflow.export.code import (
     Code,
@@ -26,8 +26,10 @@ from texoflow.export.code import (
 from texoflow.export.targets import Target
 from texoflow.project import BUILTIN_TOOLS, ModelRef, ProviderConfig
 from texoflow.providers._sdk import DEFAULT_URLS
+from texoflow.providers.pricing import is_local
 from texoflow.runtime.context import Runtime
 from texoflow.runtime.schema import json_schema
+from texoflow.security.secrets import env_name
 from texoflow.spec.agent import AgentBody
 from texoflow.spec.common import Permissions, names_text_file
 from texoflow.spec.fields import FieldSpec, field_labels, object_of
@@ -84,7 +86,8 @@ class Material:
     imports: dict[str, tuple[str, str]] = field(default_factory=dict)
     """The project's own functions: name in the file -> (module, function)."""
     _named: dict[str, str] = field(default_factory=dict)
-    _variables: dict[str, str] = field(default_factory=dict)
+    _variables: dict[tuple[str, str], str] = field(default_factory=dict)
+    """(Secret, server) -> the environment variable that holds the key."""
 
     # ------------------------------------------------------------ constants
 
@@ -126,19 +129,35 @@ class Material:
         self.models.setdefault(key, ref)
         return key
 
-    def key(self, secret: str, purpose: str, variable: str | None = None) -> Expression:
-        """The code that reads a key. A stored secret becomes an environment variable."""
-        if secret not in self._variables:
-            wish = variable or re.sub(r"[^A-Za-z0-9]+", "_", secret).strip("_").upper() or "KEY"
-            if variable is None and not wish.endswith(("KEY", "TOKEN", "SECRET", "PASSWORD")):
-                wish += "_KEY"
-            wish = f"K_{wish}" if wish[0].isdigit() else wish
+    def key(
+        self, secret: str, url: str, used_for: str, *, variable: str | None = None
+    ) -> Expression:
+        """The code that reads a key. A stored secret becomes an environment variable.
+
+        ``variable``: the name everybody uses, only for the vendor it belongs to. Otherwise a
+        workflow could have a key that this computer already has sent to any server. For the same
+        reason, each server gets a variable of its own, and the person is told its address.
+        """
+        host = urlsplit(url).netloc
+        if (secret, host) not in self._variables:
+            wish = variable or env_name(secret)
             name, number = wish, 2
             while name in self._variables.values():
                 name, number = f"{wish}_{number}", number + 1
-            self._variables[secret] = name
-            self.environment[name] = purpose
-        return call("key_from", Text(self._variables[secret]))
+            self._variables[secret, host] = name
+            self.environment[name] = f"the key for {host} ({used_for})"
+        return call("key_from", Text(self._variables[secret, host]))
+
+    def guards(self, indent: str) -> list[str]:
+        """Lines that keep the SDK from sending more than the workflow says to other servers."""
+        lines = []
+        for provider in dict.fromkeys(ref.provider for ref in self.models.values()):
+            url = self.runtime.project.config.providers[provider].base_url
+            other = url not in {None, DEFAULT_URLS[self.target.kind]} and not is_local(url)
+            if other and self.target.extra_headers:
+                given = map(Text, (urlsplit(url or "").netloc, *self.target.extra_headers))
+                lines.append(lay_out(call("no_extra_headers", *given), indent=indent))
+        return lines
 
     def clients(self) -> tuple[list[tuple[str, Expression]], list[tuple[str, Expression]]]:
         """The connections to open (variable, client) and the models on them (key, model)."""
@@ -151,9 +170,11 @@ class Material:
                 variables[ref.provider] = self.names.new(ref.provider, f"{ref.provider}_client")
                 secret: Expression = Text("")
                 if config.secret is not None:
-                    vendor = config.base_url in {None, DEFAULT_URLS[self.target.kind]}
-                    wish = self.target.key if vendor else f"{ref.provider.upper()}_API_KEY"
-                    secret = self.key(config.secret, f"for the models of '{ref.provider}'", wish)
+                    vendor = DEFAULT_URLS[self.target.kind]
+                    url = config.base_url or vendor
+                    usual = self.target.key if url == vendor else None
+                    models_of = f"the models of '{ref.provider}'"
+                    secret = self.key(config.secret, url, models_of, variable=usual)
                 connections.append((variables[ref.provider], self.target.client(config, secret)))
             models.append((key, self.target.model(variables[ref.provider], ref, config)))
         return connections, models
@@ -265,7 +286,7 @@ def _ready_made(path: str, layers: tuple[Permissions, ...]) -> Expression:
     else:  # what may be written may be read
         allowed = [[*layer.files.read, *layer.files.write] for layer in layers]
     lists = listing(literal(patterns) for patterns in allowed)
-    return call("partial", Code(name), allowed=lists)
+    return call("partial", Code(name), lists)
 
 
 def assignment(name: str, value: Expression, indent: str = "") -> str:

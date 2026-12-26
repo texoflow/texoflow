@@ -7,16 +7,15 @@ a convenience of Texo Flow, which a person has to accept.
 
 from __future__ import annotations
 
-import ast
 from collections.abc import Iterator
 from dataclasses import dataclass
-from urllib.parse import urlsplit
 
 from texoflow.compile.plan import Plan, PlanNode
-from texoflow.errors import Diagnostic
-from texoflow.export.targets import TARGETS, Target
+from texoflow.errors import Diagnostic, RunError
+from texoflow.export.targets import Target, target_for
+from texoflow.export.tool_code import why_refused
 from texoflow.project import BUILTIN_TOOLS, ModelRef, ToolConfig
-from texoflow.runtime.context import CONTEXT_PARAMETER
+from texoflow.security.net import check_url
 from texoflow.security.permissions import host_allowed
 from texoflow.spec.agent import AgentBody
 from texoflow.spec.nodes import HttpNode, HumanApprovalNode, ToolNode
@@ -66,6 +65,14 @@ def models_used(workflow: Workflow) -> Iterator[tuple[str, ModelRef, bool]]:
         yield step, workflow.runtime.providers.resolve(agent.model), False
 
 
+def target_of(workflow: Workflow) -> Target:
+    """The target that fits the workflow's models."""
+    providers = workflow.project.config.providers
+    return target_for(
+        {providers[ref.provider].kind for _, ref, spare in models_used(workflow) if not spare}
+    )
+
+
 def tools_used(workflow: Workflow) -> dict[str, ToolConfig]:
     names = [n.spec.tool for n in every_step(workflow.plan) if isinstance(n.spec, ToolNode)]
     names += [tool for _, agent in every_agent(workflow) for tool in agent.tools]
@@ -80,20 +87,21 @@ def reasons_to_stop(workflow: Workflow, target: Target) -> list[Diagnostic]:
     """Why this workflow cannot be exported to this target, if it cannot."""
     found = [*_wrong_providers(workflow, target), *_tools_without_tool_models(workflow, target)]
     for name, tool in tools_used(workflow).items():
-        if tool.function not in BUILTIN_TOOLS and _wants_texo(workflow, tool):
-            found.append(
-                _problem(
-                    f"Tool '{name}' takes a '{CONTEXT_PARAMETER}' parameter, which only exists "
-                    "inside Texo Flow.",
-                    f"Give the file a function without it: one that makes its requests itself, "
-                    f"registered as another tool. Texo Flow can go on using '{name}'.",
-                    "export_tool",
-                )
-            )
+        if tool.function not in BUILTIN_TOOLS:
+            refused = why_refused(workflow.project, tool)
+            if refused is not None:
+                message = f"Tool '{name}' cannot be used in a file: {refused.reason}"
+                found.append(_problem(message, refused.fix, "export_tool"))
     hosts = workflow.spec.permissions.network
     for node in every_step(workflow.plan):
         if isinstance(node.spec, HttpNode):
-            host = (urlsplit(node.spec.url).hostname or "").lower()
+            try:
+                has_key = node.spec.auth is not None
+                url = check_url(node.spec.url, has_secret=has_key, node=node.id, what="http step")
+            except RunError as error:
+                found.append(error.diagnostic)
+                continue
+            host = url.host
             if not host_allowed(host, hosts):
                 found.append(
                     _problem(
@@ -125,10 +133,10 @@ def _wrong_providers(workflow: Workflow, target: Target) -> list[Diagnostic]:
     models = "; ".join(
         f"{model} in {', '.join(dict.fromkeys(steps))}" for model, steps in wrong.items()
     )
-    fitting = next((t.name for t in TARGETS.values() if kinds == {t.kind}), None)
+    fitting = target_for(kinds)
     fix = (
-        f"Use --to {fitting}."
-        if fitting
+        f"Export it for the {fitting.title} (--to {fitting.name})."
+        if kinds == {fitting.kind}
         else f'Let these steps use a model of a provider with kind = "{target.kind}" in texo.toml.'
     )
     return [
@@ -155,29 +163,19 @@ def _tools_without_tool_models(workflow: Workflow, target: Target) -> list[Diagn
     return list(found.values())
 
 
-def _wants_texo(workflow: Workflow, tool: ToolConfig) -> bool:
-    """Whether a function has a ``texo`` parameter. Its file is read, not run."""
-    module, function = tool.function.split(":", 1)
-    path = workflow.project.module_file(module)
-    if path is None:
-        return False
-    try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, SyntaxError, RecursionError):
-        return False
-    return any(
-        argument.arg == CONTEXT_PARAMETER
-        for node in tree.body
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name == function
-        for argument in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
-    )
-
-
 def _problem(message: str, fix: str, code: str, node: str | None = None) -> Diagnostic:
     return Diagnostic(message=message, fix=fix, code=code, node=node)
 
 
 # ---------------------------------------------------------------- losses
+
+
+TEMPLATE_LIMITS = Loss(
+    "template_limits",
+    "Limits on templates",
+    "A template that makes far too much text is not stopped.",
+)
+"""Only for files that need Jinja: most templates become plain Python."""
 
 
 def losses(workflow: Workflow, target: Target) -> list[Loss]:
@@ -197,6 +195,15 @@ def losses(workflow: Workflow, target: Target) -> list[Loss]:
             "Changes you make to the file are not checked.",
         ),
     ]
+    if workflow.spec.accept_risk:
+        accepted = [w.message for w in workflow.warnings if w.code in workflow.spec.accept_risk]
+        found.append(
+            Loss(
+                "accepted_risk",
+                "A risky combination that somebody accepted",
+                " ".join(accepted) or "This workflow has an accept_risk: read why.",
+            )
+        )
     if any(True for _ in models_used(workflow)):
         found.append(
             Loss(
@@ -246,13 +253,23 @@ def losses(workflow: Workflow, target: Target) -> list[Loss]:
                 "it finds.",
             )
         )
+    if any(tool.function == "texoflow.tools:write_file" for tool in tools.values()):
+        found.append(
+            Loss(
+                "prompt_files",
+                "The protection of prompt files",
+                "Texo Flow keeps tools from writing files that a workflow uses as instructions. "
+                "The file only keeps them from code and settings.",
+            )
+        )
     if _keys_used(workflow, target):
         found.append(
             Loss(
                 "secrets",
                 "The keychain, and hiding keys in results",
-                "Keys come from environment variables. A key that a server or tool sends back is "
-                "not blacked out.",
+                "Keys come from environment variables. Texo Flow sends a key only to servers it "
+                "was stored for, the file to those the workflow names. A key that a server or tool "
+                "sends back is not blacked out.",
             )
         )
     found += _spare_models(workflow, target)
@@ -290,11 +307,13 @@ def _spare_models(workflow: Workflow, target: Target) -> list[Loss]:
 
 
 __all__ = [
+    "TEMPLATE_LIMITS",
     "Loss",
     "every_agent",
     "every_step",
     "losses",
     "models_used",
     "reasons_to_stop",
+    "target_of",
     "tools_used",
 ]

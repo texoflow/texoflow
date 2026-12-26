@@ -1,0 +1,56 @@
+"""hello: Summarise a piece of text in one sentence.
+
+Written by Texo Flow VERSION from workflows/hello.flow.yaml. This file is yours: it runs without
+Texo Flow, and Texo Flow never reads it back.
+
+    pip install "anthropic>=2.23,<3"
+    python hello_anthropic.py --text ...
+
+Texo Flow does more for a run than this file:
+- Run history and going on after a stop. Nothing is saved: a run that breaks off starts again
+  from the beginning.
+- The check for risky combinations. Texo Flow refuses a workflow that mixes untrusted text,
+  private data and a way out. Changes you make to the file are not checked.
+- Spending limits. Costs are not counted. Set a limit in your provider's own settings.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+from collections.abc import AsyncIterator, Awaitable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from typing import Any
+
+from anthropic import AsyncAnthropic, DefaultAsyncHttpxClient
+
+# ---------------------------------------------------------------- Prompts, agents and tools
+
+SUMMARISE_PROMPT = """\
+Summarise the text below in one plain sentence. Keep names and numbers exact.
+"""
+
+# ---------------------------------------------------------------- The workflow
+
+
+@asynccontextmanager
+async def open_models() -> AsyncIterator[dict[str, Model]]:
+    """The models of this workflow, connected for one run."""
+    async with AsyncAnthropic(
+        base_url="http://127.0.0.1:1",
+        api_key="not-needed",
+        timeout=120.0,
+        max_retries=0,
+        http_client=DefaultAsyncHttpxClient(follow_redirects=False, trust_env=False),
+    ) as local:
+        yield {"fast": Model(local, "small")}
+
+
+async def run(*, text: str) -> dict[str, Any]:
+    """Summarise a piece of text in one sentence."""
+    async with open_models() as models, asyncio.timeout(60):
+        summarise = await ask(models["fast"], with_input(SUMMARISE_PROMPT, text))
+        return {"summary": summarise}

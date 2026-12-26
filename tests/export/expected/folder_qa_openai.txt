@@ -19,16 +19,18 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import copy
 import inspect
 import json
 import os
 import re
 import sys
-from collections.abc import AsyncIterator, Callable
+from collections import deque
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -65,7 +67,7 @@ class Agent:
     timeout: float | None = None
 
 
-def read_folder(folder: str, *, allowed: list[list[str]]) -> dict[str, Any]:
+def read_folder(allowed: list[list[str]], /, folder: str) -> dict[str, Any]:
     """Read the text files (.md, .txt) in a project folder and its sub-folders.
 
     At most 50 files and 400,000 bytes, since all of it usually goes to a model; ``left_out``
@@ -74,7 +76,8 @@ def read_folder(folder: str, *, allowed: list[list[str]]) -> dict[str, Any]:
     base = _inside(folder)
     if not base.is_dir():
         raise StepFailed(f"Folder '{folder}' does not exist.")
-    names = [name for name in _text_files(base) if _may_use(name, allowed)]
+    found, complete = _text_files(base, ROOT)
+    names = [name for name, _ in found if _may_use(name, allowed)]
     files: list[dict[str, str]] = []
     room = 400_000
     for name in names:
@@ -83,12 +86,18 @@ def read_folder(folder: str, *, allowed: list[list[str]]) -> dict[str, Any]:
         if len(files) < 50 and size <= room:
             room -= size
             files.append({"path": name, "text": file.read_text(encoding="utf-8", errors="replace")})
-    return {"files": files, "left_out": len(names) - len(files)}
+    result = {"files": files, "left_out": len(names) - len(files)}
+    if not complete:
+        result["stopped"] = (
+            f"Only the first {MAX_FOLDER_ENTRIES:,} files and folders in it were looked at. "
+            "Name a smaller folder to see the rest."
+        )
+    return result
 
 
 READ_FOLDER = Tool(
     "read_folder",
-    partial(read_folder, allowed=[["example_notes"]]),
+    partial(read_folder, [["example_notes"]]),
     description="Read the text files (.md, .txt) in a project folder.",
     takes={
         "type": "object",
@@ -129,11 +138,11 @@ FOLDER_ANSWERER = Agent(
 async def open_models() -> AsyncIterator[dict[str, Model]]:
     """The models of this workflow, connected for one run."""
     async with AsyncOpenAI(
-        base_url="http://127.0.0.1:1/v1",
+        base_url="http://127.0.0.1:1",
         api_key="not-needed",
         timeout=120.0,
         max_retries=0,
-        http_client=DefaultAsyncHttpxClient(follow_redirects=False),
+        http_client=DefaultAsyncHttpxClient(follow_redirects=False, trust_env=False),
     ) as local:
         yield {"fast": Model(local, "small")}
 

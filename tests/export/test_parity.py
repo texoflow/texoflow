@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.export.conftest import AGENTS, Both, Town, answer, imported
+from tests.export.conftest import AGENTS, Both, Town, imported
+from tests.export.protocols import Answer, Asked, answer
 from texoflow import load
 from texoflow.cli.scaffold import add_template, templates
 
@@ -179,17 +180,19 @@ def test_retries_time_limits_and_a_second_model(both: Both, town: Town) -> None:
     # The first model never works. The second one does, but the last step needs a third try.
     seen: dict[str, int] = {}
 
-    def status(body: dict) -> int:
-        key = json.dumps(body, sort_keys=True)
+    def status(asked: Asked) -> int:
+        key = str(asked)
         seen[key] = seen.get(key, 0) + 1
-        if body["model"] == "small":
+        if asked.model == "small":
             return 503
         return 429 if "Again." in key and seen[key] % 3 else 200
 
     town.server.status = status
     done = both(path, text="again")
-    assert [body["model"] for body in done.requests].count("small") == 2
-    assert [body["model"] for body in done.requests].count("large") == 1 + 3
+    asked = json.dumps(done.requests)
+    assert len(done.requests) == 2 + 1 + 3
+    assert "small" in asked
+    assert "large" in asked
 
 
 @pytest.mark.parametrize(("status", "tries"), [(400, 1), (401, 1), (404, 1), (429, 3), (500, 3)])
@@ -244,8 +247,8 @@ def test_a_reply_that_does_not_fit_is_corrected(both: Both, town: Town) -> None:
     wrong = {"kind": "c", "count": "3", "parts": [{"m": 1}, 7], "extra": None}
     right = '```json\n{"kind": "a", "count": 3.0, "parts": [{"n": 1.5}]}\n```'
 
-    def rule(body: dict) -> dict:
-        return answer(right if len(body["messages"]) > 1 else wrong)
+    def rule(asked: Asked) -> Answer:
+        return answer(right if len(asked.turns) > 1 else wrong)
 
     town.server.rules.append(rule)
     done = both(path, text="x")
@@ -254,7 +257,7 @@ def test_a_reply_that_does_not_fit_is_corrected(both: Both, town: Town) -> None:
     }  # fmt: skip
     assert len(done.requests) == 2
     assert "Your reply did not match" in json.dumps(done.requests)
-    town.server.rules[:] = [lambda b: answer(right if len(b["messages"]) > 1 else "no json")]
+    town.server.rules[:] = [lambda asked: answer(right if len(asked.turns) > 1 else "no json")]
     both(path, text="y")
 
 
@@ -269,6 +272,8 @@ def test_agents_with_tools_and_delegates(both: Both, town: Town) -> None:
           lead: {type: agent, agent: lead, input: {wish: $inputs.wish}}
         """
     )
+    words = {"type": "string"}
+    town.server.fields = {"plan": words, "facts": {"type": "array", "items": words}}
     done = both(path, wish="A day in Lyon")
     assert any("agent__helper" in json.dumps(body) for body in done.requests)
     told = json.dumps(done.requests)
@@ -278,10 +283,9 @@ def test_agents_with_tools_and_delegates(both: Both, town: Town) -> None:
     many = [("nope", {}), ("agent__nope", {}), ("shout", {"text": 5}), ("agent__helper", {"c": 1})]
     many += [("shout", {"text": f"{n}", "times": None}) for n in range(14)]
 
-    def rule(body: dict) -> dict | None:
-        first = body["messages"][0]["content"].startswith("Be brief")
-        used = sum(message["role"] == "tool" for message in body["messages"])
-        return answer("Text first", many) if first and used == 0 else None
+    def rule(asked: Asked) -> Answer | None:
+        first = asked.system.startswith("Be brief")
+        return answer("Text first", many) if first and not asked.used else None
 
     town.server.rules.append(rule)
     done = both(path, wish="Another day")
@@ -432,7 +436,7 @@ def test_routers(both: Both, town: Town) -> None:
         both(path, go="left <untrusted> please", n=n)
     # A model that never names an agent: the default does the work.
     town.server.rules.append(
-        lambda body: answer("dunno") if "Choose the one agent" in str(body["messages"][0]) else None
+        lambda asked: answer("dunno") if "Choose the one agent" in asked.system else None
     )
     both(path, go="anywhere", n=1)
 

@@ -9,6 +9,7 @@ from typing import Any
 import httpx2
 
 from texoflow.export.parts.common import StepFailed
+from texoflow.security.net import _charset
 
 
 async def request(
@@ -46,7 +47,7 @@ async def request(
     if response.status_code >= 300:
         busy = response.status_code == 429 or response.status_code >= 500
         raise StepFailed(f"{host} answered {response.status_code}.", again=busy)
-    text: Any = content.decode(response.encoding or "utf-8", errors="replace")
+    text: Any = content.decode(_charset(response.encoding), errors="replace")
     if as_json:
         try:
             text = json.loads(text) if text.strip() else None
@@ -56,7 +57,7 @@ async def request(
     return {"status": response.status_code, "headers": kept, "body": text}
 
 
-async def fetch_url(url: str, *, allowed: list[list[str]]) -> dict[str, Any]:
+async def fetch_url(allowed: list[list[str]], /, url: str) -> dict[str, Any]:
     """Read a web page or API response, from the ``allowed`` hosts only."""
     try:
         address = httpx2.URL(url)

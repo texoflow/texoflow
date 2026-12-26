@@ -9,8 +9,9 @@ from typing import Any
 
 from texoflow.export.parts.common import NoMoreTries, StepFailed, as_text, problems, read_answer
 from texoflow.export.parts.openai_sdk import Model, from_person
-from texoflow.export.parts.openai_sdk_tools import ToolCall, chat_with_tools, from_tools
+from texoflow.export.parts.openai_sdk_tools import chat_with_tools, from_tools
 from texoflow.export.parts.questions import correction
+from texoflow.export.parts.tool_calls import ToolCall
 from texoflow.export.parts.tools import Tool, ToolFailed, call_tool
 from texoflow.security.untrusted import UNTRUSTED_NOTE, wrap
 

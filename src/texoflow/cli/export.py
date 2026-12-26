@@ -9,19 +9,26 @@ from texoflow.cli import output as out
 from texoflow.cli.commands import EXIT_OK, EXIT_PROBLEMS, plural, resolve_flow
 from texoflow.cli.output import escape
 from texoflow.errors import TexoError
+from texoflow.export.check import target_of
 from texoflow.export.file import Exported, default_path, export_workflow
 from texoflow.export.targets import target_named
-from texoflow.export.writing import check_place, write_exported
+from texoflow.export.writing import check_neighbours, check_place, write_exported
 from texoflow.workflow import load
 
 
-def export(flow_name: str, *, to: str, place: Path | None, accept_losses: bool, force: bool) -> int:
+def export(
+    flow_name: str, *, to: str | None, place: Path | None, accept_losses: bool, force: bool
+) -> int:
     """Say what the file leaves out, and write it if that is accepted."""
-    target = target_named(to)
+    wanted = target_named(to) if to is not None else None
     flow = load(resolve_flow(flow_name), checkpoints=False)
+    target = wanted or target_of(flow)
     path = place if place is not None else default_path(flow, target.name)
     check_place(path, replace=force)
     exported = export_workflow(flow, target.name, path)
+    check_neighbours(exported)
+    for warning in flow.warnings:
+        out.diagnostic(warning)
     out.say(
         f"'{escape(flow.name)}' becomes one Python file for the {target.title}. "
         f"It leaves out {plural(len(exported.losses), 'thing')} that Texo Flow does for a run:"
@@ -58,7 +65,7 @@ def _next_steps(exported: Exported) -> None:
     if exported.beside:
         out.say(f"  Put next to it: {escape(', '.join(exported.beside))}")
     for name, purpose in exported.environment.items():
-        out.say(f"  Set {escape(name)} [muted](a key {escape(purpose)})[/muted]")
+        out.say(f"  Set {escape(name)} [muted]({escape(purpose)})[/muted]")
     for command in exported.commands:
         out.say(f"  {escape(command)}")
 

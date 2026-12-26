@@ -223,7 +223,12 @@ def run_tests(
 @app.command()
 def export(
     flow: str = typer.Argument(help="Workflow name (from workflows/) or path."),
-    to: str = typer.Option("openai", "--to", help="The SDK the file uses: openai."),
+    to: str = typer.Option(
+        None,
+        "--to",
+        help="The SDK the file uses: openai, anthropic or gemini (default: the one that fits the "
+        "workflow's models).",
+    ),
     place: Path = typer.Option(
         None, "--out", help="The file to write (default: <flow>_<sdk>.py in the project folder)."
     ),

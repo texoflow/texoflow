@@ -1,0 +1,128 @@
+"""review_loop: Draft a text, then revise it until the critic approves (three rounds at most).
+
+Written by Texo Flow VERSION from workflows/review_loop.flow.yaml. This file is yours: it runs
+without Texo Flow, and Texo Flow never reads it back.
+
+    pip install "google-genai>=3.12,<4" "httpx2>=2,<3"
+    python review_loop_gemini.py --brief ...
+
+Texo Flow does more for a run than this file:
+- Run history and going on after a stop. Nothing is saved: a run that breaks off starts again
+  from the beginning.
+- The check for risky combinations. Texo Flow refuses a workflow that mixes untrusted text,
+  private data and a way out. Changes you make to the file are not checked.
+- Spending limits. Costs are not counted. Set a limit in your provider's own settings.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import copy
+import json
+import re
+import sys
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from typing import Any
+
+import httpx2
+from google import genai
+from google.genai import types
+from google.genai.client import AsyncClient
+
+# ---------------------------------------------------------------- Prompts, agents and tools
+
+
+@dataclass(frozen=True)
+class Agent:
+    """A worker: the model it uses, what it is told, and the form of its answer."""
+
+    name: str
+    model: str
+    instructions: str
+    task: str
+    answer: dict[str, Any] | None = None
+    check: dict[str, Any] | None = None
+    description: str = ""
+    timeout: float | None = None
+
+
+DRAFT_WRITER = Agent(
+    name="Draft writer",
+    model="smart",
+    instructions=(
+        "You are Draft writer. Writes a short text from a brief, and revises it when given "
+        "feedback."
+    ),
+    task=(
+        "Write the text the brief asks for. If there is feedback, revise the text to address every "
+        "point."
+    ),
+    answer={
+        "type": "object",
+        "properties": {"draft": {"type": "string"}},
+        "required": ["draft"],
+        "additionalProperties": False,
+    },
+)
+
+DRAFT_CRITIC = Agent(
+    name="Draft critic",
+    model="fast",
+    instructions=(
+        "You are Draft critic. Checks a draft against its brief and approves it, or says exactly "
+        "what to change."
+    ),
+    task=(
+        "Approve the draft only if it does everything the brief asks, in the length asked for. "
+        "Otherwise give feedback as short, specific changes."
+    ),
+    answer={
+        "type": "object",
+        "properties": {"approved": {"type": "boolean"}, "feedback": {"type": "string"}},
+        "required": ["approved", "feedback"],
+        "additionalProperties": False,
+    },
+)
+
+# ---------------------------------------------------------------- The workflow
+
+
+@asynccontextmanager
+async def open_models() -> AsyncIterator[dict[str, Model]]:
+    """The models of this workflow, connected for one run."""
+    async with connect(
+        base_url="http://127.0.0.1:1/",
+        api_key="not-needed",
+        timeout=120.0,
+    ) as local:
+        yield {"smart": Model(local, "large"), "fast": Model(local, "small")}
+
+
+async def run(*, brief: str) -> dict[str, Any]:
+    """Draft a text, then revise it until the critic approves (three rounds at most)."""
+    async with open_models() as models, asyncio.timeout(300):
+
+        async def review_rounds() -> dict[str, Any]:
+            """At most 3 rounds, until $draft_critic.approved."""
+            last: dict[str, Any] = {"draft_writer": None, "draft_critic": None}
+            for round_number in range(1, 4):
+                draft_writer = await run_agent(
+                    models,
+                    DRAFT_WRITER,
+                    {"brief": brief, "feedback": get(last["draft_critic"], "feedback")},
+                )
+                draft_critic = await run_agent(
+                    models,
+                    DRAFT_CRITIC,
+                    {"brief": brief, "draft": draft_writer["draft"]},
+                )
+                last = {"draft_writer": draft_writer, "draft_critic": draft_critic}
+                if draft_critic["approved"]:
+                    break
+            return {"rounds": round_number, **last}
+
+        review = await review_rounds()
+        return {"text": review["draft_writer"]["draft"], "rounds": review["rounds"]}

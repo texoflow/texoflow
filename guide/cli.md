@@ -98,7 +98,7 @@ texo export <flow> [options]
 | | |
 | --- | --- |
 | `flow` | Workflow name (from workflows/) or path. |
-| `--to` | The SDK the file uses: openai. |
+| `--to` | The SDK the file uses: openai, anthropic or gemini (default: the one that fits the workflow's models). |
 | `--out` | The file to write (default: <flow>_<sdk>.py in the project folder). |
 | `--accept-losses` | Write the file without asking about what it leaves out. |
 | `--force` | Replace a file that was exported before. |

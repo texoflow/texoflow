@@ -29,6 +29,11 @@ _IGNORES_TEMPERATURE = re.compile(r"gemini-(?:3\.[5-9]|[4-9]|\d\d|[a-z])")
 DEFAULT_URL = DEFAULT_URLS["gemini"]
 
 
+def ignores_temperature(model: str) -> bool:
+    """Whether requests to this model leave the temperature out."""
+    return _IGNORES_TEMPERATURE.match(model) is not None
+
+
 class GeminiProvider(OwnsClient):
     """generate_content with function declarations and JSON-schema output."""
 
@@ -113,7 +118,7 @@ class GeminiProvider(OwnsClient):
         config: dict[str, Any] = {
             "automatic_function_calling": types.AutomaticFunctionCallingConfig(disable=True),
         }
-        if not _IGNORES_TEMPERATURE.match(request.model):
+        if not ignores_temperature(request.model):
             config["temperature"] = request.temperature
         if system:
             config["system_instruction"] = system

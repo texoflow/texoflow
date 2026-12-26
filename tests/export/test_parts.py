@@ -110,7 +110,17 @@ SEGMENTS = st.sampled_from(["a", "b.md", "*", "**", "*.md", "?", ".x", "a b", "[
 def test_paths_match_the_same(name: list[str], pattern: list[str]) -> None:
     path = "/".join(part.replace("*", "q").replace("?", "z") for part in name)
     for wanted in ("/".join(pattern), "/".join(pattern) + "/"):
-        assert files._matches(path, wanted) == path_matches(path, [wanted]), (path, wanted)
+        assert files._may_use(path, [[wanted]]) == path_matches(path, [wanted]), (path, wanted)
+
+
+def test_a_huge_folder_is_not_read_to_the_end(tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.setattr(files, "ROOT", tmp_path.resolve())
+    monkeypatch.setattr("texoflow.tools.MAX_FOLDER_ENTRIES", 5)
+    for number in range(7):
+        (tmp_path / f"{number}.md").write_text("x", encoding="utf-8")
+    found = files.read_folder([["**"]], ".")
+    assert len(found["files"]) == 5
+    assert "Name a smaller folder" in found["stopped"]
 
 
 @pytest.mark.parametrize("host", ["a.com", "b.a.com", "xa.com", "c.b.a.com", "com", "a.com.evil"])
@@ -133,16 +143,16 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def test_files_that_may_be_read(project: Path) -> None:
     notes = [["notes/**"]]
-    assert files.read_file("notes/a.md", allowed=notes)["text"] == "text of notes/a.md"
-    found = files.read_folder("notes", allowed=notes)
+    assert files.read_file(notes, "notes/a.md")["text"] == "text of notes/a.md"
+    found = files.read_folder(notes, "notes")
     assert [file["path"] for file in found["files"]] == ["notes/a.md", "notes/deep/b.txt"]
     # Every list has to allow a file: the workflow's and the agent's.
     with pytest.raises(common.StepFailed, match="not one of the files"):
-        files.read_file("notes/a.md", allowed=[["notes/**"], ["other/**"]])
+        files.read_file([["notes/**"], ["other/**"]], "notes/a.md")
     with pytest.raises(common.StepFailed, match="does not exist"):
-        files.read_file("notes/none.md", allowed=notes)
+        files.read_file(notes, "notes/none.md")
     with pytest.raises(common.StepFailed, match="does not exist"):
-        files.read_folder("nowhere", allowed=notes)
+        files.read_folder(notes, "nowhere")
 
 
 @pytest.mark.parametrize(
@@ -155,8 +165,8 @@ def test_files_that_may_be_read(project: Path) -> None:
 )  # fmt: skip
 def test_files_that_may_not_be_used(path: str, project: Path) -> None:
     for use in (
-        lambda: files.read_file(path, allowed=[["notes/**"]]),
-        lambda: files.write_file(path, "x", allowed=[["notes/**"]]),
+        lambda: files.read_file([["notes/**"]], path),
+        lambda: files.write_file([["notes/**"]], path, "x"),
     ):
         with pytest.raises((common.StepFailed, ValueError)):
             use()
@@ -165,11 +175,11 @@ def test_files_that_may_not_be_used(path: str, project: Path) -> None:
 
 def test_files_that_may_be_written(project: Path) -> None:
     everything = [["**"]]
-    assert files.write_file("out/new.md", "hé", allowed=everything)["written"] == 2
+    assert files.write_file(everything, "out/new.md", "hé")["written"] == 2
     assert (project / "out/new.md").read_text(encoding="utf-8") == "hé"
     for code in ("tool.py", "texo.toml", "workflows/x.flow.yaml", ".github/workflows/x.yml"):
         with pytest.raises(common.StepFailed):
-            files.write_file(code, "x", allowed=everything)
+            files.write_file(everything, code, "x")
 
 
 def test_a_link_out_of_the_project_is_not_followed(project: Path) -> None:
@@ -179,8 +189,8 @@ def test_a_link_out_of_the_project_is_not_followed(project: Path) -> None:
     except OSError:
         pytest.skip("this account may not make links")
     with pytest.raises(common.StepFailed, match="outside the project"):
-        files.read_file("notes/link.md", allowed=[["**"]])
-    paths = [file["path"] for file in files.read_folder("notes", allowed=[["**"]])["files"]]
+        files.read_file([["**"]], "notes/link.md")
+    paths = [file["path"] for file in files.read_folder([["**"]], "notes")["files"]]
     assert "notes/link.md" not in paths
 
 
@@ -191,7 +201,7 @@ def test_a_link_out_of_the_project_is_not_followed(project: Path) -> None:
 )  # fmt: skip
 def test_pages_that_may_not_be_read(url: str) -> None:
     with pytest.raises(common.StepFailed):
-        asyncio.run(web.fetch_url(url, allowed=[["a.com", "*.a.com"]]))
+        asyncio.run(web.fetch_url([["a.com", "*.a.com"]], url))
 
 
 def test_schemas_openai_can_hold_a_model_to() -> None:

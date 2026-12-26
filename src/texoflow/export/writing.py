@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import sys
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -24,6 +26,12 @@ def check_place(path: Path, *, replace: bool = False) -> None:
         raise TexoError(
             f"'{name}' is not a name for a Python file.",
             "Use a name that ends in .py.",
+            code="export_place",
+        )
+    if path.is_symlink():
+        raise TexoError(
+            f"'{name}' is a link to another place.",
+            "Remove the link, or choose another name with --out.",
             code="export_place",
         )
     if path.is_dir():
@@ -53,9 +61,48 @@ def check_place(path: Path, *, replace: bool = False) -> None:
         )
 
 
+def check_neighbours(exported: Exported) -> None:
+    """Raise ``TexoError`` if the file would import something else than it should.
+
+    Python looks for modules next to a program first. Texo Flow looks there last: a project's
+    ``json.py`` never runs in place of Python's own ``json``.
+    """
+    wanted = (sys.stdlib_module_names - _NEVER_LOADED) | _OF_SDKS | exported.modules
+    with contextlib.suppress(OSError):  # the folder may not be there yet
+        for entry in sorted(exported.path.parent.iterdir()):
+            name = entry.name.partition(".")[0]
+            is_module = entry.suffix in _MODULE_FILES or (entry / "__init__.py").is_file()
+            if name in wanted and is_module and entry != exported.path:
+                raise TexoError(
+                    f"'{entry.name}' lies next to the file. Python would load it in place of the "
+                    f"module '{name}'.",
+                    "Choose a folder of its own for the file with --out, like --out "
+                    f"exports/{exported.path.name}.",
+                    code="export_neighbour",
+                )
+
+
+_MODULE_FILES = frozenset({".py", ".pyc", ".pyd", ".so"})
+_NEVER_LOADED = frozenset(
+    {"antigravity", "idlelib", "lib2to3", "test", "this", "tkinter", "turtle", "turtledemo"}
+)
+"""Parts of Python that no exported file needs: a folder named ``test`` is fine."""
+_OF_SDKS = frozenset(
+    {
+        "annotated_types", "anyio", "certifi", "click", "distro", "docstring_parser", "google",
+        "h11", "h2", "hpack", "httpcore", "httpcore2", "httpx", "httpx2", "idna", "jiter",
+        "markupsafe", "opentelemetry", "pydantic", "pydantic_core", "pygments", "requests",
+        "rich", "sniffio", "socksio", "tenacity", "tqdm", "typing_extensions",
+        "typing_inspection", "urllib3", "websockets",
+    }
+)  # fmt: skip
+"""What the SDKs import themselves."""
+
+
 def write_exported(exported: Exported, *, replace: bool = False) -> None:
     """Write the file to its place."""
     check_place(exported.path, replace=replace)
+    check_neighbours(exported)
     exported.path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(exported.path, exported.text)
 
@@ -81,4 +128,4 @@ def _hides_a_module(path: Path) -> bool:
     return found.origin is None or Path(found.origin).resolve() != path.resolve()
 
 
-__all__ = ["check_place", "write_exported"]
+__all__ = ["check_neighbours", "check_place", "write_exported"]

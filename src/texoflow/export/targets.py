@@ -16,6 +16,7 @@ from texoflow.providers._openai_models import (
     tools_refused,
 )
 from texoflow.providers._sdk import DEFAULT_URLS, NO_KEY
+from texoflow.providers.gemini import ignores_temperature
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,9 @@ class Target(ABC):
     """What to install, as pip writes it."""
     key: str
     """The environment variable its own documentation uses for the key."""
+
+    extra_headers: tuple[str, ...]
+    """Environment variables whose content the SDK adds to every request."""
 
     @abstractmethod
     def client(self, config: ProviderConfig, key: Expression) -> Expression:
@@ -57,7 +61,7 @@ class OpenAITarget(Target):
             api_key=key if config.secret else Text(NO_KEY),
             timeout=literal(config.timeout_s),
             max_retries=Code("0"),
-            http_client=Code("DefaultAsyncHttpxClient(follow_redirects=False)"),
+            http_client=Code("DefaultAsyncHttpxClient(follow_redirects=False, trust_env=False)"),
         )
 
     def model(self, client: str, ref: ModelRef, config: ProviderConfig) -> Expression:
@@ -76,6 +80,46 @@ class OpenAITarget(Target):
         return None
 
 
+class AnthropicTarget(Target):
+    """The ``anthropic`` package: Claude models."""
+
+    def client(self, config: ProviderConfig, key: Expression) -> Expression:
+        return call(
+            "AsyncAnthropic",
+            base_url=Text(config.base_url or DEFAULT_URLS[self.kind]),
+            api_key=key if config.secret else Text(NO_KEY),
+            timeout=literal(config.timeout_s),
+            max_retries=Code("0"),
+            http_client=Code("DefaultAsyncHttpxClient(follow_redirects=False, trust_env=False)"),
+        )
+
+    def model(self, client: str, ref: ModelRef, config: ProviderConfig) -> Expression:
+        del config
+        return call("Model", Code(client), Text(ref.model))
+
+
+class GeminiTarget(Target):
+    """The ``google-genai`` package: Gemini models."""
+
+    def client(self, config: ProviderConfig, key: Expression) -> Expression:
+        return call(
+            "connect",
+            base_url=Text(config.base_url or DEFAULT_URLS[self.kind]),
+            api_key=key if config.secret else Text(NO_KEY),
+            timeout=literal(config.timeout_s),
+        )
+
+    def model(self, client: str, ref: ModelRef, config: ProviderConfig) -> Expression:
+        del config
+        ignores = ignores_temperature(ref.model)
+        return call(
+            "Model",
+            Code(client),
+            Text(ref.model),
+            takes_temperature=Code("False") if ignores else None,
+        )
+
+
 TARGETS: dict[str, Target] = {
     "openai": OpenAITarget(
         name="openai",
@@ -84,13 +128,42 @@ TARGETS: dict[str, Target] = {
         part="openai_sdk",
         package="openai>=3.74,<4",
         key="OPENAI_API_KEY",
+        extra_headers=("OPENAI_CUSTOM_HEADERS", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID"),
+    ),
+    "anthropic": AnthropicTarget(
+        name="anthropic",
+        title="Anthropic SDK",
+        kind="anthropic",
+        part="anthropic_sdk",
+        package="anthropic>=2.23,<3",
+        key="ANTHROPIC_API_KEY",
+        extra_headers=("ANTHROPIC_CUSTOM_HEADERS",),
+    ),
+    "gemini": GeminiTarget(
+        name="gemini",
+        title="Google Gen AI SDK",
+        kind="gemini",
+        part="gemini_sdk",
+        package="google-genai>=3.12,<4",
+        key="GEMINI_API_KEY",
+        extra_headers=(),
     ),
 }
 """By the name ``texo export --to`` takes."""
 
 
+def target_for(kinds: set[str]) -> Target:
+    """The target that reaches all these kinds of provider, or the first one if none does."""
+    fitting = (target for target in TARGETS.values() if kinds == {target.kind})
+    return next(fitting, next(iter(TARGETS.values())))
+
+
+_OTHER_NAMES = {"google-genai": "gemini", "claude": "anthropic"}
+
+
 def target_named(name: str) -> Target:
     """The target, or an error that lists the ones there are."""
+    name = _OTHER_NAMES.get(name, name)
     if name not in TARGETS:
         raise TexoError(
             f"There is no export target '{name}'.",

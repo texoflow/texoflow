@@ -10,11 +10,11 @@ from pathlib import Path
 
 import pytest
 
-from tests.export.conftest import AGENTS, Town, imported
+from tests.export.conftest import AGENTS, SDKS, Town, imported
 from texoflow import load
 from texoflow.cli.scaffold import add_template, templates
 from texoflow.errors import SpecError, TexoError
-from texoflow.export.check import losses, reasons_to_stop
+from texoflow.export.check import losses, reasons_to_stop, target_of
 from texoflow.export.file import export_workflow
 from texoflow.export.targets import TARGETS, target_named
 from texoflow.export.writing import check_place, write_exported
@@ -28,14 +28,24 @@ nodes: {first: {type: llm, model: fast, prompt: Go., input: $inputs.text}}
 """
 
 
+@pytest.fixture
+def sdk(request: pytest.FixtureRequest) -> str:
+    """OpenAI, for what is the same everywhere. ``EVERY_SDK`` runs a test for each."""
+    return str(getattr(request, "param", "openai"))
+
+
+EVERY_SDK = pytest.mark.parametrize("sdk", SDKS, indirect=True)
+
+
 def ruff(*arguments: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603 - our own interpreter with fixed arguments
         [sys.executable, "-m", "ruff", *arguments], capture_output=True, text=True, check=False
     )
 
 
+@EVERY_SDK
 @pytest.mark.parametrize("name", sorted(templates()))
-def test_templates_read_well(name: str, town: Town) -> None:
+def test_templates_read_well(name: str, sdk: str, town: Town) -> None:
     """The part of each file that is about its workflow, for a person to look at in a change.
 
     Run with TEXO_UPDATE=1 to write the files anew, then read the difference.
@@ -43,22 +53,23 @@ def test_templates_read_well(name: str, town: Town) -> None:
     add_template(town.root, name)
     exported = town.export(town.root / "workflows" / f"{name}.flow.yaml")
     own = exported.text.partition(HELPERS)[0].rstrip() + "\n"
-    own = own.replace(town.server.url, "http://127.0.0.1:1/v1")
+    own = own.replace(town.server.url.removesuffix("/"), "http://127.0.0.1:1")
     own = own.replace(own.split("Written by Texo Flow ")[1].split()[0], "VERSION", 1)
-    expected = EXPECTED / f"{name}_openai.txt"
+    expected = EXPECTED / f"{name}_{sdk}.txt"
     if os.environ.get("TEXO_UPDATE"):
         expected.parent.mkdir(exist_ok=True)
         expected.write_text(own, encoding="utf-8", newline="\n")
     assert own == expected.read_text(encoding="utf-8")
 
 
-def test_files_are_tidy(town: Town) -> None:
+@EVERY_SDK
+def test_files_are_tidy(sdk: str, town: Town) -> None:
     """Linted and laid out as their new owner's own tools would want them."""
     folder = town.root / "out"
     for name in templates():
         add_template(town.root, name)
         flow = town.root / "workflows" / f"{name}.flow.yaml"
-        town.export(flow, folder / f"{name}_openai.py")
+        town.export(flow, folder / f"{name}_{sdk}.py")
     done = ruff("check", "--isolated", "--extend-select=E501", "--line-length=100", str(folder))
     assert done.returncode == 0, done.stdout
     done = ruff("format", "--isolated", "--line-length", "100", "--diff", str(folder))
@@ -166,7 +177,8 @@ def start(path: Path, *arguments: str, **environment: str) -> subprocess.Complet
     )
 
 
-def test_it_runs_as_a_program(town: Town) -> None:
+@EVERY_SDK
+def test_it_runs_as_a_program(sdk: str, town: Town) -> None:
     import json
 
     path = town.flow(SIMPLE)
@@ -174,30 +186,31 @@ def test_it_runs_as_a_program(town: Town) -> None:
     done = start(town.export(path).path, "--text", "नमस्ते")
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout) == expected
-    done = start(town.root / "town_openai.py")
+    done = start(town.root / f"town_{sdk}.py")
     assert done.returncode == 2
     assert "--text" in done.stderr
     town.server.status = lambda _: 401
-    done = start(town.root / "town_openai.py", "--text", "x")
+    done = start(town.root / f"town_{sdk}.py", "--text", "x")
     assert done.returncode == 1
 
 
-def test_a_key_comes_from_the_environment(town: Town) -> None:
+@EVERY_SDK
+def test_a_key_comes_from_the_environment(sdk: str, town: Town) -> None:
     config = town.root / "texo.toml"
     text = config.read_text(encoding="utf-8")
     config.write_text(
         text.replace("base_url", 'api_key = "secret:my_provider"\nbase_url'), encoding="utf-8"
     )
     exported = town.export(town.flow(f"{SIMPLE}\npermissions: {{secrets: [my_provider]}}"))
-    assert list(exported.environment) == ["LOCAL_API_KEY"]
+    assert list(exported.environment) == ["TEXO_SECRET_MY_PROVIDER"]
     assert "my_provider" not in exported.text
     done = start(exported.path, "--text", "x")
     assert done.returncode == 1
-    assert "LOCAL_API_KEY" in done.stderr
+    assert "TEXO_SECRET_MY_PROVIDER" in done.stderr
     assert "Traceback" not in done.stderr
-    done = start(exported.path, "--text", "x", LOCAL_API_KEY="k-123")
+    done = start(exported.path, "--text", "x", TEXO_SECRET_MY_PROVIDER="k-123")
     assert done.returncode == 0, done.stderr
-    assert town.server.keys[-1] == "Bearer k-123"
+    assert town.server.keys[-1] == ("k-123" if sdk == "gemini" else "Bearer k-123")
     assert "k-123" not in done.stdout + done.stderr
 
 
@@ -215,7 +228,8 @@ def test_models_of_another_provider(town: Town) -> None:
     [reason] = stopped.value.diagnostics
     assert "claude-opus-5-6" in reason.message
     assert "first" in reason.message
-    assert 'kind = "openai_compat"' in reason.fix
+    assert "--to anthropic" in reason.fix
+    assert target_of(load(path, checkpoints=False)).name == "anthropic"
 
     # As a second model it is left out, and that is said.
     spare = simple.replace("model: fast", 'model: fast, fallback_model: "other:claude-opus-5-6"')
@@ -240,7 +254,7 @@ def test_a_tool_that_needs_texo_flow(town: Town) -> None:
         """
     )
     [reason] = reasons_to_stop(load(path, checkpoints=False), TARGETS["openai"])
-    assert "'page' takes a 'texo' parameter" in reason.message
+    assert "'page' cannot be used in a file: it takes a 'texo' parameter" in reason.message
 
 
 def test_what_is_left_out(town: Town) -> None:

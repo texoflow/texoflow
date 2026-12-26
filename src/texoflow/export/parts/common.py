@@ -140,10 +140,28 @@ def as_text(value: Any) -> str:
 
 def key_from(variable: str) -> str:
     """A key from an environment variable. Keys never belong in a file."""
-    key = os.environ.get(variable)
+    key = os.environ.get(variable, "").strip()
     if not key:
         raise StepFailed(f"The environment variable {variable} is not set. It has to hold the key.")
+    if not key.isascii() or not key.isprintable() or " " in key:  # an error would show the key
+        raise StepFailed(f"What the environment variable {variable} holds is not a key.")
     return key
+
+
+def no_extra_headers(host: str, *variables: str) -> None:
+    """The SDK adds what these environment variables hold to every request, also to ``host``."""
+    if found := [variable for variable in variables if os.environ.get(variable)]:
+        raise StepFailed(f"Unset {', '.join(found)}: the SDK would send what it holds to {host}.")
+
+
+async def answered(request: Awaitable[Any]) -> Any:
+    """The response of a model. An error is told without its text, which can repeat the request."""
+    try:
+        return await request
+    except Exception as error:
+        status = getattr(error, "status_code", None) or getattr(error, "code", None)
+        kind = f"{type(error).__name__}, {status}" if status else type(error).__name__
+        raise StepFailed(f"The model did not answer ({kind}).", again=may_pass(error)) from error
 
 
 # ---------------------------------------------------------------- answers in a fixed form

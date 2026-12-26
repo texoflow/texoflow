@@ -72,12 +72,17 @@ def run_twice(
     with pytest.MonkeyPatch.context() as patch:
         client = partial(httpx2.AsyncClient, transport=transport(httpx2, second))
         patch.setattr(module.httpx2, "AsyncClient", client)
-        patch.setenv("HOOKS_KEY", "k-hooks-123456")
+        patch.setenv("TEXO_SECRET_HOOKS", "k-hooks-123456")
         try:
             outputs: Any = asyncio.run(module.run(**inputs))
         except module.StepFailed as error:
             outputs = str(error)
     return (result.outputs if result.status == "completed" else None, first), (outputs, second)
+
+
+@pytest.fixture
+def sdk() -> str:
+    return "openai"
 
 
 @pytest.fixture(autouse=True)

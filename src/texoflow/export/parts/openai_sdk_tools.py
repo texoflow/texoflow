@@ -3,30 +3,11 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
 from typing import Any
 
-from texoflow.export.parts.common import StepFailed
+from texoflow.export.parts.common import StepFailed, answered
 from texoflow.export.parts.openai_sdk import Model, answer_in, request_for
-
-
-@dataclass(frozen=True)
-class ToolCall:
-    """A model asks for a function to be called."""
-
-    id: str
-    name: str
-    arguments: dict[str, Any]
-
-
-@dataclass(frozen=True)
-class Reply:
-    """What a model answered: text, or functions it wants to have called first."""
-
-    text: str
-    calls: list[ToolCall]
-    message: dict[str, Any]
-    """The answer in the SDK's own form: the next call has to repeat it."""
+from texoflow.export.parts.tool_calls import Reply, ToolCall
 
 
 async def chat_with_tools(
@@ -43,7 +24,7 @@ async def chat_with_tools(
         request["tools"] = [{"type": "function", "function": tool} for tool in tools]
         if model.effort_with_tools:
             request["reasoning_effort"] = model.effort_with_tools
-    answer = answer_in(await model.client.chat.completions.create(**request))
+    answer = answer_in(await answered(model.client.chat.completions.create(**request)))
     text = answer.content or ""
     calls = [
         ToolCall(call.id, call.function.name, arguments_of(call.function.arguments))

@@ -9,6 +9,7 @@ stand for nothing: ``Scope.ran`` answers that from the conditions both steps sta
 from __future__ import annotations
 
 import ast
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -231,8 +232,8 @@ class Scope:
         chain = _chain(node)
         if chain is not None and chain[0] not in _LITERAL_NAMES:
             value = self.reference(Ref(chain[0], chain[1]))
-            boolean = value.type is not None and value.type.kind == "boolean"
-            return _Written(value.code, _ATOM, boolean)
+            kind = value.type.kind if value.type is not None else "any"
+            return _Written(value.code, _ATOM, kind == "boolean", open=kind == "any")
         if isinstance(node, ast.Name):
             return _constant(_LITERAL_NAMES[node.id])
         if isinstance(node, ast.Constant):
@@ -271,9 +272,12 @@ class Scope:
         text = operands[0].within(_COMPARE + 1)
         for op, left, right in zip(node.ops, operands, operands[1:], strict=False):
             word = _WORDS[type(op)]
+            shown = right.within(_COMPARE + 1)
             if word in {"==", "!="} and {left.text, right.text} & {"None", "True", "False"}:
                 word = "is" if word == "==" else "is not"
-            text += f" {word} {right.within(_COMPARE + 1)}"
+                if left.open and shown != "None":  # 1 equals true, but it is not the same
+                    word, shown = f"{word[2:]} in".strip(), f"({shown},)"
+            text += f" {word} {shown}"
         return _Written(text, _COMPARE, boolean=True)
 
 
@@ -304,6 +308,8 @@ class _Written:
     text: str
     level: int
     boolean: bool
+    open: bool = False
+    """Whether nobody knows which kind of value it is."""
 
     def within(self, level: int) -> str:
         """In brackets, where it would otherwise fall apart."""
@@ -312,4 +318,6 @@ class _Written:
 
 def _constant(value: Any) -> _Written:
     text = quoted(value) if isinstance(value, str) else repr(value)
+    if isinstance(value, float) and math.isinf(value):  # 1e999, which repr writes as a name
+        text = f'float("{value}")'
     return _Written(text, _ATOM, isinstance(value, bool))

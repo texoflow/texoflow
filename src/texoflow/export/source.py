@@ -82,6 +82,22 @@ def _defined(node: ast.stmt) -> str | None:
     return target.id if isinstance(target, ast.Name) else None
 
 
+def _one_by_one(node: ast.stmt) -> list[ast.stmt]:
+    """``A, B = 1, 2`` as two statements, so that a file gets only the one it needs."""
+    if isinstance(node, ast.Assign) and isinstance(node.value, ast.Tuple):
+        [target] = node.targets
+        if isinstance(target, ast.Tuple):
+            pairs = zip(target.elts, node.value.elts, strict=True)
+            return [ast.copy_location(ast.Assign([name], value), node) for name, value in pairs]
+    return [node]
+
+
+def _alone(node: ast.stmt, text: str) -> str:
+    """The text of one of the statements that ``_one_by_one`` made."""
+    assert isinstance(node, ast.Assign)  # noqa: S101 - only those are taken apart
+    return f"{ast.unparse(node.targets[0])} = {ast.get_source_segment(text, node.value)}"
+
+
 def _import_lines(node: ast.Import | ast.ImportFrom) -> dict[str, str]:
     lines = {}
     for alias in node.names:
@@ -101,7 +117,7 @@ def read_module(name: str) -> Module:
     text = files(package).joinpath(f"{last}.py").read_text(encoding="utf-8")
     lines = text.splitlines()
     module = Module(name, {}, {}, {})
-    body = ast.parse(text).body
+    body = [part for node in ast.parse(text).body for part in _one_by_one(node)]
     for position, node in enumerate(body):
         if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("texoflow"):
             for alias in node.names:
@@ -120,10 +136,15 @@ def read_module(name: str) -> Module:
                 and isinstance(after.value, ast.Constant)
             ):
                 last_line = after.end_lineno or last_line  # the text that explains it
+            # Two statements that were one line have no lines of their own to copy.
+            shared = any(
+                other is not node and getattr(other, "lineno", 0) == node.lineno
+                for other in body[max(position - 1, 0) : position + 2]
+            )
             module.definitions[defined] = Definition(
                 module=name,
                 position=position,
-                text="\n".join(lines[first - 1 : last_line]),
+                text=_alone(node, text) if shared else "\n".join(lines[first - 1 : last_line]),
                 needs=_names([node]),
                 needs_at_once=_at_once(node),
             )

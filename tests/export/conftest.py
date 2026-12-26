@@ -1,4 +1,4 @@
-"""A server on this computer that plays the model, and a way to run a workflow twice.
+"""A server on this computer that plays the models of one SDK, and a way to run a workflow twice.
 
 ``both`` runs a workflow in Texo Flow and as an exported file against the same server. The
 server's answers are worked out from the request alone, so any difference between two requests
@@ -12,6 +12,7 @@ import asyncio
 import hashlib
 import importlib.util
 import json
+import re
 import sys
 import textwrap
 import threading
@@ -24,77 +25,51 @@ from typing import Any
 
 import pytest
 
+from tests.export.protocols import PROTOCOLS, Answer, Asked, Body, Protocol, answer, made_up
 from texoflow import load
 from texoflow.export.file import Exported, export_workflow
+from texoflow.export.targets import TARGETS
 
-Body = dict[str, Any]
-Rule = Callable[[Body], "dict[str, Any] | None"]
-
-
-def made_up(schema: dict[str, Any], seed: str) -> Any:
-    """A value that fits a JSON schema, always the same one for the same seed."""
-    number = int(hashlib.sha256(seed.encode()).hexdigest()[:6], 16)
-    if "enum" in schema:
-        return schema["enum"][number % len(schema["enum"])]
-    kind = schema.get("type", "string")
-    if kind == "object":
-        properties = schema.get("properties", {})
-        return {name: made_up(inner, f"{seed}.{name}") for name, inner in properties.items()}
-    if kind == "array":
-        items = schema.get("items", {"type": "string"})
-        return [made_up(items, f"{seed}.{index}") for index in range(2 + number % 2)]
-    values = {"boolean": number % 2 == 0, "integer": number % 90, "number": number % 90 + 0.5}
-    return values.get(kind, f"text {number:x}")
-
-
-def answer(content: Any = None, calls: list[tuple[str, Any]] | None = None) -> dict[str, Any]:
-    """A model's answer: text (or JSON), or functions to call."""
-    message: dict[str, Any] = {"role": "assistant", "content": None}
-    if content is not None:
-        message["content"] = content if isinstance(content, str) else json.dumps(content)
-    if calls:
-        message["tool_calls"] = [
-            {
-                "id": f"call_{index}",
-                "type": "function",
-                "function": {
-                    "name": name,
-                    "arguments": given if isinstance(given, str) else json.dumps(given),
-                },
-            }
-            for index, (name, given) in enumerate(calls)
-        ]
-    return message
+Rule = Callable[[Asked], "Answer | None"]
 
 
 @dataclass
 class ModelServer:
-    """Answers Chat Completions. ``rules`` are asked first; the rest is made up."""
+    """Answers one SDK's requests. ``rules`` are asked first; the rest is made up."""
 
+    protocol: Protocol
     url: str = ""
     requests: list[Body] = field(default_factory=list)
     keys: list[str | None] = field(default_factory=list)
     rules: list[Rule] = field(default_factory=list)
-    status: Callable[[Body], int] = lambda _: 200
+    status: Callable[[Asked], int] = lambda _: 200
     """The status code for a request: anything but 200 is a failure."""
 
-    def reply(self, body: Body) -> dict[str, Any]:
+    def reply(self, asked: Asked, body: Body) -> Answer:
         for rule in self.rules:
-            if (found := rule(body)) is not None:
+            if (found := rule(asked)) is not None:
                 return found
         seed = json.dumps(body, sort_keys=True)
-        used = any(message["role"] == "tool" for message in body["messages"])
-        if body.get("tools") and not used:
+        if asked.tools and not asked.used:
             return answer(
-                calls=[
-                    (tool["function"]["name"], made_up(tool["function"]["parameters"], seed))
-                    for tool in body["tools"]
-                ]
+                calls=[(name, made_up(takes, seed)) for name, takes in asked.tools.items()]
             )
-        if "response_format" in body:
-            schema = body["response_format"]["json_schema"]["schema"]
-            return answer(made_up(schema, seed))
+        if asked.schema is not None:
+            return answer(made_up(asked.schema, seed))
+        return self.in_words(asked, seed)
+
+    def in_words(self, asked: Asked, seed: str) -> Answer:
+        """An answer to a request that only says in words which form it wants."""
+        if '"agent": "<agent id>"' in asked.system:
+            agents = re.findall(r"^- (\w+): ", asked.system, re.MULTILINE)
+            return answer({"agent": agents[len(seed) % len(agents)]})
+        if match := re.search(r"JSON object with the fields: (.+)\.", asked.system):
+            fields = {name: self.fields[name] for name in match[1].split(", ")}
+            return answer(made_up({"type": "object", "properties": fields}, seed))
         return answer(f"An answer, {hashlib.sha256(seed.encode()).hexdigest()[:8]}.")
+
+    fields: dict[str, Body] = field(default_factory=dict)
+    """The form of an agent's answer, for SDKs that cannot send it along with tools."""
 
     def take(self) -> list[Body]:
         """The requests since the last time. Steps run side by side, so in a fixed order."""
@@ -102,30 +77,31 @@ class ModelServer:
         return sorted(found, key=lambda body: json.dumps(body, sort_keys=True))
 
 
+SDKS = list(TARGETS)
+
+
+@pytest.fixture(params=SDKS)
+def sdk(request: pytest.FixtureRequest) -> str:
+    """The SDK that a test exports for: every test that uses it runs once for each."""
+    return str(request.param)
+
+
 @pytest.fixture
-def server() -> Iterator[ModelServer]:
+def server(sdk: str) -> Iterator[ModelServer]:
     """The model server, on a free port of this computer."""
-    model = ModelServer()
+    model = ModelServer(PROTOCOLS[sdk])
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
         def do_POST(self) -> None:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            model.requests.append(body)
-            model.keys.append(self.headers["Authorization"])
-            if (status := model.status(body)) != 200:
-                return self.send(status, {"error": {"message": "no"}})
-            message = model.reply(body)
-            choice = {"index": 0, "message": message, "finish_reason": "stop"}
-            usage = {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10}
-            return self.send(
-                200,
-                {
-                    "id": "c", "object": "chat.completion", "created": 0, "model": body["model"],
-                    "choices": [choice], "usage": usage,
-                },
-            )  # fmt: skip
+            asked = model.protocol.asked(self.path.partition("?")[0], body)
+            model.requests.append({"path": self.path, **body})
+            model.keys.append(self.headers[model.protocol.key_header])
+            if (status := model.status(asked)) != 200:
+                return self.send(status, {"error": {"message": "no", "code": status}})
+            return self.send(200, model.protocol.written(model.reply(asked, body)))
 
         def send(self, status: int, data: Any) -> None:
             content = json.dumps(data).encode()
@@ -142,7 +118,7 @@ def server() -> Iterator[ModelServer]:
     httpd.daemon_threads = True
     thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.02})
     thread.start()
-    model.url = f"http://127.0.0.1:{httpd.server_port}/v1"
+    model.url = f"http://127.0.0.1:{httpd.server_port}{model.protocol.path}"
     try:
         yield model
     finally:
@@ -178,7 +154,7 @@ SETTINGS = """
 name = "exported"
 
 [providers.local]
-kind = "openai_compat"
+kind = "{kind}"
 base_url = "{url}"
 
 [models]
@@ -259,7 +235,9 @@ class Town:
 
     def export(self, path: Path, place: Path | None = None) -> Exported:
         """The exported file, written to disk."""
-        exported = export_workflow(load(path, checkpoints=False), "openai", place)
+        exported = export_workflow(
+            load(path, checkpoints=False), self.server.protocol.target, place
+        )
         exported.path.parent.mkdir(parents=True, exist_ok=True)
         exported.path.write_text(exported.text, encoding="utf-8", newline="\n")
         return exported
@@ -269,7 +247,9 @@ class Town:
 def town(tmp_path: Path, server: ModelServer) -> Iterator[Town]:
     for folder in ("agents", "workflows", "prompts"):
         (tmp_path / folder).mkdir()
-    (tmp_path / "texo.toml").write_text(SETTINGS.format(url=server.url), encoding="utf-8")
+    (tmp_path / "texo.toml").write_text(
+        SETTINGS.format(url=server.url, kind=server.protocol.kind), encoding="utf-8"
+    )
     (tmp_path / "town_tools.py").write_text(TOOLS, encoding="utf-8")
     before = list(sys.path)
     yield Town(tmp_path, server)

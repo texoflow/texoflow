@@ -10,7 +10,14 @@ from pathlib import Path, PurePosixPath
 
 from texoflow._version import __version__
 from texoflow.errors import SpecError
-from texoflow.export.check import Loss, every_agent, every_step, losses, reasons_to_stop
+from texoflow.export.check import (
+    TEMPLATE_LIMITS,
+    Loss,
+    every_agent,
+    every_step,
+    losses,
+    reasons_to_stop,
+)
 from texoflow.export.code import (
     INDENT,
     Code,
@@ -79,6 +86,8 @@ class Exported:
     """What to install for it, as pip writes it."""
     environment: Mapping[str, str]
     """The environment variables it reads keys from, and what each is for."""
+    modules: frozenset[str]
+    """The modules it imports, by the first part of their names."""
     commands: tuple[str, ...]
     """How to install what it needs, and run it."""
     beside: tuple[str, ...]
@@ -98,7 +107,8 @@ def export_workflow(workflow: Workflow, target: str, path: Path | None = None) -
     chosen = target_named(target)
     if reasons := reasons_to_stop(workflow, chosen):
         raise SpecError(reasons)
-    place = (path or default_path(workflow, chosen.name)).resolve()
+    place = path or default_path(workflow, chosen.name)
+    place = place.parent.resolve() / place.name  # not through a link of that name
     known: Notes | None = None
     for _ in range(len(list(every_step(workflow.plan))) + 3):
         writer = _FileWriter(workflow, chosen, place, known)
@@ -125,6 +135,7 @@ class _FileWriter:
                 "common",
                 target.part,
                 f"{target.part}_tools",
+                "tool_calls",
                 "questions",
                 "tools",
                 "tool_agents" if with_tools else "agents",
@@ -245,6 +256,7 @@ class _FileWriter:
             "@asynccontextmanager",
             "async def open_models() -> AsyncIterator[dict[str, Model]]:",
             f'{INDENT}"""The models of this workflow, connected for one run."""',
+            *self.material.guards(INDENT),
         ]
         if len(connections) == 1:
             [(variable, client)] = connections
@@ -355,6 +367,8 @@ class _FileWriter:
         ]
         packages = self._packages(copied.imports)
         left_out = tuple(losses(self.workflow, self.target))
+        if "render" in copied.definitions:
+            left_out = (*left_out, TEMPLATE_LIMITS)
 
         commands = self._commands(packages)
         beside = self._beside("ROOT" in copied.definitions)
@@ -384,6 +398,7 @@ class _FileWriter:
             losses=left_out,
             packages=packages,
             environment=dict(self.material.environment),
+            modules=frozenset(line.split()[1].partition(".")[0] for line in lines),
             commands=commands,
             beside=beside,
         )
@@ -455,10 +470,12 @@ class _FileWriter:
             lines += ["", *wrapped(f"Needed next to this file: {', '.join(beside)}.", 97)]
         if self.material.environment:
             lines += ["", "Keys come from environment variables:"]
-            lines += [f"- {name}: {what}" for name, what in self.material.environment.items()]
+            lines += [
+                one_line(f"- {name}: {what}") for name, what in self.material.environment.items()
+            ]
         lines += ["", "Texo Flow does more for a run than this file:"]
         for loss in left_out:
-            first, *rest = wrapped(f"- {loss.title}. {loss.detail}", 95)
+            first, *rest = wrapped(one_line(f"- {loss.title}. {loss.detail}"), 95)
             lines += [first, *(f"  {line}" for line in rest)]
         return docstring(lines)
 

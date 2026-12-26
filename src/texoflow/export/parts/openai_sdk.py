@@ -7,7 +7,7 @@ from typing import Any
 
 from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 
-from texoflow.export.parts.common import StepFailed
+from texoflow.export.parts.common import StepFailed, answered
 
 
 @dataclass(frozen=True)
@@ -30,7 +30,7 @@ async def chat(
 ) -> str:
     """One call of the model. Its answer is text, which follows ``schema`` if there is one."""
     request = request_for(model, messages, system, schema, temperature)
-    return answer_in(await model.client.chat.completions.create(**request)).content or ""
+    return answer_in(await answered(model.client.chat.completions.create(**request))).content or ""
 
 
 def request_for(

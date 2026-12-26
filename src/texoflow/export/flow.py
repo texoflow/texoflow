@@ -630,7 +630,7 @@ class FlowWriter:
             if name.lower() not in _FIXED_HEADERS
         ]
         if spec.auth is not None:
-            key = self.material.key(spec.auth.secret, f"for step '{node.id}'")
+            key = self.material.key(spec.auth.secret, spec.url, f"step '{node.id}'")
             if spec.auth.scheme == "bearer":
                 headers.append(("Authorization", Code('f"Bearer {' + _single(flat(key)) + '}"')))
             else:

@@ -9,8 +9,9 @@ will say so here.
 
 ### Added
 
-- `texo export` writes a workflow as an ordinary Python file that uses the OpenAI SDK and runs without Texo Flow. It
-  first lists what such a file leaves out, such as run history and spending limits.
+- `texo export` writes a workflow as an ordinary Python file that runs without Texo Flow. The file uses the
+  OpenAI, Anthropic or Google Gen AI SDK. The command first lists what such a file leaves out, such as run
+  history and spending limits.
 
 ## [0.1.1] - 2026-12-28
 

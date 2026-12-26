@@ -22,7 +22,7 @@ import copy
 import json
 import re
 import sys
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -91,11 +91,11 @@ DRAFT_CRITIC = Agent(
 async def open_models() -> AsyncIterator[dict[str, Model]]:
     """The models of this workflow, connected for one run."""
     async with AsyncOpenAI(
-        base_url="http://127.0.0.1:1/v1",
+        base_url="http://127.0.0.1:1",
         api_key="not-needed",
         timeout=120.0,
         max_retries=0,
-        http_client=DefaultAsyncHttpxClient(follow_redirects=False),
+        http_client=DefaultAsyncHttpxClient(follow_redirects=False, trust_env=False),
     ) as local:
         yield {"smart": Model(local, "large"), "fast": Model(local, "small")}
 

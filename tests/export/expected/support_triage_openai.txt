@@ -109,11 +109,11 @@ ROUTE_AGENTS = {"billing_agent": BILLING_AGENT, "tech_agent": TECH_AGENT}
 async def open_models() -> AsyncIterator[dict[str, Model]]:
     """The models of this workflow, connected for one run."""
     async with AsyncOpenAI(
-        base_url="http://127.0.0.1:1/v1",
+        base_url="http://127.0.0.1:1",
         api_key="not-needed",
         timeout=120.0,
         max_retries=0,
-        http_client=DefaultAsyncHttpxClient(follow_redirects=False),
+        http_client=DefaultAsyncHttpxClient(follow_redirects=False, trust_env=False),
     ) as local:
         yield {"fast": Model(local, "small")}
 

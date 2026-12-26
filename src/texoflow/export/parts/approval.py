@@ -29,8 +29,10 @@ async def is_approved(approver: Approver | None, message: str, value: Any) -> bo
 def ask_in_terminal(message: str, value: Any) -> bool:
     """Show the value and ask. Hidden characters are shown as codes, so nothing can hide."""
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2)
-    shown = "\n".join(f"  | {line}" for line in exact(text).split("\n"))
-    print(f"\n{message}\n\n{shown}\n\nApprove? [y/N] ", end="", file=sys.stderr, flush=True)
+    lines = [f"  | {line}" for line in exact(text).split("\n")]
+    question = exact(" ".join(message.split()))
+    shown = "\n".join(["", question, "", *lines, f"end of the value: {len(lines):,} lines", ""])
+    print(f"{shown}\nApprove? [y/N] ", end="", file=sys.stderr, flush=True)
     try:
         return input().strip().lower() in {"y", "yes"}
     except EOFError:  # nobody is there to ask

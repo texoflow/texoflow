@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
-import os
-import re
 from pathlib import Path
 from typing import Any
 
 from texoflow.export.parts.common import StepFailed
-from texoflow.security.permissions import DEPENDENCY_FOLDERS, _blocked_part, _code_path
+from texoflow.security.permissions import (
+    _blocked_part,
+    _code_path,
+    path_matches,
+)
+from texoflow.tools import MAX_FOLDER_ENTRIES, _text_files
 
 ROOT = Path.cwd()
 
 
-def read_file(path: str, *, allowed: list[list[str]]) -> dict[str, Any]:
+def read_file(allowed: list[list[str]], /, path: str) -> dict[str, Any]:
     """Read a text file from the project."""
     file = _checked(path, allowed)
     if not file.is_file():
@@ -23,7 +26,7 @@ def read_file(path: str, *, allowed: list[list[str]]) -> dict[str, Any]:
     return {"path": path, "text": file.read_text(encoding="utf-8", errors="replace")}
 
 
-def read_folder(folder: str, *, allowed: list[list[str]]) -> dict[str, Any]:
+def read_folder(allowed: list[list[str]], /, folder: str) -> dict[str, Any]:
     """Read the text files (.md, .txt) in a project folder and its sub-folders.
 
     At most 50 files and 400,000 bytes, since all of it usually goes to a model; ``left_out``
@@ -32,7 +35,8 @@ def read_folder(folder: str, *, allowed: list[list[str]]) -> dict[str, Any]:
     base = _inside(folder)
     if not base.is_dir():
         raise StepFailed(f"Folder '{folder}' does not exist.")
-    names = [name for name in _text_files(base) if _may_use(name, allowed)]
+    found, complete = _text_files(base, ROOT)
+    names = [name for name, _ in found if _may_use(name, allowed)]
     files: list[dict[str, str]] = []
     room = 400_000
     for name in names:
@@ -41,10 +45,16 @@ def read_folder(folder: str, *, allowed: list[list[str]]) -> dict[str, Any]:
         if len(files) < 50 and size <= room:
             room -= size
             files.append({"path": name, "text": file.read_text(encoding="utf-8", errors="replace")})
-    return {"files": files, "left_out": len(names) - len(files)}
+    result = {"files": files, "left_out": len(names) - len(files)}
+    if not complete:
+        result["stopped"] = (
+            f"Only the first {MAX_FOLDER_ENTRIES:,} files and folders in it were looked at. "
+            "Name a smaller folder to see the rest."
+        )
+    return result
 
 
-def write_file(path: str, text: str, *, allowed: list[list[str]]) -> dict[str, Any]:
+def write_file(allowed: list[list[str]], /, path: str, text: str) -> dict[str, Any]:
     """Write a text file in the project. Never code or settings, which something runs later."""
     file = _checked(path, allowed)
     if _code_path(file.relative_to(ROOT).parts):
@@ -78,33 +88,4 @@ def _may_use(name: str, allowed: list[list[str]]) -> bool:
     """Whether every list of patterns allows a file. Files with secrets are never allowed."""
     if any(_blocked_part(part) for part in name.split("/")):
         return False
-    return all(any(_matches(name, pattern) for pattern in patterns) for patterns in allowed)
-
-
-def _matches(name: str, pattern: str) -> bool:
-    """A file, everything in a folder, or a pattern: ``*`` in one folder, ``**`` in all."""
-    pattern = pattern.strip("/")
-    if "*" not in pattern and "?" not in pattern:
-        return name == pattern or name.startswith(f"{pattern}/")
-    wild = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
-    parts = re.split(r"(\*\*/|\*\*|\*|\?)", pattern)
-    return bool(re.fullmatch("".join(wild.get(p) or re.escape(p) for p in parts), name, re.DOTALL))
-
-
-def _text_files(base: Path) -> list[str]:
-    """The text files under a folder, by name; not in hidden folders or installed packages."""
-    found: list[str] = []
-    for folder, folders, names in os.walk(base):
-        place = Path(folder)
-        folders[:] = [
-            name
-            for name in folders
-            if not name.startswith(".")
-            and name.lower() not in DEPENDENCY_FOLDERS
-            and (place / name).resolve() == place / name  # not a link to somewhere else
-        ]
-        for name in names:
-            file = place / name
-            if file.suffix.lower() in {".md", ".txt"} and not file.is_symlink():
-                found.append(file.relative_to(ROOT).as_posix())
-    return sorted(found)
+    return all(path_matches(name, patterns) for patterns in allowed)

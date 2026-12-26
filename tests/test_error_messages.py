@@ -24,7 +24,7 @@ MAKERS = {  # what makes an error -> where its fix stands among the arguments
     "report": 2,  # the compiler's: (code, message, fix, ...)
 }
 COMMAND = re.compile(
-    r"texo ((?:init|studio|run|lint|test|doctor|templates|agents|secrets)\b[^'\"`),\[\n]*)"
+    r"texo ((?:init|studio|run|lint|test|export|doctor|templates|agents|secrets)\b[^'\"`),\[\n]*)"
 )
 
 

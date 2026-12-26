@@ -1,0 +1,84 @@
+"""Where an exported file may be written, and what it may replace there."""
+
+from __future__ import annotations
+
+from importlib.util import find_spec
+from pathlib import Path
+
+from texoflow.errors import TexoError
+from texoflow.export.file import MARK, Exported
+from texoflow.spec.yamlio import atomic_write
+
+_START = 8_000
+"""How far into a file to look for the line that says who wrote it."""
+
+
+def check_place(path: Path, *, replace: bool = False) -> None:
+    """Raise ``TexoError`` if an exported file cannot be written to ``path``.
+
+    Only files that an export wrote are ever replaced: a slip in the name must not cost anyone
+    a file of their own.
+    """
+    name = path.name
+    if path.suffix != ".py":
+        raise TexoError(
+            f"'{name}' is not a name for a Python file.",
+            "Use a name that ends in .py.",
+            code="export_place",
+        )
+    if path.is_dir():
+        raise TexoError(
+            f"'{name}' is a folder.", "Name a file inside it, ending in .py.", code="export_place"
+        )
+    if _hides_a_module(path):
+        raise TexoError(
+            f"A file named '{name}' would hide the Python module '{path.stem}' from itself and "
+            "from every program next to it.",
+            "Choose another name with --out.",
+            code="export_place",
+        )
+    if not path.exists():
+        return
+    if not _is_exported(path):
+        raise TexoError(
+            f"'{name}' already exists, and it was not written by an export.",
+            "Choose another name with --out.",
+            code="export_exists",
+        )
+    if not replace:
+        raise TexoError(
+            f"'{name}' already exists. You may have changed it since it was exported.",
+            "Choose another name with --out, or add --force to replace it.",
+            code="export_exists",
+        )
+
+
+def write_exported(exported: Exported, *, replace: bool = False) -> None:
+    """Write the file to its place."""
+    check_place(exported.path, replace=replace)
+    exported.path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(exported.path, exported.text)
+
+
+def _is_exported(path: Path) -> bool:
+    try:
+        with path.open(encoding="utf-8") as file:
+            return MARK in file.read(_START)
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _hides_a_module(path: Path) -> bool:
+    """Whether Python would find this file where it looks for an installed module."""
+    if not path.stem.isidentifier():
+        return False
+    try:
+        found = find_spec(path.stem)
+    except (ImportError, ValueError):  # a module that is loaded, but not from a file
+        return True
+    if found is None:
+        return False
+    return found.origin is None or Path(found.origin).resolve() != path.resolve()
+
+
+__all__ = ["check_place", "write_exported"]

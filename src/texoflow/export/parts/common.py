@@ -1,0 +1,240 @@
+"""Parts that every target shares: running steps, reading values, checking answers."""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import json
+import os
+import re
+from collections.abc import Awaitable, Callable, Coroutine
+from typing import Any
+
+
+class StepFailed(Exception):
+    """A step could not do its work. ``again`` says whether trying again can help."""
+
+    def __init__(self, message: str, *, again: bool = False) -> None:
+        super().__init__(message)
+        self.again = again
+
+
+class NoMoreTries(StepFailed):
+    """A failure after which nothing may be tried again, not even with another model."""
+
+
+# ---------------------------------------------------------------- running steps
+
+
+async def together(*steps: Coroutine[Any, Any, Any]) -> list[Any]:
+    """Run steps side by side. When one fails, the others stop and its error is raised."""
+    try:
+        async with asyncio.TaskGroup() as group:
+            tasks = [group.create_task(step) for step in steps]
+    except ExceptionGroup as failed:
+        raise failed.exceptions[0] from None
+    return [task.result() for task in tasks]
+
+
+async def for_each(
+    items: Any, step: Callable[[Any], Awaitable[Any]], *, at_once: int, at_most: int
+) -> list[Any]:
+    """``step(item)`` for every item, a few at a time. The results keep the items' order."""
+    if not isinstance(items, list):
+        raise StepFailed(f"Expected a list to go through, got {type(items).__name__}.")
+    if len(items) > at_most:
+        raise StepFailed(f"Got {len(items)} items; at most {at_most} are allowed here.")
+    gate = asyncio.Semaphore(at_once)
+
+    async def one(item: Any) -> Any:
+        async with gate:
+            return await step(item)
+
+    return await together(*[one(item) for item in items])
+
+
+async def with_retries(
+    step: Callable[..., Awaitable[Any]],
+    *models: str,
+    times: int = 1,
+    wait: float = 1.0,
+    timeout: float | None = None,
+    after_timeout: bool = True,
+) -> Any:
+    """``step()``, tried again when the error may pass (a busy server), waiting longer each time.
+
+    With ``models``, ``step(model)``: the next model takes over when one keeps failing.
+    ``after_timeout=False`` is for steps that run plain Python functions. Those cannot be stopped:
+    after a timeout the first call may still be at work, and must not be made twice.
+    """
+    choices: list[tuple[str, ...]] = [(model,) for model in models] or [()]
+    for number, choice in enumerate(choices, 1):
+        for attempt in range(1, times + 1):
+            try:
+                return await _in_time(step(*choice), timeout, final=not after_timeout)
+            except NoMoreTries:
+                raise
+            except Exception as error:
+                if attempt == times or not may_pass(error):
+                    if number == len(choices):
+                        raise
+                    break
+            await asyncio.sleep(wait * 2 ** (attempt - 1))
+    raise NoMoreTries("The step was not tried.")
+
+
+async def _in_time(work: Awaitable[Any], timeout: float | None, *, final: bool) -> Any:
+    """The result of ``work``, or an error when it takes too long."""
+    try:
+        async with asyncio.timeout(timeout):
+            return await work
+    except TimeoutError:
+        message = "The step did not end in time."
+        raise (NoMoreTries(message) if final else StepFailed(message, again=True)) from None
+
+
+def may_pass(error: Exception) -> bool:
+    """Whether trying again can help: no connection, no answer in time, or a busy server."""
+    if isinstance(error, StepFailed):
+        return error.again
+    status = getattr(error, "status_code", None) or getattr(error, "code", None)
+    if isinstance(status, int):
+        return status in {408, 409, 425, 429, 500, 502, 503, 504, 529}
+    name = type(error).__name__
+    lost = {"ConnectError", "ReadError", "WriteError", "RemoteProtocolError"}
+    return "Timeout" in name or "Connection" in name or name in lost
+
+
+# ---------------------------------------------------------------- values
+
+
+def get(value: Any, *path: str) -> Any:
+    """What lies at ``path`` inside a value; ``None`` if a part on the way there is ``None``."""
+    for name in path:
+        if value is None:
+            return None
+        value = value[int(name)] if isinstance(value, list) else value[name]
+    return value
+
+
+def is_true(value: Any, condition: str) -> bool:
+    """A condition has to be true or false. Python would take any text for true."""
+    if not isinstance(value, bool):
+        raise StepFailed(f"{condition} gave {type(value).__name__}, not true or false.")
+    return value
+
+
+def plain_json(value: Any) -> Any:
+    """A copy of a value as JSON has it: lists for tuples, a mark for half a character.
+
+    What JSON cannot say, such as ``NaN``, is an error.
+    """
+    text = json.dumps(value, ensure_ascii=False, allow_nan=False)
+    return json.loads(text.encode("utf-16", "surrogatepass").decode("utf-16", "replace"))
+
+
+def as_text(value: Any) -> str:
+    """How a value is shown to a model: text as it is, everything else as JSON."""
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2)
+
+
+def key_from(variable: str) -> str:
+    """A key from an environment variable. Keys never belong in a file."""
+    key = os.environ.get(variable)
+    if not key:
+        raise StepFailed(f"The environment variable {variable} is not set. It has to hold the key.")
+    return key
+
+
+# ---------------------------------------------------------------- answers in a fixed form
+
+_FENCE = re.compile(r"^```[a-zA-Z]*[^\S\n]*\n(.*)\n```$", re.DOTALL)
+_IS_KIND: dict[str, Callable[[Any], bool]] = {
+    "string": lambda v: isinstance(v, str),
+    "boolean": lambda v: isinstance(v, bool),
+    "integer": lambda v: (
+        (isinstance(v, int) and not isinstance(v, bool))
+        or (isinstance(v, float) and v.is_integer())
+    ),
+    "number": lambda v: isinstance(v, int | float) and not isinstance(v, bool),
+    "array": lambda v: isinstance(v, list),
+    "object": lambda v: isinstance(v, dict),
+}
+
+
+def read_answer(text: str, schema: dict[str, Any]) -> tuple[Any, list[str]]:
+    """The JSON in a model's answer, and what is wrong with it (nothing, if it fits)."""
+    text = text.strip()
+    if fenced := _FENCE.match(text):
+        text = fenced[1].strip()
+    try:
+        value = plain_json(json.loads(text))
+    except json.JSONDecodeError as error:
+        return None, [f"the reply is not valid JSON ({error.msg} at character {error.pos})"]
+    except ValueError as error:
+        return None, [f"the reply is not plain JSON data ({error})"]
+    except RecursionError:
+        return None, ["the reply is nested too deeply to read"]
+    wrong = problems(value, schema)
+    return (value if wrong else complete(value, schema)), wrong
+
+
+def fitting(value: Any, schema: dict[str, Any], what: str) -> Any:
+    """``value`` with its defaults filled in, or an error if it does not fit the schema."""
+    if wrong := problems(value, schema):
+        raise StepFailed(f"{what} does not fit its schema: {'; '.join(wrong[:3])}.")
+    return complete(value, schema)
+
+
+def problems(value: Any, schema: dict[str, Any], path: str = "the reply") -> list[str]:
+    """Every way a value differs from a JSON schema, ten at most."""
+    kind = schema.get("type")
+    if kind and not _IS_KIND[kind](value):
+        return [f"{path} should be {kind}, got {_kind_of(value)}"]
+    if "enum" in schema and value not in schema["enum"]:
+        options = ", ".join(json.dumps(option) for option in schema["enum"])
+        return [f"{path} should be one of {options}, got {json.dumps(value)[:60]}"]
+    found: list[str] = []
+    if isinstance(value, list) and "items" in schema:
+        for index, item in enumerate(value):
+            if item is not None or not schema["items"].get("nullable"):
+                found += problems(item, schema["items"], f"{path}[{index}]")
+    if isinstance(value, dict) and "properties" in schema:
+        for name, inner in schema["properties"].items():
+            where = name if path == "the reply" else f"{path}.{name}"
+            optional = name not in schema.get("required", ())
+            if name not in value:
+                if not optional and inner.get("default") is None:
+                    found.append(f"{where} is missing")
+            elif value[name] is not None or not optional:
+                found += problems(value[name], inner, where)
+        if extra := sorted(set(value) - set(schema["properties"])):
+            found.append(f"unexpected field(s): {', '.join(extra[:5])}")
+    return found[:10]
+
+
+def _kind_of(value: Any) -> str:
+    if value is None:
+        return "null"
+    names = {"boolean": "a boolean", "number": "a number", "string": "a string", "array": "a list"}
+    return next((name for kind, name in names.items() if _IS_KIND[kind](value)), "an object")
+
+
+def complete(value: Any, schema: dict[str, Any]) -> Any:
+    """A value that fits, with every field of its schema in it: a default, or ``None``."""
+    if isinstance(value, dict) and "properties" in schema:
+        filled = {name: item for name, item in value.items() if name not in schema["properties"]}
+        for name, inner in schema["properties"].items():
+            optional = name not in schema.get("required", ())
+            default = inner.get("default")
+            if name in value and not (value[name] is None and optional):
+                filled[name] = complete(value[name], inner)
+            elif optional or default is not None:
+                filled[name] = complete(copy.deepcopy(default), inner)
+        return filled
+    if isinstance(value, list) and "items" in schema:
+        inner = schema["items"]
+        return [complete(inner.get("default") if v is None else v, inner) for v in value]
+    if isinstance(value, float) and schema.get("type") == "integer":
+        return int(value)  # 3.0 is a whole number in JSON
+    return value

@@ -221,6 +221,26 @@ def run_tests(
 
 
 @app.command()
+def export(
+    flow: str = typer.Argument(help="Workflow name (from workflows/) or path."),
+    to: str = typer.Option("openai", "--to", help="The SDK the file uses: openai."),
+    place: Path = typer.Option(
+        None, "--out", help="The file to write (default: <flow>_<sdk>.py in the project folder)."
+    ),
+    accept_losses: bool = typer.Option(
+        False,
+        "--accept-losses",
+        help="Write the file without asking about what it leaves out.",
+    ),
+    force: bool = typer.Option(False, "--force", help="Replace a file that was exported before."),
+) -> None:
+    """Write a workflow as a Python file that runs without Texo Flow."""
+    from texoflow.cli.export import export as run_export  # noqa: PLC0415
+
+    _call(run_export, flow, to=to, place=place, accept_losses=accept_losses, force=force)
+
+
+@app.command()
 def doctor(
     path: Path = typer.Argument(None, help="Folder to check (default: here)."),
 ) -> None:

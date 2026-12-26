@@ -87,6 +87,22 @@ texo test [flows...]
 | --- | --- |
 | `flows` | Workflows to test (default: all). |
 
+## texo export
+
+Write a workflow as a Python file that runs without Texo Flow.
+
+```
+texo export <flow> [options]
+```
+
+| | |
+| --- | --- |
+| `flow` | Workflow name (from workflows/) or path. |
+| `--to` | The SDK the file uses: openai. |
+| `--out` | The file to write (default: <flow>_<sdk>.py in the project folder). |
+| `--accept-losses` | Write the file without asking about what it leaves out. |
+| `--force` | Replace a file that was exported before. |
+
 ## texo doctor
 
 Check your setup and scan the project for leaked API keys.

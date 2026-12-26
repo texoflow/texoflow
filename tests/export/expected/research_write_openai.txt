@@ -1,0 +1,126 @@
+"""research_write: Gather notes on a topic, write a short article from them, then edit it.
+
+Written by Texo Flow VERSION from workflows/research_write.flow.yaml. This file is yours: it runs
+without Texo Flow, and Texo Flow never reads it back.
+
+    pip install "openai>=3.74,<4"
+    python research_write_openai.py --topic ...
+
+Texo Flow does more for a run than this file:
+- Run history and going on after a stop. Nothing is saved: a run that breaks off starts again
+  from the beginning.
+- The check for risky combinations. Texo Flow refuses a workflow that mixes untrusted text,
+  private data and a way out. Changes you make to the file are not checked.
+- Spending limits. Costs are not counted. Set a limit in your provider's own settings.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import copy
+import json
+import re
+import sys
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from typing import Any
+
+from openai import AsyncOpenAI, DefaultAsyncHttpxClient
+
+# ---------------------------------------------------------------- Prompts, agents and tools
+
+
+@dataclass(frozen=True)
+class Agent:
+    """A worker: the model it uses, what it is told, and the form of its answer."""
+
+    name: str
+    model: str
+    instructions: str
+    task: str
+    answer: dict[str, Any] | None = None
+    check: dict[str, Any] | None = None
+    description: str = ""
+    timeout: float | None = None
+
+
+RESEARCH_INSTRUCTIONS = """\
+Write notes, not prose: one point per note, each under 30 words.
+
+- Prefer points the audience can act on.
+- Say when a point is an opinion rather than a fact.
+- Leave out anything you are not sure of; the writer only uses what is here."""
+
+RESEARCHER = Agent(
+    name="Researcher",
+    model="smart",
+    instructions=RESEARCH_INSTRUCTIONS,
+    task="Write five short, factual notes an article on the topic must cover for this audience.",
+    answer={
+        "type": "object",
+        "properties": {"notes": {"type": "array", "items": {"type": "string"}}},
+        "required": ["notes"],
+        "additionalProperties": False,
+    },
+)
+
+ARTICLE_WRITER = Agent(
+    name="Article writer",
+    model="smart",
+    instructions=(
+        "You are Article writer. Turns a list of notes into a short article for a named audience."
+    ),
+    task=(
+        "Write an article of about 200 words that uses every note, in plain language for the "
+        "audience."
+    ),
+    answer={
+        "type": "object",
+        "properties": {"draft": {"type": "string"}},
+        "required": ["draft"],
+        "additionalProperties": False,
+    },
+)
+
+EDITOR = Agent(
+    name="Editor",
+    model="fast",
+    instructions="You are Editor. Tightens a draft and fixes its tone, without adding new claims.",
+    task="Edit the draft for clarity and length. Cut filler, keep every fact, add nothing new.",
+    answer={
+        "type": "object",
+        "properties": {"article": {"type": "string"}},
+        "required": ["article"],
+        "additionalProperties": False,
+    },
+)
+
+# ---------------------------------------------------------------- The workflow
+
+
+@asynccontextmanager
+async def open_models() -> AsyncIterator[dict[str, Model]]:
+    """The models of this workflow, connected for one run."""
+    async with AsyncOpenAI(
+        base_url="http://127.0.0.1:1/v1",
+        api_key="not-needed",
+        timeout=120.0,
+        max_retries=0,
+        http_client=DefaultAsyncHttpxClient(follow_redirects=False),
+    ) as local:
+        yield {"smart": Model(local, "large"), "fast": Model(local, "small")}
+
+
+async def run(*, topic: str, audience: str = "general readers") -> dict[str, Any]:
+    """Gather notes on a topic, write a short article from them, then edit it."""
+    async with open_models() as models, asyncio.timeout(300):
+        research = await run_agent(models, RESEARCHER, {"topic": topic, "audience": audience})
+        write = await run_agent(
+            models,
+            ARTICLE_WRITER,
+            {"topic": topic, "audience": audience, "notes": research["notes"]},
+        )
+        edit = await run_agent(models, EDITOR, {"draft": write["draft"], "audience": audience})
+        return {"article": edit["article"], "notes": research["notes"]}

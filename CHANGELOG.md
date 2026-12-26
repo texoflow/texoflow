@@ -7,6 +7,11 @@ will say so here.
 
 ## [Unreleased]
 
+### Added
+
+- `texo export` writes a workflow as an ordinary Python file that uses the OpenAI SDK and runs without Texo Flow. It
+  first lists what such a file leaves out, such as run history and spending limits.
+
 ## [0.1.1] - 2026-12-28
 
 Repairs only.

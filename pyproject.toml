@@ -107,6 +107,9 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "ANN", "PLR2004", "S105", "S106", "PLC0415"]
+# These are copied into exported files as they are: a program that talks in the terminal, and
+# where a "noqa" would only puzzle its reader.
+"src/texoflow/export/parts/**" = ["T201", "N818", "BLE001"]
 
 [tool.ruff.lint.flake8-bugbear]
 extend-immutable-calls = ["typer.Option", "typer.Argument"]

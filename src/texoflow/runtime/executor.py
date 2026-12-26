@@ -227,6 +227,25 @@ class Executor:
         return await _Scheduler(self, ctx, plan, scope, budget, record).run(done or {})
 
 
+class _Answer(dict[str, Any]):
+    """What a person answered. ``$ask.note`` reads as null when there is no note, and ``$ask``
+    passes on only what there is."""
+
+    def __contains__(self, key: object) -> bool:
+        return key == "note" or super().__contains__(key)
+
+    def __missing__(self, key: str) -> None:
+        if key != "note":
+            raise KeyError(key)
+
+
+def _readable(node: PlanNode, output: Any) -> Any:
+    """A step's output as the steps after it read it."""
+    if isinstance(node.spec, HumanApprovalNode) and isinstance(output, dict):
+        return _Answer(output)
+    return output
+
+
 def _failed(task: asyncio.Task[Outcome]) -> bool:
     """Whether a finished step has no result (an approval that waits or says no counts too)."""
     return task.cancelled() or task.exception() is not None
@@ -266,7 +285,7 @@ class _Scheduler:
         for node_id, prior in done.items():
             if node_id in self.plan.nodes and prior.status in {"completed", "skipped"}:
                 self.status[node_id] = prior.status
-                self.scope.results[node_id] = prior.output
+                self.scope.results[node_id] = _readable(self.plan.nodes[node_id], prior.output)
                 if prior.status == "skipped":
                     self.scope.skipped.add(node_id)
                 elif self.was_rejected(node_id):
@@ -431,7 +450,7 @@ class _Scheduler:
             self.fail(node_id, error)
             raise
         self.status[node_id] = "completed"
-        self.scope.results[node_id] = result.output
+        self.scope.results[node_id] = _readable(self.plan.nodes[node_id], result.output)
         self.record(
             NodeRecord(
                 node_id=node_id,

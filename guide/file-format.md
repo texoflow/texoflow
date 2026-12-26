@@ -209,7 +209,7 @@ Output: `{text}` with `template`, the named values with `set`.
 
 Pause until a person approves (CLI, Studio or callback). Never auto-approved.
 
-Output: `{approved, value}`, and `note` if the person wrote one.
+Output: `{approved, value}`, and `note` if the person wrote one. Without one, `$step.note` is empty.
 
 | Field | Type | Default | What it is |
 | --- | --- | --- | --- |

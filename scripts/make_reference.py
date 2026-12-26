@@ -187,7 +187,8 @@ STEP_OUTPUT = {
     "branch": "`{goto}`: the id of the step it chose.",
     "map": "A list with the output for each item, in order.",
     "transform": "`{text}` with `template`, the named values with `set`.",
-    "human_approval": "`{approved, value}`, and `note` if the person wrote one.",
+    "human_approval": "`{approved, value}`, and `note` if the person wrote one. Without one, "
+    "`$step.note` is empty.",
     "input": "The workflow's inputs.",
     "output": "The values it sets.",
 }

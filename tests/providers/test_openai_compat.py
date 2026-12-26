@@ -62,6 +62,14 @@ def ask(*messages: Message, **options: Any) -> ChatRequest:
     )
 
 
+async def test_arguments_may_come_as_an_object(server: Server) -> None:
+    """OpenAI sends them as text. Some servers that speak its API do not."""
+    call = {"id": "c1", "type": "function", "function": {"name": "f", "arguments": {"q": 1}}}
+    server.answer(completion(None, [call]))
+    response = await provider(server).complete(ask())
+    assert response.tool_calls[0].arguments == {"q": 1}
+
+
 async def test_an_answer_stopped_by_a_content_filter_is_an_error(server: Server) -> None:
     answer = completion(None)
     answer["choices"][0]["finish_reason"] = "content_filter"

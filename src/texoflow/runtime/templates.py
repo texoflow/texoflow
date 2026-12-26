@@ -11,7 +11,8 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from functools import cache, wraps
+from functools import cache, lru_cache
+from types import CodeType
 from typing import Any
 
 from texoflow.errors import RunError
@@ -203,7 +204,6 @@ class _Meter:
         size = _FILTER_SIZES.get(name)
         skip = 1 if hasattr(function, "jinja_pass_arg") else 0  # Jinja's own first argument
 
-        @wraps(function)
         def run(*args: Any, **named: Any) -> Any:
             if name == "join":  # read a generator once, to measure what it gives
                 args = (*args[:skip], list(args[skip]), *args[skip + 1 :])
@@ -214,6 +214,8 @@ class _Meter:
                 self.take(size(*args[skip:], **named))
             return self.made(function(*args, **named))
 
+        # Only the marks Jinja reads: wraps() copies more, and this runs for every filter there is.
+        run.__dict__.update(getattr(function, "__dict__", {}))
         return run
 
     def call(self, function: Any, args: tuple[Any, ...]) -> tuple[Any, ...]:
@@ -316,10 +318,14 @@ def _sandbox() -> Callable[[], Any]:
             self.finalize = self.meter.text
             self.concat = self.meter.concat  # type: ignore[method-assign]  # one per meter
 
-        def load(self, template: str) -> Any:
+        def to_code(self, template: str) -> Any:
             tree = Count().visit(self.parse(template))
             tree.set_environment(self)
-            return self.from_string(tree)
+            return self.compile(tree)
+
+        def load(self, template: str) -> Any:
+            code, self.meter.used = _compiled(template)
+            return self.template_class.from_code(self, code, self.make_globals(None))
 
         def call_binop(self, context: Any, operator: str, left: Any, right: Any) -> Any:
             self.meter.binop(operator, left, right)
@@ -340,11 +346,26 @@ def _sandbox() -> Callable[[], Any]:
     return BoundedSandbox
 
 
+@lru_cache(maxsize=128)
+def _compiled(template: str) -> tuple[CodeType, float]:
+    """The code Jinja makes of a template, kept because a map fills in the same one for every item,
+    and what its meter counted: Jinja works out constants while it makes the code."""
+    sandbox = _sandbox()()
+    code = sandbox.to_code(template)
+    return code, sandbox.meter.used
+
+
+@cache
+def _reader() -> Any:
+    """A sandbox that only looks at templates. It fills in none, so all can share it."""
+    return _sandbox()()
+
+
 def names_used(template: str) -> set[str]:
     """The names a template expects to be given. Raises Jinja2's TemplateSyntaxError."""
     from jinja2 import meta  # noqa: PLC0415 - lazy (lightweight)
 
-    sandbox = _sandbox()()
+    sandbox = _reader()
     return set(meta.find_undeclared_variables(sandbox.parse(template))) - set(sandbox.globals)
 
 

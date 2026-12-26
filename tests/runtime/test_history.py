@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -100,6 +103,60 @@ def test_history_in_memory_does_not_grow_for_ever(monkeypatch: pytest.MonkeyPatc
     assert [r.run_id for r in store.recent()] == [ids[6], ids[5], ids[0]]  # the paused one stays
     assert store.nodes(ids[1]) == {}
     assert store.spent_since(0) == 7.0  # the daily limit still sees all of them
+
+
+class LookedAt(RunRecord):
+    """A run at which another thread does something, at the moment this one looks at it."""
+
+    meanwhile: Callable[[], object] | None = None
+
+    def __getattribute__(self, name: str) -> Any:
+        act = object.__getattribute__(self, "meanwhile")
+        if act is not None and name in {"flow", "status", "updated"}:
+            self.meanwhile = None
+            thread = threading.Thread(target=act)
+            thread.start()
+            thread.join(0.3)  # the store may let it wait until this look is over
+        return object.__getattribute__(self, name)
+
+
+@pytest.mark.parametrize(
+    "look",
+    [
+        lambda store: store.spent_since(0),
+        lambda store: store.recent(),
+        lambda store: store.start(record("f0", status="running")),  # looks for one to drop
+    ],
+    ids=["spent_since", "recent", "start"],
+)
+def test_threads_may_share_a_history_in_memory(
+    monkeypatch: pytest.MonkeyPatch, look: Callable[[MemoryStore], object]
+) -> None:
+    monkeypatch.setattr(MemoryStore, "MAX_RUNS", 2)
+    store = MemoryStore()
+    looked_at = LookedAt(**vars(record("a0", status="running", cost=1)))
+    store.start(looked_at)
+    store.start(record("b0", status="running", cost=1))
+    kept = next(r for r in store.recent() if r.run_id == "a0")
+    kept.meanwhile = lambda: store.start(record("c0", status="running"))  # type: ignore[attr-defined]  # it is a LookedAt
+    look(store)
+    deadline = time.monotonic() + 5
+    while store.get("c0") is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert store.get("c0") is not None
+
+
+def test_only_one_thread_can_go_on_with_a_run_in_memory() -> None:
+    store = MemoryStore()
+    store.start(LookedAt(**vars(record("a0", status="paused"))))
+    others: list[bool] = []
+    kept = store.get("a0")
+    kept.meanwhile = lambda: others.append(store.claim("a0", "paused"))  # type: ignore[union-attr]  # it is a LookedAt
+    mine = store.claim("a0", "paused")
+    deadline = time.monotonic() + 5
+    while not others and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert sorted([mine, *others]) == [False, True]
 
 
 def test_a_locked_history_is_an_error_with_a_fix(

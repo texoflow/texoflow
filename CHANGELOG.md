@@ -37,6 +37,8 @@ Repairs only.
   own type is a mistake.
 - A `tool` step without `input:` runs when the tool needs nothing, and `texo lint` names what is missing when it
   does. Before, it always failed.
+- A workflow with `checkpoints=False` that runs in several threads at once could fail with "dictionary changed
+  size during iteration", and two threads could both continue the same run.
 
 ## [0.1.0] - 2026-12-26
 

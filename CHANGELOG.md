@@ -7,6 +7,10 @@ will say so here.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-28
+
+Repairs only.
+
 ### Fixed
 
 - Studio: a step you had moved could jump back for a moment right after saving. The saved file was right.
@@ -40,6 +44,7 @@ The first version.
 
 A trial of 0.1.0, on TestPyPI only.
 
-[Unreleased]: https://github.com/texoflow/texoflow/compare/v0.1.0...main
+[Unreleased]: https://github.com/texoflow/texoflow/compare/v0.1.1...main
+[0.1.1]: https://github.com/texoflow/texoflow/releases/tag/v0.1.1
 [0.1.0]: https://github.com/texoflow/texoflow/releases/tag/v0.1.0
 [0.1.0rc1]: https://github.com/texoflow/texoflow/releases/tag/v0.1.0rc1

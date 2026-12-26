@@ -62,6 +62,16 @@ def ask(*messages: Message, **options: Any) -> ChatRequest:
     )
 
 
+async def test_an_answer_stopped_by_a_content_filter_is_an_error(server: Server) -> None:
+    answer = completion(None)
+    answer["choices"][0]["finish_reason"] = "content_filter"
+    server.answer(answer)
+    with pytest.raises(ProviderError, match="content filter") as caught:
+        await provider(server).complete(ask())
+    assert "different model" in caught.value.fix
+    assert caught.value.usage == Usage(11, 7)  # it was paid for
+
+
 async def test_a_tool_call_that_was_cut_off_says_so(server: Server) -> None:
     half = {"id": "c1", "type": "function", "function": {"name": "f", "arguments": '{"q": "ha'}}
     answer = completion(None, [half])

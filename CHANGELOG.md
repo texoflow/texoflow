@@ -22,6 +22,8 @@ Repairs only.
 - An answer that was cut off at the model's length limit no longer passes for a whole one. Half a tool call is
   not run; before, a tool could write an empty file. Cut-off JSON gives an error that says so. A cut-off text
   goes on as before, with a warning.
+- An answer that Gemini or OpenAI's content filter held back is an error. The step ended with an empty text and
+  counted as done.
 
 ## [0.1.0] - 2026-12-26
 

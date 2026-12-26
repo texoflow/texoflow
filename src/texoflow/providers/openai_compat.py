@@ -177,6 +177,11 @@ class OpenAICompatProvider(OwnsClient):
                 f"The model declined to answer: {redact(str(refusal))[:200]}",
                 "Rephrase the task, or use a different model.",
             )
+        if choice.finish_reason == "content_filter" and not (message.content or message.tool_calls):
+            raise ProviderError(
+                f"{self.name} held the answer back (its content filter).",
+                "Rephrase the task, or use a different model.",
+            )
         wanted = [
             call
             for call in message.tool_calls or []

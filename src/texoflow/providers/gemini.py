@@ -21,9 +21,17 @@ from texoflow.providers._sdk import (
     provider_error,
     safe_client,
 )
-from texoflow.providers.base import ChatRequest, ChatResponse, Message, ToolCall, Usage
+from texoflow.providers.base import (
+    ChatRequest,
+    ChatResponse,
+    Message,
+    ProviderError,
+    ToolCall,
+    Usage,
+)
 
 SIGNATURE = "thought_signature"
+_NOT_BLOCKED = {"STOP", "MAX_TOKENS", "FINISH_REASON_UNSPECIFIED", "BLOCKED_REASON_UNSPECIFIED"}
 _IGNORES_TEMPERATURE = re.compile(r"gemini-(?:3\.[5-9]|[4-9]|\d\d|[a-z])")
 """Gemini 3.5 and later: a temperature has no effect, and Google says new models may refuse it."""
 DEFAULT_URL = DEFAULT_URLS["gemini"]
@@ -137,6 +145,19 @@ class GeminiProvider(OwnsClient):
             config["response_json_schema"] = request.output_schema
         return types.GenerateContentConfig(**config)
 
+    def _check_blocked(self, reason: Any, usage: Usage) -> None:
+        """Raise when Gemini gave a reason for its empty answer, other than being done."""
+        why = str(getattr(reason, "value", reason) or "STOP")
+        if why in _NOT_BLOCKED:
+            return
+        error = ProviderError(
+            f"{self.name} gave no answer ({why}).",
+            "Rephrase the task, or use a different model.",
+            retryable=why.startswith("MALFORMED"),  # the model's slip, not a decision
+        )
+        error.usage = usage
+        raise error
+
     async def complete(self, request: ChatRequest) -> ChatResponse:
         try:
             response = await self._client.aio.models.generate_content(
@@ -175,6 +196,9 @@ class GeminiProvider(OwnsClient):
             else Usage()
         )
         reason = candidates[0].finish_reason if candidates else None
+        if not texts and not calls:
+            feedback = response.prompt_feedback
+            self._check_blocked(reason or (feedback and feedback.block_reason), usage)
         return ChatResponse(
             text="".join(texts),
             tool_calls=tuple(calls),

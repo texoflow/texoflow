@@ -92,12 +92,6 @@ def _one_by_one(node: ast.stmt) -> list[ast.stmt]:
     return [node]
 
 
-def _alone(node: ast.stmt, text: str) -> str:
-    """The text of one of the statements that ``_one_by_one`` made."""
-    assert isinstance(node, ast.Assign)  # noqa: S101 - only those are taken apart
-    return f"{ast.unparse(node.targets[0])} = {ast.get_source_segment(text, node.value)}"
-
-
 def _import_lines(node: ast.Import | ast.ImportFrom) -> dict[str, str]:
     lines = {}
     for alias in node.names:
@@ -136,15 +130,17 @@ def read_module(name: str) -> Module:
                 and isinstance(after.value, ast.Constant)
             ):
                 last_line = after.end_lineno or last_line  # the text that explains it
-            # Two statements that were one line have no lines of their own to copy.
-            shared = any(
+            copied = "\n".join(lines[first - 1 : last_line])
+            shares_its_line = any(
                 other is not node and getattr(other, "lineno", 0) == node.lineno
                 for other in body[max(position - 1, 0) : position + 2]
             )
+            if shares_its_line and isinstance(node, ast.Assign):  # one of ``_one_by_one``
+                copied = f"{defined} = {ast.get_source_segment(text, node.value)}"
             module.definitions[defined] = Definition(
                 module=name,
                 position=position,
-                text=_alone(node, text) if shared else "\n".join(lines[first - 1 : last_line]),
+                text=copied,
                 needs=_names([node]),
                 needs_at_once=_at_once(node),
             )

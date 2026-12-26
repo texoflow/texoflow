@@ -71,8 +71,9 @@ def parse_inputs(
     values: dict[str, Any] = {}
     if input_file is not None:
         try:
-            loaded = json.loads(input_file.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            # Bytes, so that json tells UTF-8 and UTF-16 apart: Windows PowerShell writes both.
+            loaded = json.loads(input_file.read_bytes())
+        except (OSError, ValueError, RecursionError) as exc:
             raise TexoError(
                 f"Could not read inputs from '{input_file}': {exc}.",
                 'The file must hold one JSON object, like {"ticket": "..."}.',
@@ -95,14 +96,16 @@ def parse_inputs(
                 code="bad_input",
             )
         spec = fields.get(name)
-        if spec is None or spec.type in (None, "string"):
+        kind = "string" if spec is None else spec.kind
+        # An input that says nothing about its type takes the text as it is.
+        if spec is None or kind == "string" or (kind == "any" and spec.type is None):
             values[name] = raw
             continue
         try:
             values[name] = json.loads(raw)
         except json.JSONDecodeError:
             raise TexoError(
-                f"Input '{name}' has type {spec.type}, but '{raw[:40]}' is not valid JSON.",
+                f"Input '{name}' has type {kind}, but '{raw[:40]}' is not valid JSON.",
                 f"Write it as JSON, like -i {name}=10 or -i {name}='[1, 2]'.",
                 code="bad_input",
             ) from None

@@ -31,6 +31,8 @@ Repairs only.
 - Studio: when two files had the same `name:`, a run of the second one could not be approved or continued.
 - `texo doctor` with a file instead of a folder said "no API keys found" without reading it; it is refused now.
   With a folder of a project it reads that folder. It read the whole project before, up to its limit.
+- `texo run -i level=2` works for an input whose type follows from `enum`, `items` or `properties`; it was
+  refused as text before. `--input-file` reads files written by Windows PowerShell.
 
 ## [0.1.0] - 2026-12-26
 

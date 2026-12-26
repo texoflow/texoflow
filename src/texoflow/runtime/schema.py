@@ -27,6 +27,9 @@ def json_schema(spec: FieldSpec) -> dict[str, Any]:
         out["description"] = spec.description
     if spec.enum is not None:
         out["enum"] = list(spec.enum)
+        if kind == "any" and spec.type is None and len(spec.enum) > 1:
+            kinds = [FieldSpec(enum=[v]).kind if v is not None else "null" for v in spec.enum]
+            out["type"] = list(dict.fromkeys(kinds))
     if spec.items is not None:
         out["items"] = json_schema(spec.items)
     if spec.properties is not None:
@@ -69,7 +72,10 @@ def _check(value: Any, spec: FieldSpec, path: str, found: list[str]) -> None:
     if kind != "any" and not _TYPE_CHECKS[kind](value):
         found.append(f"{path} should be {kind}, got {_describe(value)}")
         return
-    if spec.enum is not None and value not in spec.enum:
+    # In Python True == 1, which an enum with both kinds of value would let through.
+    if spec.enum is not None and not any(
+        value == v and isinstance(value, bool) is isinstance(v, bool) for v in spec.enum
+    ):
         options = ", ".join(json.dumps(v) for v in spec.enum)
         shown = json.dumps(redact_value(value))[:60]  # redact first: a cut hides a key
         found.append(f"{path} should be one of {options}, got {shown}")

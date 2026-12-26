@@ -400,6 +400,19 @@ def test_a_router_counts_its_agents_input_labels(proj: Project) -> None:
     assert "agent 'reader' input 'mail'" in message
 
 
+def test_a_field_of_an_object_that_declares_none_keeps_its_labels(proj: Project) -> None:
+    mail = {"type": "object", "trust": "untrusted", "sensitivity": "private"}
+    direct = {"send": {**SEND, "input": {"text": "$inputs.mail.body.text"}}}
+    [message] = trifecta(check(proj, direct, inputs={"mail": mail}))
+    assert "input 'mail'" in message
+
+
+def test_the_headers_of_a_web_answer_are_not_trusted(proj: Project) -> None:
+    ask = {"type": "http", "url": "https://api.example.com/x"}
+    result = check(proj, {"ask": ask, "sum": {**LLM, "input": "$ask.headers.etag"}})
+    assert step(result, "sum").untrusted_input
+
+
 # ------------------------------------------------- 4: an id used again in a nested body
 
 

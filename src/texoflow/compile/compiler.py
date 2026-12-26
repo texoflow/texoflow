@@ -500,8 +500,12 @@ class _Compiler:
         for item in ast.walk(expr.tree):
             if not isinstance(item, ast.Compare) or len(item.ops) != 1:
                 continue
-            sides = [item.left, item.comparators[0]]
-            for ref_side, lit_side in (sides, sides[::-1]):
+            left, right = item.left, item.comparators[0]
+            pairs = [(left, right), (right, left)]
+            if isinstance(item.ops[0], ast.In | ast.NotIn):
+                # Only a list holds whole values: "bill" in $a.kind looks for a part of the text.
+                pairs = [(left, right)] if isinstance(right, ast.List | ast.Tuple) else []
+            for ref_side, lit_side in pairs:
                 spec = types.get(_ref_key(ref_side))
                 if spec is None or spec.enum is None:
                     continue
@@ -1127,6 +1131,7 @@ class _Compiler:
                 types=inner.types,
                 outer_types=inner.outer_types,
                 outer_all=inner.outer_all,
+                item=inner.item,
                 loop_input=inner.loop_input,
                 loop_types=inner.loop_types,
             )

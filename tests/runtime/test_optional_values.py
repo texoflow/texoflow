@@ -12,7 +12,7 @@ from tests.conftest import FlowFactory
 from texoflow import Agent, RunError
 from texoflow.project import Project
 from texoflow.providers import FakeProvider, tool_call
-from texoflow.runtime.schema import problems, with_defaults
+from texoflow.runtime.schema import json_schema, problems, with_defaults
 from texoflow.spec.fields import FieldSpec, object_of
 
 NESTED = object_of(
@@ -323,3 +323,23 @@ def test_an_agents_default_has_to_fit_its_own_schema(project_copy: Path) -> None
     agent = Agent(**body, project=Project.load(project_copy), provider=FakeProvider(["ok"]))
     with pytest.raises(RunError, match="A default in the input_schema of agent 'Asker'"):
         agent.run({})
+
+
+@pytest.mark.parametrize(
+    ("enum", "fits", "wrong"),
+    [
+        (["auto", 1, 2], ["auto", 1, 2], ["1", True, None]),
+        (["a", "b", None], ["a", None], ["c", 0]),
+        ([True, "maybe"], [True, "maybe"], [1, "yes"]),
+        ([1, 2.5], [1, 2.5], [True, "1"]),
+    ],
+)
+def test_an_enum_may_mix_kinds_of_values(enum: Any, fits: list[Any], wrong: list[Any]) -> None:
+    spec = FieldSpec(enum=enum)
+    assert [v for v in fits if problems(v, spec)] == []
+    assert [v for v in wrong if not problems(v, spec)] == []
+
+
+def test_a_model_is_told_every_kind_in_a_mixed_enum() -> None:
+    schema = json_schema(FieldSpec(enum=["auto", 1, None]))
+    assert schema == {"type": ["string", "integer", "null"], "enum": ["auto", 1, None]}

@@ -41,6 +41,9 @@ Repairs only.
   size during iteration", and two threads could both continue the same run.
 - `$ask.note` of an approval is empty when the person wrote no note. It ended the run before.
 - A `default:` of `.nan` or `.inf` on an input is reported as a mistake. It ended the program with a crash.
+- `texo lint` no longer refuses four things that work: a field of an object that declares none, such as
+  `$ask.headers.etag`; an `enum` that mixes texts, numbers or `null`; a part of an enum's value, as in
+  `"bill" in $sort.kind`; and `$item` in the `until` of a loop inside a `map`.
 
 ## [0.1.0] - 2026-12-26
 

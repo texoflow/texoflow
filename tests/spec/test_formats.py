@@ -363,6 +363,9 @@ def test_field_kind_inference() -> None:
     assert FieldSpec(enum=[1.5]).kind == "number"
     assert FieldSpec(enum=[True]).kind == "boolean"
     assert FieldSpec(enum=[None]).kind == "any"
+    assert FieldSpec(enum=[1, 2.5]).kind == "number"
+    assert FieldSpec(enum=["auto", 1]).kind == "any"  # not the type of the first alone
+    assert FieldSpec(enum=["a", None]).kind == "any"
     assert FieldSpec(items=FieldSpec(type="string")).kind == "array"
     assert FieldSpec(properties={}).kind == "object"
     assert FieldSpec().kind == "any"

@@ -49,10 +49,10 @@ class FieldSpec(SpecModel):
         if self.type is not None:
             return self.type
         if self.enum is not None:
-            # [1.0, 2.5] is saved as [1, 2.5]: one fraction makes them all numbers.
-            fraction = any(isinstance(v, float) for v in self.enum)
-            kind = _scalar_kind(self.enum[0])
-            return "number" if fraction and kind == "integer" else kind
+            kinds = {_scalar_kind(v) for v in self.enum}
+            if kinds == {"integer", "number"}:  # [1.0, 2.5] is saved as [1, 2.5]
+                return "number"
+            return kinds.pop() if len(kinds) == 1 else "any"
         if self.items is not None:
             return "array"
         if self.properties is not None:
@@ -74,11 +74,11 @@ class FieldSpec(SpecModel):
                     return None
                 current = current.items
                 continue
-            if kind != "object" or current.properties is None:
+            if kind != "object":
                 raise KeyError(part)
-            if part not in current.properties:
-                raise KeyError(part)
-            current = current.properties[part]
+            if current.properties is None:
+                return None  # it does not say which fields it has
+            current = current.properties[part]  # a KeyError when it has no such field
         return current
 
     def inside(self, part: str) -> FieldSpec | None:

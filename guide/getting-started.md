@@ -2,11 +2,19 @@
 
 ## Install
 
-You need Python 3.11 or newer.
+You need Python 3.11 or newer. Install into a virtual environment, a folder that keeps the packages of one
+project apart from the others:
 
 ```bash
+python -m venv .venv
+source .venv/bin/activate
 pip install "texoflow[studio,openai]"
 ```
+
+On Windows, the second line is `.venv\Scripts\activate`. Do that line again in each new terminal.
+
+If you only want the `texo` command, [uv](https://docs.astral.sh/uv/) can install it by itself:
+`uv tool install "texoflow[studio,openai]"`. Your own programs cannot import `texoflow` then.
 
 The part in brackets is optional. Take what you need:
 
@@ -24,7 +32,8 @@ texo init my-project --template support_triage
 cd my-project
 ```
 
-`texo init` never overwrites a file, so it is safe in a folder you already use. `texo templates` lists
+Now `workflows/support_triage.flow.yaml` holds the workflow, `agents/` its two agents and `texo.toml` the
+settings. `texo init` never overwrites a file, so it is safe in a folder you already use. `texo templates` lists
 the starters, and `texo init --wizard` picks one for you after three questions.
 
 ## Run it without a model
@@ -37,6 +46,18 @@ The answers come from a recording. The run stops at the approval step and asks y
 approves itself. When there is nobody to ask, for example in a script, it ends as `paused` with exit
 code 3.
 
+These need no model either:
+
+```bash
+texo lint
+texo test
+texo studio
+```
+
+`texo lint` looks for mistakes and security problems. `texo test` runs the workflow's
+[tests](workflows.md#tests). `texo studio` opens [the Studio](studio.md) in your browser, until you press
+Ctrl+C.
+
 ## Run it on your computer
 
 The project uses [Ollama](https://ollama.com) until you change it. Install it, then:
@@ -46,12 +67,21 @@ ollama pull llama3.2
 texo run support_triage -i ticket="The export button does nothing."
 ```
 
-If the run pauses and you were not asked, it prints the command that answers it.
+If the run pauses and you were not asked, it prints the command that answers it. If Ollama is not running,
+you see this:
+
+```text
+failed  support_triage  run 21e3c496bc06  $0.0000  6.7 s
+error: node 'classify': ollama could not be reached.
+  Fix: Check that the model server on this computer is running (for Ollama: start the Ollama app or run 'ollama serve') and that base_url in texo.toml matches it.
+```
+
+`node 'classify'` is the step named `classify`. In messages, in the files and in the output of `--json`, a
+step is called a node. For other messages, see [When something does not work](troubleshooting.md).
 
 ## Use a hosted model
 
-Three places have to agree. This example is for OpenAI; the other two work the same way. So far, OpenAI
-and Anthropic have been tested only against imitated servers, not yet with real models.
+Three places have to agree: the stored key, `texo.toml` and the workflow. This example is for OpenAI.
 
 1. Store the key. You type it at a hidden prompt, and it goes into your computer's keychain.
 
@@ -59,7 +89,8 @@ and Anthropic have been tested only against imitated servers, not yet with real 
    texo secrets set openai
    ```
 
-2. Tell `texo.toml` about the provider and the model:
+2. Tell `texo.toml` about the provider and the model. `texo init` has written the provider already, behind a
+   `#`. Change the `[models]` section that is there, because a section can appear only once.
 
    ```toml
    # texo.toml
@@ -72,18 +103,48 @@ and Anthropic have been tested only against imitated servers, not yet with real 
    smart = "openai:gpt-6-luna"
    ```
 
-3. Allow the secret in each workflow that uses the model:
+3. Allow the secret in each workflow that uses the model, at the end of the file:
 
    ```yaml
    permissions:
      secrets: [openai]
    ```
 
+For Anthropic, install `texoflow[anthropic]`, use the name `anthropic` in steps 1 and 3, and write this in
+step 2:
+
+```toml
+# texo.toml
+[providers.anthropic]
+kind = "anthropic"
+api_key = "secret:anthropic"
+
+[models]
+fast = "anthropic:claude-haiku-5-5"
+smart = "anthropic:claude-sonnet-5-6"
+```
+
+For Gemini, install `texoflow[gemini]`, use the name `gemini`, and write this:
+
+```toml
+# texo.toml
+[providers.gemini]
+kind = "gemini"
+api_key = "secret:gemini"
+
+[models]
+fast = "gemini:gemini-3.5-flash-lite"
+smart = "gemini:gemini-3.8-flash"
+```
+
+So far, OpenAI and Anthropic have been tested only against imitated servers, not yet with real models.
+
 `secret:openai` is the name of the key, not the key. A key typed into a workflow by mistake is refused.
 `texo doctor` checks all of this, and looks for keys left in the project's files.
 
 Workflows and agents use the names on the left, `fast` and `smart`. To change the model everywhere,
-change one line in `texo.toml`.
+change one line in `texo.toml`. A recording belongs to the model that gave the answers, so `texo test` fails
+until you [record again](workflows.md#tests).
 
 ### Other servers
 
@@ -117,8 +178,7 @@ max_cost_usd_per_run = 0.50
 max_cost_usd_per_day = 5.00
 ```
 
-`texo init` has written a `[models]` and a `[limits]` section already. Change those: a section can appear
-only once.
+`texo init` has written a `[limits]` section already. Change that one.
 
 The limit is checked before each model call, using a price table that comes with Texo Flow. A call that
 broke off may still be billed, so it counts with an estimate. A model the table does not know is counted at
@@ -136,3 +196,4 @@ output = 0.79
 - [Agents](agents.md)
 - [Workflows](workflows.md)
 - [The Studio](studio.md)
+- [When something does not work](troubleshooting.md)

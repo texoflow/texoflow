@@ -21,9 +21,12 @@ import typer.main
 
 from texoflow import Agent, Workflow, load
 from texoflow.cli import app
+from texoflow.cli.scaffold import project_toml
+from texoflow.errors import CompileError
 from texoflow.project import Project, ProjectConfig
-from texoflow.providers import FakeProvider
+from texoflow.providers import FakeProvider, tool_call
 from texoflow.providers.fake import Scripted
+from texoflow.providers.pricing import bundled
 from texoflow.spec import AgentSpec, FlowSpec, parse_yaml, validate
 from texoflow.spec.agent import AgentBody
 from texoflow.spec.common import Permissions
@@ -78,10 +81,10 @@ def settings(page: Path) -> ProjectConfig:
 
 @pytest.fixture
 def example(tmp_path: Path) -> Any:
-    """``example(page name)`` -> the page's files in a folder, and a loader for its workflows."""
+    """``example("guide/x.md")`` -> the page's files in a folder, and a loader for its workflows."""
 
     def build(name: str) -> Any:
-        page = ROOT / "guide" / name
+        page = ROOT / name
         (tmp_path / "texo.toml").write_text("[project]\n", encoding="utf-8")
         for path, text in (named(page, "yaml") | named(page, "python")).items():
             file = tmp_path / path
@@ -145,7 +148,9 @@ def test_files_are_valid(page: Path, tmp_path: Path) -> None:
         ProjectConfig.model_validate(tomllib.loads(text))
     for text in blocks(page, "yaml"):
         data: Any = parse_yaml(text)
-        if "version" not in data and "permissions" in data:
+        if "jobs" in data:  # for GitHub Actions: only by commit, as in this repository
+            assert all(re.search(r"@[0-9a-f]{40} # v\d", u) for u in re.findall("uses: .+", text))
+        elif "version" not in data and "permissions" in data:
             validate(Permissions, data["permissions"])
 
 
@@ -171,8 +176,16 @@ def test_python_uses_what_exists(page: Path) -> None:
                     assert {k.arg for k in node.keywords} <= known, ast.unparse(node)
 
 
+def test_the_workflow_in_the_readme_runs(example: Any) -> None:
+    flow = example("README.md")("reply", ["We will send new needles."])
+    paused = flow.run(message="My kit came without needles.")
+    assert paused.status == "paused"
+    done = flow.resume(paused.run_id, approved=True, seal=paused.pending[0].seal)
+    assert done.raise_for_status().outputs == {"reply": "We will send new needles."}
+
+
 def test_the_workflows_page_runs(example: Any) -> None:
-    flow = example("workflows.md")
+    flow = example("guide/workflows.md")
     feedback = flow("feedback", [{"kind": "complaint"}, "Sorry. The needles are on their way."])
     assert feedback.run(message="No needles").raise_for_status().outputs == {
         "kind": "complaint",
@@ -202,7 +215,7 @@ def test_the_workflows_page_runs(example: Any) -> None:
 def test_the_test_in_the_python_page_passes(
     example: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    example("workflows.md")
+    example("guide/workflows.md")
     (tmp_path / "texo.toml").write_text(
         '[providers.local]\nkind = "openai_compat"\nbase_url = "http://127.0.0.1:1/v1"\n'
         '[models]\nfast = "local:a"\nsmart = "local:b"\n',
@@ -221,20 +234,69 @@ def test_the_test_in_the_python_page_passes(
 
 def test_the_agents_page_fits_together(example: Any, tmp_path: Path) -> None:
     """Its agents, tools and settings make one project that loads, as the page says it does."""
-    example("agents.md")
-    page = ROOT / "guide" / "agents.md"
-    project = Project(root=tmp_path, config=settings(page))
-    path = tmp_path / "workflows" / "ask.flow.yaml"
-    path.parent.mkdir()
-    head = "version: 1\nname: ask\ninputs: {q: {type: string}}\nnodes:\n"
-    hosts = "permissions:\n  network: [api.search.example.com, api.weather.example.com]\n"
+    flow = example("guide/agents.md")
+    path = tmp_path / "workflows" / "all.flow.yaml"
     path.write_text(
-        f"{head}  a: {{type: agent, agent: lead, input: $inputs.q}}\n"
-        f"  b: {{type: tool, tool: forecast, input: {{city: Pune}}}}\n"
-        f"edges: [[a, b]]\n{hosts}  secrets: [weather]\n",
+        "version: 1\nname: all\ninputs: {q: {type: string}}\nnodes:\n"
+        "  a: {type: agent, agent: shopkeeper, input: $inputs.q}\n"
+        "  b: {type: tool, tool: forecast, input: {city: Pune}}\n"
+        "  c: {type: tool, tool: search, input: {query: wool}}\n"
+        "edges: [[a, b], [b, c]]\npermissions:\n  secrets: [weather]\n"
+        "  network: [api.search.example.com, api.weather.example.com]\n",
         encoding="utf-8",
     )
-    load(path, project=project, provider=FakeProvider())
+    flow("all", [])
+
+
+def test_the_first_tool_runs_as_shown(example: Any) -> None:
+    answer = {"answer": "Yes, 12 pairs.", "in_stock": True}
+    flow = example("guide/agents.md")(
+        "ask_shop", [tool_call("find_item", words="4 mm needles"), answer]
+    )
+    result = flow.run(question="Do you have 4 mm needles?").raise_for_status()
+    assert result.outputs == {"answer": "Yes, 12 pairs."}
+    asked = flow.runtime.providers.default.calls[-1].messages[-1].content
+    assert '"needles 4 mm"' in asked, "the model is told what the tool found"
+
+
+def test_the_models_named_have_a_price() -> None:
+    kinds = {"openai": "openai_compat", "anthropic": "anthropic", "gemini": "gemini"}
+    texts = [text for page in PAGES for text in blocks(page, "toml")]
+    named = re.findall(
+        r'= "(openai|anthropic|gemini):(.+)"', "\n".join([*texts, project_toml("x")])
+    )
+    assert {provider for provider, _ in named} == set(kinds)
+    for provider, model in named:
+        assert model in bundled()[kinds[provider]], model
+
+
+def test_the_way_out_of_the_dangerous_mix_loads(tmp_path: Path) -> None:
+    """The refused workflow gives the message on the page, and the one shown instead is accepted."""
+    page = ROOT / "guide" / "troubleshooting.md"
+    split = named(page, "yaml")["workflows/answer.flow.yaml"]
+    tool = {"function": "customers:x"}
+    tools = {
+        "find_customer": {**tool, "reads_private": True},
+        "send_email": {**tool, "outbound": True},
+    }
+    config = settings(page).model_dump() | {"tools": tools}
+    project = Project(root=tmp_path, config=ProjectConfig.model_validate(config))
+    (tmp_path / "agents").mkdir()
+    agent = "version: 1\nid: helper\nname: Helper\ndescription: d\ntask: t\nmodel: fast\ntools: "
+    helper = tmp_path / "agents" / "helper.agent.yaml"
+    file = tmp_path / "answer.flow.yaml"
+    file.write_text(split, encoding="utf-8")
+    helper.write_text(f"{agent}[find_customer]\n", encoding="utf-8")
+    load(file, project=project, provider=FakeProvider())
+
+    helper.write_text(f"{agent}[find_customer, send_email]\n", encoding="utf-8")
+    head = split[: split.index("  sender:")]
+    step = "nodes:\n  help: {type: agent, agent: helper, input: $inputs.ticket}\n"
+    file.write_text(head + step, encoding="utf-8")
+    fresh = Project(root=tmp_path, config=project.config)
+    with pytest.raises(CompileError) as refused:
+        load(file, project=fresh, provider=FakeProvider())
+    assert refused.value.message in page.read_text(encoding="utf-8")
 
 
 def test_the_reference_pages_are_up_to_date() -> None:

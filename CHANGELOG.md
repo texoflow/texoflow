@@ -11,6 +11,11 @@ will say so here.
 
 - `texo export` writes a workflow as an ordinary Python file that uses the OpenAI SDK and runs without Texo Flow. It
   first lists what such a file leaves out, such as run history and spending limits.
+- Guide: a page for [when something does not work](guide/troubleshooting.md), and checks in GitHub Actions.
+
+### Changed
+
+- The next steps that `texo init` prints begin with `cd`, name the inputs a workflow needs, and mention `texo studio`.
 
 ## [0.1.1] - 2026-12-28
 

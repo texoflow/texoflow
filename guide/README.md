@@ -11,5 +11,6 @@ To look something up:
 
 - [Command line reference](cli.md)
 - [File format reference](file-format.md)
+- [When something does not work](troubleshooting.md): messages, and what to do about them
 
 To change Texo Flow itself: [How it is built](architecture.md)

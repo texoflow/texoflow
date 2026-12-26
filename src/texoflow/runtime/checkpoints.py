@@ -2,9 +2,9 @@
 
 A row is written after every node, so a crashed or paused run resumes from the last finished
 node instead of starting over (and paying again). Values are stored as JSON text only; nothing
-is ever unpickled. Each call opens a short-lived connection, so concurrent runs (and other
-processes such as the Studio) can share the file safely; WAL mode keeps readers unblocked. A run
-also holds one idle connection (``held_open``), which makes those short ones fast.
+is ever unpickled. A run saves through one connection of its own (``held_open``); any other call
+opens a short-lived one. So concurrent runs (and other processes such as the Studio) can share the
+file safely; WAL mode keeps readers unblocked.
 """
 
 from __future__ import annotations
@@ -14,9 +14,11 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -65,6 +67,9 @@ CREATE TABLE IF NOT EXISTS nodes (
 );
 CREATE INDEX IF NOT EXISTS runs_by_time ON runs(started);
 """
+_SPEND_INDEX = "CREATE INDEX IF NOT EXISTS runs_by_spend ON runs(updated, run_id, cost_usd)"
+"""All that the daily limit asks for, twice before every model call. Without it, SQLite reads the
+inputs and outputs of every run ever saved to get there."""
 
 
 @dataclass
@@ -172,6 +177,21 @@ def check_run_id(run_id: str) -> str:
     return run_id
 
 
+@dataclass
+class _Held:
+    """The connection that one run keeps open and saves through."""
+
+    store: SqliteStore
+    conn: sqlite3.Connection
+    file: os.stat_result
+    thread: int = field(default_factory=threading.get_ident)
+    closed: bool = False
+
+
+_held: ContextVar[_Held | None] = ContextVar("texoflow_history", default=None)
+"""Of the run whose code is running now. Tools in threads see it too, but must not use it."""
+
+
 class SqliteStore:
     """Runs and node results in one SQLite file (created on first use)."""
 
@@ -182,12 +202,30 @@ class SqliteStore:
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         with self._explained():
+            held = self._own_connection()
+            if held is not None:
+                with held:  # one transaction, committed on success
+                    yield held
+                return
             if not self._ready or not self.path.exists():  # .texo/ may be deleted at any time
                 self._create()
             with closing(sqlite3.connect(self.path, timeout=LOCK_WAIT_S)) as conn:
                 conn.execute("PRAGMA foreign_keys = ON")
-                with conn:  # one transaction, committed on success
+                with conn:
                     yield conn
+
+    def _own_connection(self) -> sqlite3.Connection | None:
+        """The connection of the run that is saving, if its file is still the one at ``path``."""
+        held = _held.get()
+        if held is None or held.closed or held.store is not self:
+            return None
+        if held.thread != threading.get_ident():
+            return None
+        try:
+            same = os.path.samestat(held.file, self.path.stat())
+        except OSError:  # deleted, or not to be reached: the usual way says what is wrong
+            return None
+        return held.conn if same else None
 
     @contextmanager
     def _explained(self) -> Iterator[None]:
@@ -205,7 +243,7 @@ class SqliteStore:
 
     @contextmanager
     def held_open(self) -> Iterator[None]:
-        """Hold one idle connection, so that saving a step does not wait for the disk each time.
+        """Keep one connection for a run, so that saving a step does not open the file each time.
 
         Whenever the last connection closes, SQLite copies its log into the main file and deletes
         the log. Without this, that is after every save: up to half a second on a slow disk, and
@@ -218,9 +256,18 @@ class SqliteStore:
             conn = sqlite3.connect(self.path, timeout=LOCK_WAIT_S, check_same_thread=False)
         with closing(conn):
             with self._explained():
+                conn.execute("PRAGMA foreign_keys = ON")
                 # SQLite opens the log at the first read. Reading to the end leaves no transaction.
                 conn.execute("SELECT 1 FROM runs LIMIT 1").fetchall()
-            yield
+                held = _Held(self, conn, self.path.stat())
+            before = _held.get()
+            _held.set(held)
+            try:
+                yield
+            finally:
+                held.closed = True
+                if _held.get() is held:  # not so for a dropped run that Python cleans up later
+                    _held.set(before)
 
     def _create(self) -> None:
         folder = self.path.parent
@@ -251,6 +298,9 @@ class SqliteStore:
                 with closing(sqlite3.connect(self.path, timeout=LOCK_WAIT_S)) as conn:
                     conn.execute("PRAGMA journal_mode = WAL")
                     conn.executescript(_SCHEMA)
+                    # Only for speed: a history that cannot be changed right now works without it.
+                    with contextlib.suppress(sqlite3.OperationalError):
+                        conn.execute(_SPEND_INDEX)
                 break
             except sqlite3.OperationalError as exc:
                 # SQLite does not wait for its lock while it changes the journal mode, so another

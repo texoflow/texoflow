@@ -29,6 +29,8 @@ Repairs only.
 - Studio: a run that waited for an approval in an older version of the workflow came back at every reload, in
   front of newer runs, though no answer could continue it. It now shows only while nothing has run since.
 - Studio: when two files had the same `name:`, a run of the second one could not be approved or continued.
+- `texo doctor` with a file instead of a folder said "no API keys found" without reading it; it is refused now.
+  With a folder of a project it reads that folder. It read the whole project before, up to its limit.
 
 ## [0.1.0] - 2026-12-26
 

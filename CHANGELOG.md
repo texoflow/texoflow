@@ -44,6 +44,8 @@ Repairs only.
 - `texo lint` no longer refuses four things that work: a field of an object that declares none, such as
   `$ask.headers.etag`; an `enum` that mixes texts, numbers or `null`; a part of an enum's value, as in
   `"bill" in $sort.kind`; and `$item` in the `until` of a loop inside a `map`.
+- Playing back a recording costs nothing. It was charged like a real call and used up the limit for the day. And
+  `record=` also records providers given by name, with `providers={...}`.
 
 ## [0.1.0] - 2026-12-26
 

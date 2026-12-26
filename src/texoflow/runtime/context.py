@@ -241,9 +241,7 @@ class Providers:
 
         Zero for the providers that cost nothing: fakes, replays and servers on this computer.
         """
-        while isinstance(provider, Recorder):
-            provider = provider.provider
-        if isinstance(provider, FakeProvider | Replayer):
+        if isinstance(_answering(provider), FakeProvider | Replayer):
             return 0.0
         unset = LONGEST_OUTPUT_TOKENS if longest else EXPECTED_OUTPUT_TOKENS
         return self._price(ref).cost(_expected_usage(request, answer, unset))
@@ -274,7 +272,7 @@ class Providers:
 
     def get(self, ref: ModelRef) -> Provider:
         if ref.provider in self.named:
-            return self.named[ref.provider]
+            return self._recorded(self.named[ref.provider])
         if self.default is not None:
             return self._recorded(self.default)
         session = self._session()
@@ -403,6 +401,13 @@ def _warn_no_usage(provider: str, model: str) -> None:
         provider,
         model,
     )
+
+
+def _answering(provider: Provider) -> Provider:
+    """Who answers in the end: the provider behind the recorders around it."""
+    while isinstance(provider, Recorder):
+        provider = provider.provider
+    return provider
 
 
 async def _close(provider: Provider) -> None:
@@ -805,6 +810,8 @@ class RunContext:
         node: str | None,
     ) -> float:
         """What an answered call cost; an estimate if the answer does not say."""
+        if isinstance(_answering(provider), Replayer):
+            return 0.0  # paid when it was recorded
         providers = self.runtime.providers
         # Some gateways send null, no usage at all (which arrives here as zero tokens), or numbers
         # that cannot be right. A wrong count must not make a call free.

@@ -37,6 +37,8 @@ Repairs only.
   test <workflow>` also finds test files that name the workflow in `flow:`.
 - `texo init` says so when a file is in the way of a folder. A template no longer breaks a `texo.toml` with
   `tools = {}` in it, and adds its tools to one saved by Windows PowerShell.
+- `texo lint` lists and counts a mistake in an agent once, not once for every workflow. `texo agents new con`
+  says that Windows keeps this name for a device.
 
 ## [0.1.0] - 2026-12-26
 

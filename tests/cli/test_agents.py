@@ -42,6 +42,15 @@ def test_new_rejects_a_bad_id(texo: Texo, workdir: Path) -> None:
     assert not any((workdir / "agents").iterdir())
 
 
+def test_new_rejects_a_name_windows_keeps(texo: Texo, workdir: Path) -> None:
+    texo("init", "--bare")
+    result = texo("agents", "new", "con")
+    assert result.exit_code == 1
+    assert "Windows keeps the name 'con' for a device" in result.stderr
+    assert "link" not in result.stderr
+    assert not any((workdir / "agents").iterdir())
+
+
 def test_list_when_there_are_none(texo: Texo, workdir: Path) -> None:
     texo("init", "--bare")
     assert "No agents yet" in texo("agents", "list").stdout

@@ -22,6 +22,7 @@ from texoflow.project import Project
 from texoflow.spec.yamlio import AGENT_SUFFIX, FLOW_SUFFIX
 
 if TYPE_CHECKING:
+    from texoflow.errors import Diagnostic
     from texoflow.providers.base import ChatRequest, ChatResponse
     from texoflow.runtime.context import ApprovalRequest
     from texoflow.spec.fields import FieldSpec
@@ -403,22 +404,22 @@ def lint(names: Sequence[str]) -> int:
 
     project = find_project()
     paths = [resolve_flow(n, project) for n in names] if names else flow_files(project)
-    errors = warnings = 0
+    # By their text, file included: every workflow reports the mistakes of the agents they share.
+    found: dict[str, Diagnostic] = {}
     try:
         project.agents()
     except SpecError as exc:
-        for d in exc.diagnostics:
-            out.diagnostic(d)
-        errors += len(exc.diagnostics)
+        found.update((d.render(), d) for d in exc.diagnostics)
     for path in paths:
         try:
             diagnostics = compile_document(load_flow(path), project).diagnostics
         except SpecError as exc:
             diagnostics = exc.diagnostics
-        for d in diagnostics:
-            out.diagnostic(d)
-        errors += sum(d.severity == "error" for d in diagnostics)
-        warnings += sum(d.severity == "warning" for d in diagnostics)
+        found.update((d.render(), d) for d in diagnostics)
+    for d in found.values():
+        out.diagnostic(d)
+    errors = sum(d.severity == "error" for d in found.values())
+    warnings = sum(d.severity == "warning" for d in found.values())
     summary = ", ".join(
         [plural(len(paths), "workflow"), plural(errors, "error"), plural(warnings, "warning")]
     )
@@ -641,11 +642,17 @@ def agents_new(agent_id: str, *, description: str, task: str, model: str) -> int
             f"{exc}.", "Use a name like reviewer or billing_agent.", code="bad_id"
         ) from None
     path = project.root / "agents" / f"{agent_id}{AGENT_SUFFIX}"
-    if project.resolve_path(f"agents/{path.name}") is None or path.is_symlink():
+    if project.resolve_path("agents") is None or path.is_symlink():
         raise TexoError(
             "agents/ links to a folder outside the project, so nothing was written.",
             "Replace the link with a normal folder.",
             code="path_outside",
+        )
+    if project.resolve_path(f"agents/{path.name}") is None:
+        raise TexoError(
+            f"Windows keeps the name '{agent_id}' for a device, so no file can have it.",
+            f"Use another id, like {agent_id}_agent.",
+            code="bad_id",
         )
     if path.exists():
         raise TexoError(

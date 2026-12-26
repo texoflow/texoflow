@@ -79,13 +79,23 @@ def template(name: str) -> Template:
     return known[name]
 
 
+def _flow(name: str) -> FlowSpec:
+    info = template(name)
+    file = _root().joinpath(info.name, "workflows", f"{info.flow}.flow.yaml")
+    return validate(FlowSpec, parse_yaml(file.read_text(encoding="utf-8")))
+
+
+def needed_inputs(name: str) -> list[str]:
+    """The inputs a template's workflow does not run without."""
+    inputs = _flow(name).inputs
+    return [key for key, spec in inputs.items() if spec.required and spec.default is None]
+
+
 @cache  # bundled files do not change while the program runs
 def drawing(name: str) -> dict[str, Any]:
     """A template's steps, edges and agent colours: the Studio draws it before it is added."""
-    info = template(name)
-    source = _root().joinpath(info.name)
-    text = source.joinpath("workflows", f"{info.flow}.flow.yaml").read_text(encoding="utf-8")
-    flow = model_data(validate(FlowSpec, parse_yaml(text)))
+    source = _root().joinpath(template(name).name)
+    flow = model_data(_flow(name))
     agents = [
         validate(AgentSpec, parse_yaml(item.read_text(encoding="utf-8")))
         for relative, item in _files(source)
@@ -232,6 +242,7 @@ __all__ = [
     "Written",
     "add_template",
     "init_project",
+    "needed_inputs",
     "project_toml",
     "template",
     "templates",

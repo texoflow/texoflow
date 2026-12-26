@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -61,6 +63,27 @@ def test_init_into_a_new_folder_with_a_template(texo: Texo, workdir: Path) -> No
     root = workdir / "support"
     assert (root / "agents" / "billing_agent.agent.yaml").is_file()
     assert 'name = "support"' in (root / "texo.toml").read_text(encoding="utf-8")
+
+
+def next_steps(printed: str) -> list[str]:
+    lines = printed.partition("Next:\n")[2].splitlines()
+    return [re.split(r"\s{3,}", line.strip())[0] for line in lines]
+
+
+def test_the_next_steps_start_in_the_new_folder(texo: Texo) -> None:
+    steps = next_steps(texo("init", "my shop", "--bare").stdout)
+    assert steps == ['cd "my shop"', "texo run --demo", "texo lint", "texo studio"]
+    assert next_steps(texo("init", "--bare").stdout)[0] == "texo run --demo", "already there"
+
+
+@pytest.mark.parametrize("name", sorted(templates()))
+def test_the_next_steps_give_the_inputs_a_run_needs(name: str, texo: Texo, workdir: Path) -> None:
+    """Copied as they are, the commands get as far as asking the model."""
+    steps = next_steps(texo("init", "-t", name).stdout)
+    (command,) = [s for s in steps if s.startswith("texo run ") and "--demo" not in s]
+    (workdir / "empty.json").write_text('{"version": 1, "responses": {}}', encoding="utf-8")
+    result = texo(*shlex.split(command)[1:], "--replay", "empty.json")
+    assert "No recorded response" in result.stderr, result.stderr
 
 
 def test_init_with_an_unknown_template_writes_nothing(texo: Texo, workdir: Path) -> None:

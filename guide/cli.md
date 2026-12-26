@@ -75,6 +75,18 @@ texo lint [flows...]
 | --- | --- |
 | `flows` | Workflows to check (default: all). |
 
+## texo schema
+
+Print the JSON Schema of a kind of file, for editors and coding agents.
+
+```
+texo schema [kind]
+```
+
+| | |
+| --- | --- |
+| `kind` | The kind of file: flow, agent, test or project. |
+
 ## texo test
 
 Run workflows/<flow>.test.yaml cases on recorded model answers.

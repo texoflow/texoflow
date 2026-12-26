@@ -11,6 +11,8 @@ will say so here.
 
 - `texo export` writes a workflow as an ordinary Python file that uses the OpenAI SDK and runs without Texo Flow. It
   first lists what such a file leaves out, such as run history and spending limits.
+- `texo schema` prints the JSON Schema of workflows, agents, tests or `texo.toml`, so that editors can complete fields
+  and mark mistakes. The guide shows how to use it in VS Code.
 
 ## [0.1.1] - 2026-12-28
 

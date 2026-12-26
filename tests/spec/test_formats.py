@@ -430,13 +430,13 @@ def test_whether_a_value_fits_its_field(value: object, spec: FieldSpec, ok: bool
 # ------------------------------------------------------------- JSON Schema
 
 
-@pytest.mark.parametrize("kind", ["flow", "agent", "layout"])
+@pytest.mark.parametrize("kind", ["flow", "agent", "test", "project", "layout"])
 def test_json_schema_exports(kind: str) -> None:
     import json
 
     schema = json_schema(kind)  # type: ignore[arg-type]
     assert schema["$schema"].endswith("2020-12/schema")
-    assert schema["title"] == f"Texo Flow {kind} file, version 1"
+    assert schema["title"].startswith(f"Texo Flow {kind} file")
     json.dumps(schema)  # serialisable
 
 

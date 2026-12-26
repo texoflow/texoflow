@@ -260,3 +260,27 @@ texo test
 
 A recording holds the model's answers in full, so read it before you commit it. When a prompt changes,
 record again: a test never quietly uses an old answer.
+
+## Help in your editor
+
+`texo schema` prints the rules of the file format as a JSON Schema. With it, an editor completes field names
+and marks mistakes while you type, and a coding agent knows what it may write. Save it in your project:
+
+```bash
+texo schema flow > flow.schema.json
+```
+
+In VS Code, install the YAML extension by Red Hat, and make this the first line of each workflow. The path
+starts at the workflow's folder:
+
+```yaml
+# yaml-language-server: $schema=../flow.schema.json
+version: 1
+name: feedback
+```
+
+`texo schema agent` and `texo schema test` are for agents and tests, `texo schema project` is for
+`texo.toml`. Print the file again after you update Texo Flow. Windows PowerShell 5.1 writes `>` in a form
+that many programs cannot read. Use `texo schema flow | Set-Content -Encoding ascii flow.schema.json` there.
+
+A schema knows the form of a file only. `texo lint` also checks whether the steps fit together.

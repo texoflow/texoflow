@@ -24,6 +24,7 @@ from texoflow.spec.yamlio import AGENT_SUFFIX, FLOW_SUFFIX
 if TYPE_CHECKING:
     from texoflow.runtime.context import ApprovalRequest
     from texoflow.spec.fields import FieldSpec
+    from texoflow.spec.schema import SchemaKind
     from texoflow.workflow import RunResult
 
 EXIT_OK, EXIT_PROBLEMS, EXIT_PAUSED = 0, 1, 3
@@ -425,6 +426,24 @@ def lint(names: Sequence[str]) -> int:
     return EXIT_OK
 
 
+# ---------------------------------------------------------------------- schema
+
+
+def schema(kind: str) -> int:
+    from texoflow.spec.schema import json_schema  # noqa: PLC0415
+
+    kinds: tuple[SchemaKind, ...] = ("flow", "agent", "test", "project")
+    found = next((k for k in kinds if k == kind), None)
+    if found is None:
+        raise TexoError(
+            f"There is no schema for '{kind}'.",
+            "Use flow, agent, test, or project (which is texo.toml).",
+            code="no_schema",
+        )
+    _print_json(json_schema(found))
+    return EXIT_OK
+
+
 # ---------------------------------------------------------------------- test
 
 
@@ -654,6 +673,7 @@ __all__ = [
     "parse_inputs",
     "resolve_flow",
     "run",
+    "schema",
     "studio",
     "test",
 ]

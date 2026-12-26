@@ -210,6 +210,16 @@ def lint(
     _call(commands.lint, flows or [])
 
 
+@app.command()
+def schema(
+    kind: str = typer.Argument("flow", help="The kind of file: flow, agent, test or project."),
+) -> None:
+    """Print the JSON Schema of a kind of file, for editors and coding agents."""
+    from texoflow.cli import commands  # noqa: PLC0415
+
+    _call(commands.schema, kind)
+
+
 @app.command(name="test")
 def run_tests(
     flows: list[str] = typer.Argument(None, help="Workflows to test (default: all)."),

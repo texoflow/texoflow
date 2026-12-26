@@ -141,6 +141,32 @@ def test_short_values_are_not_masked() -> None:
     assert redact.redact("code 1234") == "code 1234"
 
 
+def test_the_shortest_value_that_is_masked() -> None:
+    redact.remember("code", "12345678")
+    assert redact.redact("12345678") == "[secret:code]"
+    assert redact.redact_value({"12345678": ["12345678", "1234567"]}) == {
+        "[secret:code]": ["[secret:code]", "1234567"]
+    }
+
+
+def test_a_secret_inside_a_longer_one() -> None:
+    redact.remember("short", "abcd1234")
+    redact.remember("long", "abcd1234-and-more")
+    assert redact.redact_value(["abcd1234-and-more", "abcd1234"]) == [
+        "[secret:long]",
+        "[secret:short]",
+    ]
+
+
+def test_a_large_value_looks_up_the_secrets_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    redact.remember("k", KEY)
+    looked_up = []
+    known = redact._longest_first
+    monkeypatch.setattr(redact, "_longest_first", lambda: looked_up.append(1) or known())
+    assert redact.redact_value([{"text": KEY}] * 100) == [{"text": "[secret:k]"}] * 100
+    assert len(looked_up) == 1
+
+
 def test_redact_value_walks_nested_data() -> None:
     redact.remember("k", KEY)
     data = {"a": [KEY, {"b": f"x{KEY}y"}], KEY: (1, KEY)}

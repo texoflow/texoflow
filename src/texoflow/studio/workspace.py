@@ -20,6 +20,7 @@ from texoflow.cli.scaffold import Written, add_template
 from texoflow.compile import compile_document, compile_flow
 from texoflow.compile.score import determinism
 from texoflow.errors import Diagnostic, SpecError, TexoError
+from texoflow.export.targets import TARGETS
 from texoflow.project import Project
 from texoflow.spec.agent import AgentBody, AgentSpec
 from texoflow.spec.common import check_identifier
@@ -84,7 +85,11 @@ class Workspace:
 
     def overview(self) -> dict[str, Any]:
         """The project's name, models, tools and limits. Never a secret, nor its name."""
-        base: dict[str, Any] = {"version": __version__, "folder": self.root.name}
+        base: dict[str, Any] = {
+            "version": __version__,
+            "folder": self.root.name,
+            "export_targets": [{"name": t.name, "title": t.title} for t in TARGETS.values()],
+        }
         try:
             config = self.project().config
         except SpecError as exc:
@@ -210,7 +215,7 @@ class Workspace:
 
     def _layout_path(self, flow: Path) -> Path:
         path = flow.with_name(flow.name.removesuffix(FLOW_SUFFIX) + LAYOUT_SUFFIX)
-        self._inside(path)
+        self.check_inside(path)
         return path
 
     # -------------------------------------------------------------- agents
@@ -290,7 +295,7 @@ class Workspace:
             )
         return files[name]
 
-    def _inside(self, path: Path) -> None:
+    def check_inside(self, path: Path) -> None:
         if not path.resolve().is_relative_to(self.root):
             raise TexoError(
                 f"{path.name} links to a file outside the project.",

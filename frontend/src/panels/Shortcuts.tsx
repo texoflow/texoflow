@@ -43,7 +43,7 @@ const GROUPS: { title: string; keys: [string[], string][] }[] = [
 /** The keyboard shortcuts. A native dialog: it keeps the focus, and Escape closes it. */
 export function Shortcuts({ ref }: { ref: Ref<HTMLDialogElement> }) {
   return (
-    <dialog className="shortcuts" aria-labelledby="shortcuts-title" ref={ref}>
+    <dialog className="modal shortcuts" aria-labelledby="shortcuts-title" ref={ref}>
       <div className="panel-head">
         <h2 id="shortcuts-title">Keyboard shortcuts</h2>
         <form method="dialog">

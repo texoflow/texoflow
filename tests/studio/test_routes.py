@@ -19,6 +19,8 @@ EXPECTED = {
     "PUT /api/flows/{name}/layout",
     "POST /api/check/flow",
     "GET /api/flows/{name}/runs",
+    "GET /api/flows/{name}/export/{target}",
+    "POST /api/flows/{name}/export/{target}",
     "GET /api/agents",
     "GET /api/agents/{name}",
     "PUT /api/agents/{name}",

@@ -65,6 +65,7 @@ import {
 } from "../panels/Inspector";
 import { Library, type LibraryEditing, type Tab } from "../panels/Library";
 import { idFrom } from "../panels/AgentPanel";
+import { Export } from "../panels/Export";
 import { Outline } from "../panels/Outline";
 import { RunDrawer } from "../panels/RunDrawer";
 import { Shortcuts } from "../panels/Shortcuts";
@@ -109,6 +110,8 @@ export function Editor() {
   const [creating, setCreating] = useState(false);
   /** The wizard that recommends a template is open. */
   const [choosing, setChoosing] = useState(false);
+  /** The export of the open workflow is on screen. */
+  const [exporting, setExporting] = useState(false);
   /** A workflow asked for while this one has unsaved changes. */
   const [switching, setSwitching] = useState<string | null>(null);
   /** What the last change on the canvas did, for everyone (a live region). */
@@ -670,6 +673,9 @@ export function Editor() {
           quiet={drawer || run.run?.status === "paused"}
           empty={Object.values(spec?.nodes ?? {}).every((node) => node.type === "input")}
           onRun={pressRun}
+          onExport={() => {
+            setExporting(true);
+          }}
           dirty={draft.dirty}
           saving={draft.saving}
           creating={creating || choosing}
@@ -683,6 +689,20 @@ export function Editor() {
           }}
         />
         <Shortcuts ref={shortcuts} />
+        {exporting && state && name !== null && (
+          <Export
+            flow={name}
+            project={state.project}
+            titleOfStep={(path) => {
+              const node = spec && stepAt(spec, path);
+              return node ? titleOf(leaf(path), node, agents) : readable(leaf(path));
+            }}
+            onStep={openStep}
+            onClose={() => {
+              setExporting(false);
+            }}
+          />
+        )}
         <main className="bench" ref={bench}>
           {library && state && (
             <Library

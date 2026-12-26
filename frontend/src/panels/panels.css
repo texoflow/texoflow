@@ -709,9 +709,8 @@ button.entry:hover .chip,
   }
 }
 
-/* ------------------------------------------------------- keyboard shortcuts */
-.shortcuts {
-  width: min(560px, calc(100vw - var(--space-6)));
+/* ----------------------------------------------------------------- dialogs */
+.modal {
   max-height: calc(100vh - var(--space-7));
   margin: auto;
   padding: 0;
@@ -721,8 +720,13 @@ button.entry:hover .chip,
   color: var(--ink);
 }
 
-.shortcuts::backdrop {
+.modal::backdrop {
   background: var(--shade);
+}
+
+/* ------------------------------------------------------- keyboard shortcuts */
+.shortcuts {
+  width: min(560px, calc(100vw - var(--space-6)));
 }
 
 .shortcuts-body {
@@ -765,6 +769,143 @@ kbd {
   font-family: var(--font-mono);
   font-size: var(--text-12);
   white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------ export */
+.export {
+  width: min(1040px, calc(100vw - var(--space-6)));
+}
+
+/* The code scrolls, and what is left out beside it; the buttons stay in reach. */
+.export[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow: hidden;
+}
+
+.export h3 {
+  font-size: var(--text-14);
+}
+
+.export-body {
+  display: grid;
+  grid-template-columns: minmax(260px, 2fr) minmax(0, 3fr);
+  height: 560px;
+  max-height: 100%;
+}
+
+.export-about,
+.export-done {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-4);
+  overflow-y: auto;
+}
+
+.export-about > .problems,
+.export-done > .stack {
+  width: 100%;
+}
+
+/* Nothing to show beside it: the reasons, or a file that is still being made. */
+.export-alone {
+  grid-template-columns: minmax(0, 1fr);
+  height: auto;
+  min-height: 160px;
+}
+
+.export-losses {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.export-losses > li {
+  display: grid;
+}
+
+.export-loss {
+  font-weight: var(--weight-medium);
+}
+
+.export-code {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-4) var(--space-4) var(--space-4) 0;
+}
+
+.export-code > .value {
+  max-height: none;
+  overflow-wrap: normal;
+  white-space: pre;
+}
+
+/* Code shows the characters that are in the file: >= stays two of them. */
+.export .value {
+  font-variant-ligatures: none;
+}
+
+.export-code-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.export-copy {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.export-done h3 {
+  font-size: var(--text-20);
+}
+
+.export-done h3 .mono {
+  font-size: inherit;
+}
+
+.export-keys {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.export-foot {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.export-foot > .actions {
+  justify-content: flex-end;
+}
+
+@media (max-width: 899px) {
+  .export-body {
+    display: block;
+    height: auto;
+    overflow-y: auto;
+  }
+
+  .export-about {
+    overflow-y: visible;
+  }
+
+  .export-code {
+    padding: 0 var(--space-4) var(--space-4);
+  }
+
+  .export-code > .value {
+    max-height: 320px;
+  }
 }
 
 /* "Try it" is a section of the agent's details, so it never outranks the panel title. */

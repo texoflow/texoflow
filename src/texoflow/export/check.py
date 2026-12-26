@@ -135,7 +135,7 @@ def _wrong_providers(workflow: Workflow, target: Target) -> list[Diagnostic]:
     )
     fitting = target_for(kinds)
     fix = (
-        f"Export it for the {fitting.title} (--to {fitting.name})."
+        f"Export it for the {fitting.title} instead (in a terminal: --to {fitting.name})."
         if kinds == {fitting.kind}
         else f'Let these steps use a model of a provider with kind = "{target.kind}" in texo.toml.'
     )

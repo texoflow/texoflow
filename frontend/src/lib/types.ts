@@ -163,7 +163,32 @@ export interface Project {
   version: string;
   models: { alias: string; target: string }[];
   tools: { name: string; description: string }[];
+  /** The SDKs a workflow can be exported for. */
+  export_targets: { name: string; title: string }[];
   diagnostics: Diagnostic[];
+}
+
+/** A workflow as a Python file, before it is written. */
+export interface ExportedFile {
+  path: string;
+  text: string;
+  /** Identifies the text: only the version that was shown is written. */
+  revision: string;
+  /** What Texo Flow does for a run and the file does not. */
+  losses: { code: string; title: string; detail: string }[];
+  commands: string[];
+  /** The environment variables it reads keys from. */
+  environment: { name: string; purpose: string }[];
+  /** An earlier export is there, and would be replaced. */
+  replaces: boolean;
+}
+
+export interface ExportPreview {
+  /** The SDK it is for. Null when the workflow cannot be read. */
+  target: string | null;
+  /** Null when this workflow cannot be exported; the problems say why. */
+  file: ExportedFile | null;
+  problems: Diagnostic[];
 }
 
 /** One answer from "Try it". */

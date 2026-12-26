@@ -24,6 +24,8 @@ Repairs only.
   one now stays open until you choose another.
 - Studio: a text such as `3 ideas for a title`, `[draft] A title` or `"42"` as the input of a step counted as
   broken JSON. Opening the step was enough to block Run and Save. It stays the text it is.
+- Studio: an input without a type that starts with a text, such as `greeting: {default: hello}`, was filled in
+  without its quotes, so Run was refused.
 
 ## [0.1.0] - 2026-12-26
 

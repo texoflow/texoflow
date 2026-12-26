@@ -160,6 +160,22 @@ def test_a_failed_run_goes_on(open_studio: Open, studio_root: Path) -> None:
     expect(page.get_by_role("button", name="Continue")).to_have_count(0)
 
 
+def test_a_text_that_is_there_already_can_be_sent(open_studio: Open, studio_root: Path) -> None:
+    (studio_root / "workflows" / "greet.flow.yaml").write_text(
+        "version: 1\nname: greet\ninputs: {greeting: {default: hello}}\n"
+        "nodes: {say: {type: transform, input: $inputs.greeting, template: hi}}\n",
+        "utf-8",
+    )
+    page = open_studio(studio_root, path="/?flow=greet")
+    page.get_by_role("button", name="Show run details").click()
+    # An input without a type takes any JSON value, so its text is written as JSON too.
+    expect(page.get_by_label("Greeting")).to_have_value('"hello"')
+    page.get_by_role("region", name="Inputs").get_by_role("button", name="Run").click()
+    expect(page.get_by_text("Run finished", exact=True)).to_be_visible()
+    sent = SqliteStore(studio_root / ".texo" / "runs.sqlite").recent()[0].inputs
+    assert sent == {"greeting": "hello"}
+
+
 NUMBERS = """version: 1
 name: numbers
 inputs:

@@ -46,6 +46,8 @@ Repairs only.
   `"bill" in $sort.kind`; and `$item` in the `until` of a loop inside a `map`.
 - Playing back a recording costs nothing. It was charged like a real call and used up the limit for the day. And
   `record=` also records providers given by name, with `providers={...}`.
+- File permissions may start with `./`, and `.` is the whole project folder, like `**`. They were accepted and then
+  allowed nothing. Keys, run history and code stay closed as before.
 
 ## [0.1.0] - 2026-12-26
 

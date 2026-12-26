@@ -127,6 +127,34 @@ def test_file_patterns() -> None:
     assert not path_matches("other/a.md", ["data/**"])
 
 
+@pytest.mark.parametrize("pattern", ["./data", "./data/", ".\\data", "././data", "./data/**"])
+def test_a_pattern_may_start_at_the_project_folder(pattern: str) -> None:
+    grant = Grant.of(perms(files={"read": [pattern]}))
+    assert grant.allows_file("data/sub/a.md", "read")
+    assert not grant.allows_file("database/a.md", "read")
+    assert not grant.allows_file("a.md", "read")
+    assert not grant.allows_file("data/a.md", "write")
+
+
+def test_wildcards_after_the_project_folder_mean_the_same() -> None:
+    assert path_matches("a.md", ["./*.md"])
+    assert not path_matches("data/a.md", ["./*.md"])
+
+
+@pytest.mark.parametrize("pattern", [".", "./"])
+def test_the_project_folder_itself_is_all_that_is_ever_allowed(
+    make_flow: FlowFactory, builtins: Path, pattern: str
+) -> None:
+    """The same as ``**``: run history and keys stay closed."""
+    result = read_folder(make_flow, "data", f"['{pattern}']")
+    assert "hello notes" in str(result.raise_for_status().nodes["call"].output)
+    (builtins / ".texo" / "mine.md").write_text("earlier runs", encoding="utf-8")
+    closed = tool_flow("read_file", "{path: .texo/mine.md}", f"  files: {{read: ['{pattern}']}}")
+    blocked = make_flow(closed).run()
+    assert blocked.status == "failed"
+    assert "is never available to flows" in (blocked.error or "")
+
+
 def test_write_permission_implies_read() -> None:
     grant = Grant.of(perms(files={"write": ["out"]}))
     assert grant.allows_file("out/a.md", "read")

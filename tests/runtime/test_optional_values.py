@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,7 @@ import pytest
 from tests.conftest import FlowFactory
 from texoflow import Agent, RunError
 from texoflow.project import Project
-from texoflow.providers import FakeProvider
+from texoflow.providers import FakeProvider, tool_call
 from texoflow.runtime.schema import problems, with_defaults
 from texoflow.spec.fields import FieldSpec, object_of
 
@@ -172,3 +173,141 @@ def test_a_loop_step_may_not_be_called_rounds(make_flow: FlowFactory) -> None:
         make_flow(
             "nodes: {l: {type: loop, max_rounds: 1, nodes: {rounds: {type: transform, set: {}}}}}\n"
         )
+
+
+FIND = """
+[tools.find]
+function = "x:find"
+[tools.find.input_schema]
+q = { type = "string", required = false }
+top = { type = "integer", default = 5 }
+[tools.find.input_schema.filter]
+required = false
+properties = { lang = { default = "en" }, site = { type = "string", required = false } }
+"""
+
+
+@pytest.fixture
+def find(project_copy: Path) -> list[Any]:
+    """A tool with defaults in its schema; the list holds what it was called with."""
+    toml = project_copy / "texo.toml"
+    toml.write_text(toml.read_text(encoding="utf-8") + FIND, encoding="utf-8")
+    return []
+
+
+def finder(seen: list[Any]) -> dict[str, Any]:
+    def find(**given: Any) -> dict[str, Any]:
+        seen.append(given)
+        return given
+
+    return {"find": find}
+
+
+@pytest.mark.parametrize(
+    ("given", "received"),
+    [
+        ("input: {q: a}", {"q": "a", "top": 5}),
+        ("input: {q: a, top: 3}", {"q": "a", "top": 3}),
+        ("input: {q: a, filter: {}}", {"q": "a", "top": 5, "filter": {"lang": "en"}}),
+        ("input: {q: null}", {"top": 5}),
+        ("input: {}", {"top": 5}),
+        ("", {"top": 5}),
+    ],
+)
+def test_a_tool_gets_the_defaults_of_its_schema(
+    make_flow: FlowFactory, find: list[Any], given: str, received: dict[str, Any]
+) -> None:
+    text = f"nodes:\n  f:\n    type: tool\n    tool: find\n    {given}\n"
+    make_flow(text, tools=finder(find)).run().raise_for_status()
+    assert find == [received]
+
+
+def test_so_does_a_tool_that_a_model_calls(make_flow: FlowFactory, find: list[Any]) -> None:
+    flow = make_flow(
+        """
+        nodes:
+          a:
+            type: agent
+            agent: {name: A, description: d, task: t, model: fast, tools: [find]}
+        """,
+        provider=FakeProvider([tool_call("find", q="a"), "done"]),
+        tools=finder(find),
+    )
+    flow.run().raise_for_status()
+    assert find == [{"q": "a", "top": 5}]
+
+
+def test_a_default_has_to_fit_its_own_schema(
+    make_flow: FlowFactory, find: list[Any], project_copy: Path
+) -> None:
+    toml = project_copy / "texo.toml"
+    text = toml.read_text(encoding="utf-8")
+    toml.write_text(text.replace("default = 5", 'default = "five"'), encoding="utf-8")
+    flow = make_flow(
+        """
+        inputs: {o: {type: any}}
+        nodes: {f: {type: tool, tool: find, input: $inputs.o}}
+        """,
+        tools=finder(find),
+    )
+    assert flow.run(o={"top": 3}).ok
+    error = flow.run(o={}).error or ""
+    assert "A default in the input_schema of tool 'find' does not fit: top should be" in error
+    assert find == [{"top": 3}]
+
+
+ASKER = {
+    "name": "Asker",
+    "description": "d",
+    "task": "t",
+    "model": "fast",
+    "input_schema": {
+        "q": {"type": "string"},
+        "tone": {"type": "string", "default": "polite"},
+        "note": {"type": "string", "required": False},
+    },
+}
+
+
+def sent(provider: FakeProvider) -> Any:
+    return json.loads(provider.calls[-1].messages[1].content)
+
+
+@pytest.mark.parametrize("given", ["{q: $inputs.q}", "$inputs"])
+def test_an_agent_in_a_workflow_gets_its_defaults(make_flow: FlowFactory, given: str) -> None:
+    provider = FakeProvider(["ok"])
+    flow = make_flow(
+        f"""
+        inputs: {{q: {{type: string}}}}
+        nodes: {{a: {{type: agent, agent: {json.dumps(ASKER)}, input: {given}}}}}
+        """,
+        provider=provider,
+    )
+    flow.run(q="x").raise_for_status()
+    assert sent(provider) == {"q": "x", "tone": "polite"}
+
+
+def test_an_agent_that_was_handed_work_gets_its_defaults(
+    make_flow: FlowFactory, project_copy: Path
+) -> None:
+    file = project_copy / "agents" / "asker.agent.yaml"
+    file.write_text(json.dumps({"version": 1, "id": "asker", **ASKER}), encoding="utf-8")
+    provider = FakeProvider([tool_call("agent__asker", q="x"), "ok", "done"])
+    flow = make_flow(
+        """
+        nodes:
+          a:
+            type: agent
+            agent: {name: Lead, description: d, task: t, model: fast, delegates: [asker]}
+        """,
+        provider=provider,
+    )
+    flow.run().raise_for_status()
+    assert json.loads(provider.calls[1].messages[1].content) == {"q": "x", "tone": "polite"}
+
+
+def test_an_agents_default_has_to_fit_its_own_schema(project_copy: Path) -> None:
+    body = {**ASKER, "input_schema": {"n": {"type": "integer", "default": "five"}}}
+    agent = Agent(**body, project=Project.load(project_copy), provider=FakeProvider(["ok"]))
+    with pytest.raises(RunError, match="A default in the input_schema of agent 'Asker'"):
+        agent.run({})

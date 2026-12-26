@@ -427,6 +427,24 @@ def test_tool_input_schema(tmp_path: Path) -> None:
     assert d.message == "Node 't' passes integer as 'host', but tool 'ping' expects string."
 
 
+def test_a_tool_step_without_input_lacks_what_the_tool_needs(tmp_path: Path) -> None:
+    proj = _agent_project(tmp_path, {})
+    d = only(
+        check(proj, flow({"t": {"type": "tool", "tool": "ping"}}, permissions={})), "missing_input"
+    )
+    assert d.message == "Node 't' does not pass 'host', which tool 'ping' requires."
+
+
+def test_a_default_that_a_step_would_use_must_fit(tmp_path: Path) -> None:
+    schema = "input_schema:\n  depth: {type: integer, default: deep}\n"
+    proj = _agent_project(tmp_path, {"asker": schema})
+    step = {"type": "agent", "agent": "asker", "input": {}}
+    d = only(check(proj, flow({"a": step}, permissions={})), "bad_default")
+    assert "the default agent 'asker' has for it does not match its type integer" in d.message
+    step["input"] = {"depth": 3}
+    assert check(proj, flow({"a": step}, permissions={})).errors == []
+
+
 def test_broken_agent_file_is_reported(tmp_path: Path) -> None:
     proj = _agent_project(tmp_path, {})
     (tmp_path / "agents" / "bad.agent.yaml").write_text("version: 1\n", encoding="utf-8")

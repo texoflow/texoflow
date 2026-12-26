@@ -32,6 +32,11 @@ Repairs only.
   ends.
 - The time a person takes to answer an approval in the terminal, or in an `approve=` function, no longer counts
   for the workflow's `timeout_s`. A run could fail right after a "yes" that took longer than the limit.
+- A `default:` in the `input_schema` of a tool, or of an agent in a workflow, is used when the field is left out.
+  Before, the tool failed for a missing argument, and the agent never saw it. A default that does not fit its
+  own type is a mistake.
+- A `tool` step without `input:` runs when the tool needs nothing, and `texo lint` names what is missing when it
+  does. Before, it always failed.
 
 ## [0.1.0] - 2026-12-26
 

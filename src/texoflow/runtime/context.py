@@ -54,7 +54,7 @@ from texoflow.providers.fake import FakeProvider, Recorder, Replayer
 from texoflow.providers.pricing import FREE, Price, is_local, price_for
 from texoflow.runtime.budget import Budget
 from texoflow.runtime.checkpoints import MemoryStore, RunStore
-from texoflow.runtime.schema import problems
+from texoflow.runtime.schema import input_with_defaults, problems
 from texoflow.runtime.templates import render as render  # noqa: PLC0414 - others import it here
 from texoflow.runtime.values import copy_json, ensure_json, whole_text
 from texoflow.security.net import Resolver
@@ -851,7 +851,10 @@ class RunContext:
         tool node). A tool with a ``texo`` parameter receives a ``ToolContext`` bound to it.
         """
         config = self.runtime.tools.config(name)
+        if arguments is None and config.input_schema:
+            arguments = {}  # no input: is that all right for the fields it declares?
         _check_tool_input(name, config, arguments, node)
+        arguments = input_with_defaults(arguments, config.input_schema, f"tool '{name}'")
         function = self.runtime.tools.function(name)
         extra: dict[str, Any] = {}
         if _wants_context(function):

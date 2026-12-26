@@ -821,6 +821,15 @@ class _Compiler:
                         (*scope.loc, name, "input"),
                         name,
                     )
+                elif spec.default is not None and problems(spec.default, spec):
+                    self.report(
+                        "bad_default",
+                        f"Node '{name}' does not pass '{key}', and the default {label} has for it "
+                        f"does not match its type {spec.kind}.",
+                        "Change that default or its type, or pass a value.",
+                        (*scope.loc, name, "input"),
+                        name,
+                    )
                 continue
             produced = self.value_type(given[key], name, scope, f"node '{name}' input")
             if not compatible(produced, spec):
@@ -866,8 +875,9 @@ class _Compiler:
                 name,
             )
             return
-        if tool.input_schema is not None and isinstance(spec.input, Mapping):
-            self._check_inputs(tool.input_schema, spec.input, name, scope, f"tool '{spec.tool}'")
+        given = {} if spec.input is None else spec.input
+        if tool.input_schema is not None and isinstance(given, Mapping):
+            self._check_inputs(tool.input_schema, given, name, scope, f"tool '{spec.tool}'")
         pn.output_type = object_of(tool.output_schema) if tool.output_schema else None
 
     def http_node(self, name: str, spec: HttpNode, scope: _Scope, pn: PlanNode) -> None:

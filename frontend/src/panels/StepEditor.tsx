@@ -103,7 +103,7 @@ export function StepEditor(props: StepEditorProps) {
             <KindIcon type={node.type} size={48} />
           )}
           <div>
-            <h3>{titleOf(id, node, agents)}</h3>
+            <h3>{titleOf(id, node, agents, repeated)}</h3>
             <p className="muted">
               {kind.label} · <span className="mono">{path}</span>
             </p>
@@ -350,7 +350,7 @@ function InsideSteps(props: {
                 >
                   <span className="row-number">{index + 1}</span>
                   <StepMark node={step} agents={agents} size={24} />
-                  {titleOf(id, step, agents)}
+                  {titleOf(id, step, agents, node.type === "map")}
                 </Button>
               </li>
             )

@@ -74,12 +74,12 @@ function colourOf(agent: Json | undefined, agents: Dyes): string | undefined {
   return (isRecord(agent) && text(agent.color)) || "indigo";
 }
 
-/** A step's name on the canvas and in lists. The step a "for each" repeats has no name. */
-export function titleOf(id: string, node: NodeSpec, agents: Agents): string {
+/** A step's name on the canvas and in lists. The step a "for each" repeats has none of its own. */
+export function titleOf(id: string, node: NodeSpec, agents: Agents, repeated = false): string {
   if (node.type === "agent") {
     return agentOf(node, agents).name;
   }
-  return id === "node" ? "Each item" : readable(id);
+  return repeated ? "Each item" : readable(id);
 }
 
 /** The colours of the threads a step works with; empty for steps without an agent. */

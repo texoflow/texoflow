@@ -172,9 +172,7 @@ function RouterCard(props: StepProps) {
 function RepeatCard(props: StepProps) {
   const { node, agents } = props;
   const inside = insideOf(node)?.nodes ?? {};
-  const steps = Object.entries(inside).map(([id, step]) =>
-    id === "node" ? KINDS[step.type].label.toLowerCase() : titleOf(id, step, agents),
-  );
+  const steps = Object.entries(inside).map(([id, step]) => titleOf(id, step, agents));
   return node.type === "loop" ? (
     <TeamCard
       {...props}

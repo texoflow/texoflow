@@ -33,12 +33,15 @@ Repairs only.
   With a folder of a project it reads that folder. It read the whole project before, up to its limit.
 - `texo run -i level=2` works for an input whose type follows from `enum`, `items` or `properties`; it was
   refused as text before. `--input-file` reads files written by Windows PowerShell.
-- `texo test` runs cases in which no model is asked without a recording; they could never pass before. `texo
-  test <workflow>` also finds test files that name the workflow in `flow:`.
+- `texo test` runs cases in which no model is asked without a recording; they could never pass before.
+  With the name of a workflow it also finds test files that name the workflow in `flow:`.
 - `texo init` says so when a file is in the way of a folder. A template no longer breaks a `texo.toml` with
   `tools = {}` in it, and adds its tools to one saved by Windows PowerShell.
 - `texo lint` lists and counts a mistake in an agent once, not once for every workflow. `texo agents new con`
   says that Windows keeps this name for a device.
+- Studio: notices about unsaved changes go away once the changes are saved, the cost of a trial or a draft is
+  written as an amount such as `$0.0005`, a workflow without inputs or outputs says "None yet", and a step named
+  `node` keeps its name.
 
 ## [0.1.0] - 2026-12-26
 

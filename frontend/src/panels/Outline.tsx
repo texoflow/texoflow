@@ -132,7 +132,7 @@ function Row(props: StepsProps & { id: string; node: NodeSpec; number: string })
   const open = path === selected;
   const Mark = open ? ChevronDown : ChevronRight;
   const inside = insideOf(node);
-  const title = titleOf(id, node, agents);
+  const title = titleOf(id, node, agents, repeated);
   const problem = problems.get(path);
   // As on the canvas: an error first, then how the run goes, then a warning.
   const status =

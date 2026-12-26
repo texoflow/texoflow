@@ -14,7 +14,7 @@ import {
   text,
   titleOf,
 } from "../lib/graph";
-import { insideOf, leaf, stepAt } from "../lib/scope";
+import { insideOf, isRepeated, leaf, stepAt } from "../lib/scope";
 import type {
   Agent,
   Diagnostic,
@@ -225,7 +225,7 @@ function FlowDetails({
                         onStep(id);
                       }}
                     >
-                      Show {titleOf(leaf(id), node, agents)}
+                      Show {titleOf(leaf(id), node, agents, isRepeated(spec, id))}
                     </button>
                   )}
                 </ProblemNotice>
@@ -354,7 +354,7 @@ export function StepDetails({ id, node, agents, flow }: StepDetailsProps) {
           <KindIcon type={node.type} size={48} />
         )}
         <div>
-          <h3>{titleOf(leaf(id), node, agents)}</h3>
+          <h3>{titleOf(leaf(id), node, agents, flow.spec !== null && isRepeated(flow.spec, id))}</h3>
           <p className="muted">{node.description ?? agent?.description ?? kind.blurb}</p>
         </div>
       </div>

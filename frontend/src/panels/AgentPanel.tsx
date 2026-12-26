@@ -4,7 +4,7 @@ import { FlaskConical, LoaderCircle, NotebookPen, PenLine, Save } from "lucide-r
 import { useEffect, useId, useRef, useState } from "react";
 
 import { type ApiError, asApiError, get, post, put } from "../lib/api";
-import { plural, price, seconds, textOf } from "../lib/format";
+import { dollars, plural, seconds, textOf } from "../lib/format";
 import { readable } from "../lib/graph";
 import type { Schema } from "../lib/schema";
 import type { Agent, AgentDraft, Json } from "../lib/types";
@@ -328,7 +328,7 @@ function DraftFromDescription(props: {
               (answer) => {
                 onDraft(answer.draft);
                 const parts = [
-                  `Drafted ${answer.cost_usd > 0 ? `for ${price(answer.cost_usd)}` : "at no cost"}. Check every field before you create it.`,
+                  `Drafted ${answer.cost_usd > 0 ? `for ${dollars(answer.cost_usd)}` : "at no cost"}. Check every field before you create it.`,
                   answer.left_out.length > 0 &&
                     `Left out tools this project does not have: ${answer.left_out.join(", ")}.`,
                 ];
@@ -445,7 +445,7 @@ export function TryPanel({ agent, trials }: { agent: Agent; trials: Trials }) {
               </p>
             )}
             <p className="muted">
-              {plural(answer.steps, "step")} · {price(answer.cost_usd)} · {seconds(answer.seconds)}
+              {plural(answer.steps, "step")} · {dollars(answer.cost_usd)} · {seconds(answer.seconds)}
               {answer.tool_calls.length > 0 &&
                 ` · tools used: ${answer.tool_calls.map((c) => c.name).join(", ")}`}
             </p>

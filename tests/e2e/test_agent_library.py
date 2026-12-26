@@ -6,6 +6,7 @@ import json
 import re
 from pathlib import Path
 
+import pytest
 from playwright.sync_api import Dialog, Locator, Page, expect
 
 from tests.e2e.conftest import Open, PacedProvider, step
@@ -100,6 +101,27 @@ def test_try_it_shows_the_answer(open_studio: Open, studio_root: Path) -> None:
     expect(trial.get_by_role("heading", name="Answer")).to_be_visible()
     expect(trial).to_contain_text("Slow delivery, missing parts, rude support.")
     assert "Reviews of the corner shop" in provider.calls[0].messages[-1].content
+
+
+@pytest.mark.parametrize(
+    ("cost", "shown"),
+    [
+        ((1234 * 0.15 + 567 * 0.6) / 1e6, "$0.0005"),
+        (0.027768, "$0.0278"),
+        ((6 * 0.1) / 1e6, "under $0.0001"),
+        (0.0, "$0"),
+    ],
+)
+def test_what_an_answer_cost_is_written_as_an_amount(
+    open_studio: Open, studio_root: Path, cost: float, shown: str
+) -> None:
+    provider = PacedProvider(["Rude support."], cost_per_call=cost)
+    page = open_studio(studio_root, provider, path="/?flow=weekly_brief")
+    library(page).get_by_role("button", name=re.compile("^Customer researcher")).click()
+    trial = page.get_by_role("region", name="Try it")
+    trial.get_by_label("Test input").fill("Reviews")
+    trial.get_by_role("button", name="Try it").click()
+    expect(trial).to_contain_text(f"1 step · {shown} · ")
 
 
 def test_two_steps_with_one_agent_can_be_told_apart(open_studio: Open, studio_root: Path) -> None:

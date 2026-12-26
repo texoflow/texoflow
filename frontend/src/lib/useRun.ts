@@ -87,17 +87,19 @@ export function useRun(flow: string | null): RunState {
     const find = async () => {
       const recent = await get<RunEntry[]>(`flows/${encodeURIComponent(flow)}/runs`);
       let found: string | undefined;
-      for (const { run_id: runId, status } of recent) {
+      for (const { run_id: runId, status, stale } of recent) {
         if (
-          status === "paused" ||
+          (status === "paused" && !stale) ||
           (status === "running" && (await get<Run>(`runs/${runId}`)).active)
         ) {
           found = runId;
           break;
         }
       }
-      // One left "running" by another program is only news while nothing has run since.
-      found ??= recent[0]?.status === "running" ? recent[0].run_id : undefined;
+      // One left "running" by another program, or waiting in an older version of the workflow,
+      // is only news while nothing has run since.
+      const last = recent[0];
+      found ??= last?.status === "running" || last?.status === "paused" ? last.run_id : undefined;
       if (found !== undefined && open.current === flow && id.current === null) {
         id.current = found;
         await refresh();

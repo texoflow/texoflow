@@ -160,6 +160,34 @@ def test_a_failed_run_goes_on(open_studio: Open, studio_root: Path) -> None:
     expect(page.get_by_role("button", name="Continue")).to_have_count(0)
 
 
+def test_a_run_of_an_older_version_does_not_come_back(open_studio: Open, studio_root: Path) -> None:
+    page = open_studio(studio_root, PacedProvider(ANSWERS * 2), path="/?flow=weekly_brief")
+    waiting = page.get_by_text("Waiting for approval", exact=True)
+    start_run(page)
+    expect(waiting).to_be_visible()
+    path = studio_root / "workflows" / "weekly_brief.flow.yaml"
+    text = path.read_text("utf-8")
+    path.write_text(text.replace("Send this brief to the team?", "Send it?"), "utf-8")
+    shown = step(page, "Approve")
+    shown.click()
+    settings = page.get_by_role("complementary", name="Inspector")
+    expect(settings.get_by_label("Message", exact=True)).to_have_value("Send it?")
+
+    # It is still the latest run, so a reload shows it.
+    page.reload()
+    expect(waiting).to_be_visible()
+    # Once another one has finished, it is not: nobody could answer it.
+    start_run(page)
+    asked = page.get_by_role("group", name="Approval: Approve")
+    expect(asked).to_contain_text("Send it?")
+    asked.get_by_role("button", name="Approve", exact=True).click()
+    expect(page.get_by_text("Run finished", exact=True)).to_be_visible()
+    page.reload()
+    expect(page.get_by_text("Nothing has run yet")).to_be_visible()
+    page.wait_for_load_state("networkidle")
+    expect(waiting).to_have_count(0)
+
+
 def test_a_text_that_is_there_already_can_be_sent(open_studio: Open, studio_root: Path) -> None:
     (studio_root / "workflows" / "greet.flow.yaml").write_text(
         "version: 1\nname: greet\ninputs: {greeting: {default: hello}}\n"

@@ -13,7 +13,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from texoflow.errors import RunError
+from texoflow.errors import RunError, TexoError
 from texoflow.runtime.checkpoints import (
     DB_NAME,
     NodeRecord,
@@ -51,13 +51,25 @@ class Runs:
     # -------------------------------------------------------------- history
 
     def recent(self, file: str, limit: int = 20) -> list[dict[str, Any]]:
-        """The latest runs of the workflow in ``workflows/<file>.flow.yaml``, newest first."""
-        self.workspace.flow_path(file)
+        """The latest runs of the workflow in ``workflows/<file>.flow.yaml``, newest first.
+
+        ``stale`` marks one that waits for an answer but was started with a different version
+        of the workflow, so no answer can continue it.
+        """
+        path = self.workspace.flow_path(file)
         names = {f["flow"] for f in self.workspace.flows() if f["name"] == file}
         store = self._store()
         if store is None:
             return []
-        return [_summary(r) for name in names for r in store.recent(limit, flow=name)]
+        runs = [r for name in names for r in store.recent(limit, flow=name)]
+        now = self._version(path) if any(r.status == "paused" for r in runs) else None
+        return [
+            {
+                **_summary(r),
+                "stale": r.status == "paused" and now is not None and r.fingerprint != now,
+            }
+            for r in runs
+        ]
 
     def get(self, run_id: str) -> dict[str, Any]:
         """One run with every step's result, as saved (secret values are already masked)."""
@@ -130,7 +142,7 @@ class Runs:
             )
         if approved is not None:
             seal = seal or ""  # matches nothing, should the step start to wait just now
-        path = self.workspace.flow_path(self._file_of(shown["flow"]))
+        path = await asyncio.to_thread(self._file_of, run_id, shown["flow"])
         return await self._begin(
             path, lambda w: w.aresume(run_id, approved, node=node, note=note, seal=seal)
         )
@@ -250,12 +262,25 @@ class Runs:
             }
         )
 
-    def _file_of(self, flow_name: str) -> str:
-        """The file holding the flow with this name (runs are saved under the flow's name)."""
-        for entry in self.workspace.flows():
-            if entry["flow"] == flow_name:
-                return str(entry["name"])
-        return flow_name
+    def _file_of(self, run_id: str, flow_name: str) -> Path:
+        """The file a run goes on with. Runs are saved under the flow's name; when several files
+        have that name, it is the one this run was started with."""
+        named = [f["name"] for f in self.workspace.flows() if f["flow"] == flow_name]
+        paths = [self.workspace.flow_path(name) for name in named or [flow_name]]
+        store = self._store()
+        record = store.get(run_id) if store is not None and len(paths) > 1 else None
+        if record is not None:
+            for path in paths:
+                if self._version(path) == record.fingerprint:
+                    return path
+        return paths[0]
+
+    def _version(self, path: Path) -> str | None:
+        """What the runs of this file are compared with; None while it has a mistake in it."""
+        try:
+            return load(path, project=self.workspace.project(), **self._options).fingerprint
+        except TexoError:
+            return None
 
 
 def _collect(task: asyncio.Task[RunResult]) -> None:

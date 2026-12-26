@@ -26,6 +26,9 @@ Repairs only.
   broken JSON. Opening the step was enough to block Run and Save. It stays the text it is.
 - Studio: an input without a type that starts with a text, such as `greeting: {default: hello}`, was filled in
   without its quotes, so Run was refused.
+- Studio: a run that waited for an approval in an older version of the workflow came back at every reload, in
+  front of newer runs, though no answer could continue it. It now shows only while nothing has run since.
+- Studio: when two files had the same `name:`, a run of the second one could not be approved or continued.
 
 ## [0.1.0] - 2026-12-26
 

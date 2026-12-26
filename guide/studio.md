@@ -38,7 +38,8 @@ says which workflows use it.
 
 Press Run, and fill in the inputs below the canvas. Each step shows whether it waits, works or is done.
 At an approval the run stops and shows you the value. Characters that are normally invisible are shown
-as codes.
+as codes. A waiting run goes on only with the workflow and agents it was started with: if you change them,
+start a new run.
 
 If a run fails or is interrupted, Continue goes on after its last finished step. "Interrupted, or running
 in another program" means that this Studio does not know how the run ended. Continue works once it has been

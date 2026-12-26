@@ -35,6 +35,8 @@ Repairs only.
   refused as text before. `--input-file` reads files written by Windows PowerShell.
 - `texo test` runs cases in which no model is asked without a recording; they could never pass before. `texo
   test <workflow>` also finds test files that name the workflow in `flow:`.
+- `texo init` says so when a file is in the way of a folder. A template no longer breaks a `texo.toml` with
+  `tools = {}` in it, and adds its tools to one saved by Windows PowerShell.
 
 ## [0.1.0] - 2026-12-26
 

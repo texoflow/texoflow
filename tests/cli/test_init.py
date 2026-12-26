@@ -117,6 +117,42 @@ def test_a_template_never_follows_a_linked_folder(tmp_path: Path, folder: str) -
     assert list(outside.iterdir()) == []
 
 
+@pytest.mark.parametrize("folder", ["shop", "shop/agents", "shop/workflows"])
+def test_init_where_a_file_is_in_the_way(texo: Texo, workdir: Path, folder: str) -> None:
+    (workdir / folder).parent.mkdir(exist_ok=True)
+    (workdir / folder).write_text("mine", encoding="utf-8")
+    result = texo("init", "shop")
+    assert result.exit_code == 1
+    assert f"{folder} is a file, and a folder is needed there" in result.stderr
+    assert (workdir / folder).read_text(encoding="utf-8") == "mine"
+    assert not (workdir / "shop" / "texo.toml").exists()  # nothing half done
+
+
+def test_a_template_with_a_file_in_the_way(tmp_path: Path) -> None:
+    init_project(tmp_path, None)
+    (tmp_path / "example_notes").write_text("mine", encoding="utf-8")
+    with pytest.raises(TexoError, match="example_notes is a file"):
+        add_template(tmp_path, "folder_qa")
+    assert not any((tmp_path / "workflows").iterdir())  # nothing half done
+
+
+def test_a_template_adds_its_tools_after_a_byte_order_mark(tmp_path: Path) -> None:
+    config = tmp_path / "texo.toml"
+    config.write_text('[project]\nname = "x"\n', encoding="utf-8-sig")  # Windows PowerShell
+    written = init_project(tmp_path, "folder_qa")
+    assert "texo.toml (added read_folder)" in written.created
+    assert "read_folder" in Project.load(tmp_path).config.tools
+
+
+def test_a_template_never_breaks_a_config(tmp_path: Path) -> None:
+    config = tmp_path / "texo.toml"
+    text = 'tools = {}\n[project]\nname = "x"\n'  # TOML has no way to add to this from outside
+    config.write_text(text, encoding="utf-8")
+    written = init_project(tmp_path, "folder_qa")
+    assert config.read_text(encoding="utf-8") == text
+    assert "texo.toml (add the tools read_folder yourself)" in written.kept
+
+
 def test_the_easiest_template_is_listed_first() -> None:
     assert list(templates())[:2] == ["hello", "support_triage"]
 

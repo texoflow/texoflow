@@ -68,12 +68,13 @@ texo run [flow] [options]
 Check workflows for errors and security risks before running them.
 
 ```
-texo lint [flows...]
+texo lint [flows...] [options]
 ```
 
 | | |
 | --- | --- |
 | `flows` | Workflows to check (default: all). |
+| `--json` | Print what was found as JSON, for programs. |
 
 ## texo schema
 

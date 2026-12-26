@@ -66,7 +66,7 @@ def test_an_unexpected_error_never_shows_its_text(
     texo: Texo, workdir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A traceback or message could hold a key.
-    def boom(*_args: object) -> int:
+    def boom(*_args: object, **_options: object) -> int:
         raise ValueError("leaked sk-proj-abcdefghijklmnopqrstuvwxyz0123")
 
     monkeypatch.setattr("texoflow.cli.commands.lint", boom)

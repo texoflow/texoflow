@@ -152,16 +152,17 @@ export function StepEditor(props: StepEditorProps) {
         choices={choices}
         omit={OMIT}
         more={MORE}
-        about={
-          typeof node.agent === "string"
-            ? {
-                task: {
-                  hint: "Leave empty to use the agent's own task.",
-                  placeholder: agents.get(node.agent)?.spec?.task,
-                },
-              }
-            : undefined
-        }
+        about={{
+          ...(typeof node.agent === "string" && {
+            task: {
+              hint: "Leave empty to use the agent's own task.",
+              placeholder: agents.get(node.agent)?.spec?.task,
+            },
+          }),
+          ...(node.type === "agent" && {
+            tools: { hint: toolsHint(node, agents), leaveOut: "Use the agent's tools" },
+          }),
+        }}
       />
       {node.type === "router" && ways}
       {onOpen && (
@@ -190,6 +191,17 @@ export function StepEditor(props: StepEditorProps) {
       )}
     </>
   );
+}
+
+/** Which tools an agent step has: a list of its own, even an empty one, or its agent's. */
+function toolsHint(node: NodeSpec, agents: Agents): string {
+  if (Array.isArray(node.tools)) {
+    return "This step has only the tools ticked here. Nothing ticked means no tools.";
+  }
+  const { tools } = agentOf(node, agents);
+  return tools.length === 0
+    ? "Nothing ticked: the step uses the agent's own tools. The agent has none."
+    : `Nothing ticked: the step uses the agent's own tools (${tools.join(", ")}).`;
 }
 
 /** What a "for each" repeats: one step, of any kind that can run on its own. */

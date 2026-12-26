@@ -843,11 +843,12 @@ def _plain_response(response: ChatResponse) -> ChatResponse:
 
 
 def template_variables(value: Any) -> dict[str, Any]:
-    """Names a template can use: the fields of a mapping input, plus ``input`` itself."""
+    """Names a template can use: the fields of a mapping input, plus ``input`` for all of it
+    (unless one of the fields has that name)."""
     variables: dict[str, Any] = {}
     if isinstance(value, Mapping):
         variables.update({str(k): v for k, v in value.items()})
-    variables["input"] = value
+    variables.setdefault("input", value)
     return variables
 
 

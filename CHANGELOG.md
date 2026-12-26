@@ -16,6 +16,9 @@ Repairs only.
 - Studio: a step you had moved could jump back for a moment right after saving. The saved file was right.
 - A value such as `-_` or `0x_` in a file is reported as a mistake. It ended the program with a crash before. The
   message for a date that does not exist, such as `2026-13-01`, now names the line.
+- `{{ order.items }}` in a prompt or template is the field `items`. It was Python's own method of that name, and
+  the model got text like `<built-in method items ...>`; the same with `values`, `keys`, `copy`, `get`, `pop`
+  and `update`. An input field called `input` can be read too.
 
 ## [0.1.0] - 2026-12-26
 

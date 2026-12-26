@@ -616,13 +616,16 @@ function FieldsSetting({ value, onChange, label, hint, optional }: ControlProps)
   );
 }
 
+/** All of it is one of the words or numbers of JSON. `3 ideas` is not, so it is text. */
+const PLAIN_JSON = /^(true|false|null|-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?)$/;
+
 /** Written as JSON when it starts like JSON; anything else is text (references included). */
 function readValue(written: string): { value?: Json; error?: string } {
   const trimmed = written.trim();
   if (trimmed === "") {
     return {};
   }
-  if (/^[[{"]/.test(trimmed) || /^(-?\d|true$|false$|null$)/.test(trimmed)) {
+  if (/^[[{"]/.test(trimmed) || PLAIN_JSON.test(trimmed)) {
     try {
       const value = JSON.parse(trimmed) as Json;
       return wouldRound(trimmed) ? { error: TOO_LARGE } : { value };
@@ -633,11 +636,12 @@ function readValue(written: string): { value?: Json; error?: string } {
   return { value: written };
 }
 
+/** What `readValue` reads as this value: text that would be read as something else gets quotes. */
 function showValue(value: Json | undefined): string {
   if (value === undefined || value === null) {
     return "";
   }
-  return typeof value === "string" ? value : JSON.stringify(value);
+  return typeof value === "string" && readValue(value).value === value ? value : JSON.stringify(value);
 }
 
 function ValueSetting({ value, onChange, label, hint }: ControlProps) {

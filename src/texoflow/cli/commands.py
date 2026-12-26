@@ -22,6 +22,7 @@ from texoflow.project import Project
 from texoflow.spec.yamlio import AGENT_SUFFIX, FLOW_SUFFIX
 
 if TYPE_CHECKING:
+    from texoflow.providers.base import ChatRequest, ChatResponse
     from texoflow.runtime.context import ApprovalRequest
     from texoflow.spec.fields import FieldSpec
     from texoflow.workflow import RunResult
@@ -439,9 +440,8 @@ def test(names: Sequence[str]) -> int:
     folder = project.root / "workflows"
     files = sorted(folder.glob(f"*{TEST_SUFFIX}")) if folder.is_dir() else []
     if names:
-        wanted = set(names)
-        files = [f for f in files if f.name.removesuffix(TEST_SUFFIX) in wanted]
-        missing = wanted - {f.name.removesuffix(TEST_SUFFIX) for f in files}
+        files, found = _tests_of(files, set(names))
+        missing = set(names) - found
         if missing:  # a misspelled name in CI must not pass
             listed = ", ".join(f"'{name}'" for name in sorted(missing))
             raise TexoError(
@@ -457,20 +457,9 @@ def test(names: Sequence[str]) -> int:
         doc = load_tests(file)
         flow_name = doc.model.flow or file.name.removesuffix(TEST_SUFFIX)
         recording = file.parent / (doc.model.recording or f"{flow_name}{RECORDING_SUFFIX}")
-        if not recording.is_file():
-            out.status(
-                "failed",
-                "error",
-                f"{escape(file.name)}: there is no recording {escape(recording.name)}",
-            )
-            out.say(
-                f"[muted]  Fix: record one with: texo run {escape(_argument(flow_name))} --record "
-                f"{escape(_argument(f'workflows/{recording.name}', '<file>'))}[/muted]"
-            )
-            failed += len(doc.model.cases)
-            continue
+        unrecorded = None if recording.is_file() else _Unrecorded(recording.name)
         for case in doc.model.cases:
-            problems = _run_case(project, flow_name, recording, case)
+            problems = _run_case(project, flow_name, unrecorded or recording, case)
             label = f"{escape(flow_name)} > {escape(case.name)}"
             if problems:
                 failed += 1
@@ -480,9 +469,61 @@ def test(names: Sequence[str]) -> int:
             else:
                 passed += 1
                 out.status("ok", "ok", label)
+        if unrecorded is not None and unrecorded.asked:
+            out.status(
+                "failed",
+                "error",
+                f"{escape(file.name)}: there is no recording {escape(recording.name)}",
+            )
+            out.say(
+                f"[muted]  Fix: record one with: texo run {escape(_argument(flow_name))} --record "
+                f"{escape(_argument(f'workflows/{recording.name}', '<file>'))}[/muted]"
+            )
     summary = f"{passed} passed, {failed} failed"
     out.status("failed" if failed else "ok", "error" if failed else "ok", summary)
     return EXIT_PROBLEMS if failed else EXIT_OK
+
+
+def _tests_of(files: Sequence[Path], wanted: set[str]) -> tuple[list[Path], set[str]]:
+    """The test files with these names or of these workflows, and which of the names they are."""
+    from texoflow.spec.tests import TEST_SUFFIX  # noqa: PLC0415
+    from texoflow.spec.yamlio import load_tests  # noqa: PLC0415
+
+    chosen: list[Path] = []
+    found: set[str] = set()
+    for file in files:
+        called = {file.name.removesuffix(TEST_SUFFIX)} & wanted
+        if not called:
+            try:
+                flow = load_tests(file).model.flow
+                called = {flow} & wanted if flow is not None else set()
+            except SpecError:
+                out.status(
+                    "note",
+                    "warning",
+                    f"{escape(file.name)} was left out: it has a mistake in it (see: texo test)",
+                )
+        if called:
+            chosen.append(file)
+            found |= called
+    return chosen, found
+
+
+class _Unrecorded:
+    """Stands in for a recording that is not there: no harm until a step asks a model."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.asked = False
+
+    async def complete(self, request: ChatRequest) -> ChatResponse:
+        from texoflow.providers.base import ProviderError  # noqa: PLC0415
+
+        self.asked = True
+        raise ProviderError(
+            f"There is no recording {self.name}.",
+            "Make one with: texo run <flow> --record <file>",
+        )
 
 
 def _no_network() -> Any:
@@ -494,7 +535,9 @@ def _no_network() -> Any:
     return httpx.MockTransport(refuse)
 
 
-def _run_case(project: Project, flow_name: str, recording: Path, case: Any) -> list[str]:
+def _run_case(
+    project: Project, flow_name: str, answers: Path | _Unrecorded, case: Any
+) -> list[str]:
     from texoflow.providers.fake import Replayer  # noqa: PLC0415
     from texoflow.spec.tests import matches  # noqa: PLC0415
     from texoflow.workflow import load  # noqa: PLC0415
@@ -504,7 +547,7 @@ def _run_case(project: Project, flow_name: str, recording: Path, case: Any) -> l
         flow = load(
             resolve_flow(flow_name, project),
             project=project,
-            provider=Replayer(recording),
+            provider=Replayer(answers) if isinstance(answers, Path) else answers,
             checkpoints=False,
             secrets={},
             http_transport=_no_network(),
@@ -513,6 +556,8 @@ def _run_case(project: Project, flow_name: str, recording: Path, case: Any) -> l
         result = flow.run(case.inputs, approve=answer)
     except TexoError as exc:
         return [str(exc)]
+    if isinstance(answers, _Unrecorded) and answers.asked:
+        return [f"it asks a model, and there is no {answers.name}"]
     problems: list[str] = []
     expect = case.expect
     if result.status != expect.status:

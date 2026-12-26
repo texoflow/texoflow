@@ -259,4 +259,4 @@ texo test
 ```
 
 A recording holds the model's answers in full, so read it before you commit it. When a prompt changes,
-record again: a test never quietly uses an old answer.
+record again: a test never quietly uses an old answer. A case in which no model is asked needs no recording.

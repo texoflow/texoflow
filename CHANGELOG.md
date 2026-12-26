@@ -33,6 +33,8 @@ Repairs only.
   With a folder of a project it reads that folder. It read the whole project before, up to its limit.
 - `texo run -i level=2` works for an input whose type follows from `enum`, `items` or `properties`; it was
   refused as text before. `--input-file` reads files written by Windows PowerShell.
+- `texo test` runs cases in which no model is asked without a recording; they could never pass before. `texo
+  test <workflow>` also finds test files that name the workflow in `flow:`.
 
 ## [0.1.0] - 2026-12-26
 

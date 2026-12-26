@@ -89,7 +89,7 @@ export function Segments<T extends string>(props: SegmentsProps<T>) {
             }}
           />
           {option.icon}
-          <span className={iconsOnly ? "hidden-text" : "roomy"}>{option.label}</span>
+          <span className={iconsOnly ? "hidden-text" : option.icon ? "roomy" : undefined}>{option.label}</span>
         </label>
       ))}
     </fieldset>

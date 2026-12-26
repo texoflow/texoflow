@@ -5,7 +5,8 @@
 3. [Workflows](workflows.md): steps, conditions, loops, approvals and tests
 4. [The Studio](studio.md): the same files on a canvas
 5. [Texo Flow in your program](python.md): web apps, approvals, tests
-6. [Security](security.md): what is checked, and what is not
+6. [Export to Python](export.md): a workflow as a file that runs without Texo Flow
+7. [Security](security.md): what is checked, and what is not
 
 To look something up:
 

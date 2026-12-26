@@ -773,7 +773,13 @@ kbd {
 
 /* ------------------------------------------------------------------ export */
 .export {
-  width: min(1040px, calc(100vw - var(--space-6)));
+  width: min(1180px, calc(100vw - var(--space-6)));
+  /* The upper edge stays where it is when the content changes. */
+  margin-top: max(var(--space-5), calc(50vh - 416px));
+}
+
+.export:has(> .export-done) {
+  width: min(640px, calc(100vw - var(--space-6)));
 }
 
 /* The code scrolls, and what is left out beside it; the buttons stay in reach. */
@@ -785,12 +791,18 @@ kbd {
 
 .export h3 {
   font-size: var(--text-14);
+  overflow-wrap: anywhere;
+}
+
+.export h3 .mono {
+  font-size: inherit;
+  letter-spacing: 0;
 }
 
 .export-body {
   display: grid;
-  grid-template-columns: minmax(260px, 2fr) minmax(0, 3fr);
-  height: 560px;
+  grid-template-columns: minmax(260px, 394px) minmax(0, 1fr);
+  height: 640px;
   max-height: 100%;
 }
 
@@ -806,8 +818,22 @@ kbd {
 }
 
 .export-about > .problems,
+.export-about > section,
 .export-done > .stack {
   width: 100%;
+}
+
+.export-about > .problems {
+  max-width: 720px;
+}
+
+.export-about > section {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.export-about:focus-visible {
+  outline-offset: -3px;
 }
 
 /* Nothing to show beside it: the reasons, or a file that is still being made. */
@@ -864,12 +890,14 @@ kbd {
   gap: var(--space-2);
 }
 
-.export-done h3 {
-  font-size: var(--text-20);
+/* "Copied" takes no less room than what stood there. */
+.export-copy > button {
+  min-width: 152px;
+  justify-content: center;
 }
 
-.export-done h3 .mono {
-  font-size: inherit;
+.export-done h3 {
+  font-size: var(--text-20);
 }
 
 .export-keys {
@@ -904,7 +932,7 @@ kbd {
   }
 
   .export-code > .value {
-    max-height: 320px;
+    max-height: min(320px, 50vh);
   }
 }
 

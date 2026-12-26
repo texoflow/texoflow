@@ -75,7 +75,7 @@ def test_a_workflow_is_exported(open_studio: Open, studio_root: Path, scheme: st
     expect(dialog.get_by_role("region", name="The file's code")).to_contain_text(
         "from openai import"
     )
-    expect(dialog.get_by_role("radio", name="OpenAI SDK")).to_be_checked()
+    expect(dialog.get_by_role("radio", name="OpenAI")).to_be_checked()
     assert not (studio_root / FILE).exists()
     shoot(page, "31-export", scheme)
     check(page)
@@ -113,7 +113,7 @@ def test_the_reasons_lead_to_their_step(open_studio: Open, studio_root: Path, sc
     expect(dialog).to_contain_text("This workflow cannot be written for the Anthropic SDK yet.")
     reasons = dialog.get_by_role("list", name="Problems")
     expect(reasons.get_by_role("listitem")).to_have_count(1)
-    dialog.get_by_role("radio", name="OpenAI SDK").check(force=True)
+    dialog.get_by_role("radio", name="OpenAI").check(force=True)
     expect(reasons.get_by_role("listitem")).to_have_count(2)
     expect(dialog.get_by_role("button", name="Write file")).to_have_count(0)
     shoot(page, "34-export-impossible", scheme, both=False)
@@ -138,6 +138,10 @@ def test_a_file_of_ones_own_stays(open_studio: Open, studio_root: Path, scheme: 
     expect(dialog.get_by_role("button", name="Replace file")).to_have_count(0)
     shoot(page, "35-export-in-the-way", scheme, both=False)
     check(page)
+    (studio_root / FILE).rename(studio_root / "mine.py")
+    dialog.get_by_role("button", name="Check again").click()
+    dialog.get_by_role("button", name="Write file").click()
+    expect(written(dialog)).to_be_visible()
 
 
 def test_a_workflow_that_changed_is_shown_again(open_studio: Open, studio_root: Path) -> None:
@@ -188,7 +192,7 @@ def test_the_keyboard_is_enough(open_studio: Open, studio_root: Path) -> None:
     expect(code).to_be_visible()
     expect(dialog.get_by_role("heading", name="Export as Python")).to_be_focused()
     reached = []
-    for _ in range(5):
+    for _ in range(6):
         page.keyboard.press("Tab")
         reached.append(
             page.evaluate(
@@ -196,7 +200,8 @@ def test_the_keyboard_is_enough(open_studio: Open, studio_root: Path) -> None:
                 "(document.activeElement)"
             )
         )
-    assert reached == ["Close", "OpenAI SDK", "Copy code", "The file's code", "Write file"]
+    around = ["Close", "About this file", "OpenAI", "Copy code", "The file's code", "Write file"]
+    assert reached == around
     dialog.get_by_role("button", name="Copy code").press("Enter")
     expect(dialog.get_by_role("status").filter(has_text="Copied.")).to_have_count(1)
     copied = page.evaluate("navigator.clipboard.readText()")
@@ -213,15 +218,15 @@ def test_the_sdk_is_a_choice(open_studio: Open, studio_root: Path) -> None:
     dialog = open_export(page)
     code = dialog.get_by_role("region", name="The file's code")
     expect(code).to_contain_text("from anthropic import")
-    expect(dialog.get_by_role("radio", name="Anthropic SDK")).to_be_checked()
+    expect(dialog.get_by_role("radio", name="Anthropic")).to_be_checked()
     shoot(page, "38-export-choice", "light")
-    dialog.get_by_role("radio", name="Google Gen AI SDK").check(force=True)
+    dialog.get_by_role("radio", name="Google Gen AI").check(force=True)
     expect(dialog).to_contain_text("This workflow cannot be written for the Google Gen AI SDK yet.")
     problems = dialog.get_by_role("list", name="Problems")
-    expect(problems).to_contain_text("Export it for the Anthropic SDK instead")
+    expect(problems).to_contain_text("Export it for the Anthropic SDK instead.")
     expect(code).to_have_count(0)
     expect(dialog.get_by_role("button", name="Write file")).to_have_count(0)
-    dialog.get_by_role("radio", name="Anthropic SDK").check(force=True)
+    dialog.get_by_role("radio", name="Anthropic").check(force=True)
     expect(code).to_be_visible()
     dialog.get_by_role("button", name="Write file").click()
     expect(dialog.get_by_role("heading", name="weekly_brief_anthropic.py is in ")).to_be_focused()
@@ -236,6 +241,9 @@ def test_everything_fits_a_small_window(open_studio: Open, studio_root: Path) ->
         dialog = open_export(page)
         write = dialog.get_by_role("button", name="Write file")
         expect(write).to_be_in_viewport(ratio=1)
+        for name in ("OpenAI", "Anthropic", "Google Gen AI"):  # words, not empty places
+            assert dialog.get_by_text(name, exact=True).bounding_box()["width"] > 30
+        page.screenshot(path=SCREENS / f"37-export-small-{width}-top.png")
         assert page.evaluate(CUT_OFF) == []
         code = dialog.get_by_role("region", name="The file's code")
         code.scroll_into_view_if_needed()

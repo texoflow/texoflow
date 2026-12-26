@@ -8,6 +8,7 @@ so no path ever comes from the page.
 from __future__ import annotations
 
 import hashlib
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +36,7 @@ def preview(workspace: Workspace, flow: str, target: str) -> dict[str, Any]:
         workflow, name = _open(workspace, flow, target)
         exported = _export(workspace, workflow, name)
     except SpecError as exc:
-        problems = [workspace.diagnostic(d) for d in exc.diagnostics]
+        problems = [workspace.diagnostic(_on_the_page(d)) for d in exc.diagnostics]
         return {"target": name, "file": None, "problems": problems}
     in_the_way = _in_the_way(exported)
     return {
@@ -107,6 +108,12 @@ def _export(workspace: Workspace, workflow: Workflow, target: str) -> Exported:
     if not place.is_file() or place.is_symlink():
         check_place(place)
     return export_workflow(workflow, target, place)
+
+
+def _on_the_page(problem: Diagnostic) -> Diagnostic:
+    """Without the words for the terminal: the choice is right above the message."""
+    before, terminal, _ = problem.fix.partition(" (in a terminal: ")
+    return replace(problem, fix=f"{before}.") if terminal else problem
 
 
 def _in_the_way(exported: Exported) -> Diagnostic | None:

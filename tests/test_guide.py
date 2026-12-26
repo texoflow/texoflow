@@ -237,6 +237,16 @@ def test_the_agents_page_fits_together(example: Any, tmp_path: Path) -> None:
     load(path, project=project, provider=FakeProvider())
 
 
+def test_the_export_page_shows_what_is_written() -> None:
+    written = ROOT / "tests" / "export" / "expected" / "review_loop_openai.txt"
+    [shown] = [
+        text
+        for text in blocks(ROOT / "guide" / "export.md", "python")
+        if text.startswith("async def run(")
+    ]
+    assert shown in written.read_text(encoding="utf-8")
+
+
 def test_the_reference_pages_are_up_to_date() -> None:
     spec = importlib.util.spec_from_file_location(
         "make_reference", ROOT / "scripts" / "make_reference.py"

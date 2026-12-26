@@ -66,12 +66,13 @@ export function Export({ flow, project, titleOfStep, onStep, onClose }: ExportPr
   }, [address, turn]);
 
   const current = answer?.address === address && answer.turn === turn ? answer : null;
-  const file = current?.preview?.file ?? null;
-  const problems = current?.preview?.problems ?? [];
-  /** Nothing stands in the way of writing the file. */
-  const ready = file !== null && problems.length === 0;
+  const busy = current === null;
+  /** While the next file is prepared, the last one stays: the dialog keeps its size. */
+  const { preview = null, error = null } = current ?? answer ?? {};
+  const file = preview?.file ?? null;
+  const problems = preview?.problems ?? [];
   /** The SDK on screen. While another one is prepared, it is the one that was picked. */
-  const chosen = target === FITTING ? (current?.preview?.target ?? "") : target;
+  const chosen = target === FITTING ? (preview?.target ?? "") : target;
   const sdk = targets.find(({ name }) => name === chosen)?.title;
 
   /** The new version is read from the top: a second press must not write it unseen. */
@@ -100,6 +101,27 @@ export function Export({ flow, project, titleOfStep, onStep, onClose }: ExportPr
       setWriting(false);
     }
   };
+
+  const reasons = problems.length > 0 && (
+    <ul className="problems" aria-label="Problems">
+      {problems.map((problem, index) => (
+        <li key={index}>
+          <ProblemNotice problem={problem}>
+            {problem.node !== null && (
+              <StepLink
+                title={titleOfStep(problem.node)}
+                step={problem.node}
+                onStep={(step) => {
+                  dialog.current?.close();
+                  onStep(step);
+                }}
+              />
+            )}
+          </ProblemNotice>
+        </li>
+      ))}
+    </ul>
+  );
 
   return (
     <dialog className="modal export" aria-labelledby="export-title" ref={dialog} onClose={onClose}>
@@ -142,12 +164,18 @@ export function Export({ flow, project, titleOfStep, onStep, onClose }: ExportPr
           </div>
         </div>
       ) : (
-        <div className={file ? "export-body" : "export-body export-alone"}>
-          <div className="export-about">
+        <div className={file ? "export-body" : "export-body export-alone"} aria-busy={busy}>
+          <div
+            className="export-about"
+            {...(file && { tabIndex: 0, role: "region", "aria-label": "About this file" })}
+          >
             {targets.length > 1 && (
               <Segments
                 label="SDK"
-                options={targets.map(({ name, title }) => ({ value: name, label: title }))}
+                options={targets.map(({ name, title }) => ({
+                  value: name,
+                  label: title.replace(/ SDK$/, ""),
+                }))}
                 value={chosen}
                 onChange={(next) => {
                   setRefusal(null);
@@ -156,7 +184,7 @@ export function Export({ flow, project, titleOfStep, onStep, onClose }: ExportPr
               />
             )}
             <p role="status">
-              {current === null
+              {busy
                 ? "Preparing the file."
                 : file
                   ? `One Python file for the ${sdk ?? "SDK"}. It runs without Texo Flow and is yours to change: the Studio never reads it back.`
@@ -164,27 +192,8 @@ export function Export({ flow, project, titleOfStep, onStep, onClose }: ExportPr
                     ? `This workflow cannot be ${sdk ? `written for the ${sdk}` : "exported"} yet.`
                     : "The file could not be prepared."}
             </p>
-            {current?.error && <Problem error={current.error} />}
-            {problems.length > 0 && (
-              <ul className="problems" aria-label="Problems">
-                {problems.map((problem, index) => (
-                  <li key={index}>
-                    <ProblemNotice problem={problem}>
-                      {problem.node !== null && (
-                        <StepLink
-                          title={titleOfStep(problem.node)}
-                          step={problem.node}
-                          onStep={(step) => {
-                            dialog.current?.close();
-                            onStep(step);
-                          }}
-                        />
-                      )}
-                    </ProblemNotice>
-                  </li>
-                ))}
-              </ul>
-            )}
+            {error && <Problem error={error} />}
+            {!file && reasons}
             {file && (
               <section className="stack" aria-labelledby="export-losses">
                 <h3 id="export-losses">What the file leaves out</h3>
@@ -214,9 +223,10 @@ export function Export({ flow, project, titleOfStep, onStep, onClose }: ExportPr
           )}
         </div>
       )}
-      {(written !== null || refusal !== null || ready) && (
+      {(written !== null || refusal !== null || file !== null) && (
         <div className="export-foot">
           {refusal && <Problem error={refusal} />}
+          {!written && !refusal && reasons}
           {!written && !refusal && file?.replaces && (
             <Notice
               kind="warning"
@@ -235,12 +245,14 @@ export function Export({ flow, project, titleOfStep, onStep, onClose }: ExportPr
               </Button>
             ) : refusal ? (
               <Button onClick={again}>Load it again</Button>
+            ) : problems.length > 0 ? (
+              <Button onClick={again}>Check again</Button>
             ) : (
-              ready && (
+              file && (
                 <Button
                   kind="primary"
-                  aria-disabled={writing}
-                  onClick={writing ? undefined : () => void write(file)}
+                  aria-disabled={writing || busy}
+                  onClick={writing || busy ? undefined : () => void write(file)}
                 >
                   {file.replaces ? "Replace file" : "Write file"}
                 </Button>
@@ -312,7 +324,7 @@ function CopyButton({ text, what }: { text: string; what: string }) {
         }}
       >
         {state === "copied" ? <Check size={ICON} aria-hidden /> : <Copy size={ICON} aria-hidden />}
-        Copy {what}
+        {state === "copied" ? "Copied" : `Copy ${what}`}
       </Button>
       <span className="hidden-text" role="status">
         {said[state]}

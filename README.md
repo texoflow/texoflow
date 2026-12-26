@@ -140,6 +140,7 @@ not covered.
 - [Workflows](https://github.com/texoflow/texoflow/blob/main/guide/workflows.md)
 - [The Studio](https://github.com/texoflow/texoflow/blob/main/guide/studio.md)
 - [Texo Flow in your program](https://github.com/texoflow/texoflow/blob/main/guide/python.md)
+- [Export to Python](https://github.com/texoflow/texoflow/blob/main/guide/export.md)
 - [Security](https://github.com/texoflow/texoflow/blob/main/guide/security.md)
 - [Command line reference](https://github.com/texoflow/texoflow/blob/main/guide/cli.md)
 - [File format reference](https://github.com/texoflow/texoflow/blob/main/guide/file-format.md)

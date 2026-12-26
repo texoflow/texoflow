@@ -53,7 +53,7 @@ shows the commands to run it.
 
 A file from an earlier export is replaced only when you press "Replace file", and that drops your
 changes in it. A file of your own with the same name is never touched. If the workflow cannot be
-exported, the Studio lists the reasons. In a terminal, [`texo export`](cli.md#texo-export) does the same.
+exported, the Studio lists the reasons. [Export to Python](export.md) says more about the file.
 
 ## Outline and keyboard
 

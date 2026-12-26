@@ -96,6 +96,7 @@
   border-radius: calc(var(--radius-control) - 1px);
   color: var(--ink-muted);
   font-weight: var(--weight-medium);
+  white-space: nowrap;
   cursor: pointer;
 }
 

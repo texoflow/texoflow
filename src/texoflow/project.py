@@ -46,8 +46,9 @@ Its ``test`` package is not in the official list, but can start programs too."""
 _FUNCTION_RE = re.compile(r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*$")
 _IMPORT_LINE_RE = re.compile(r"^.*import(?:.*\\\r?\n)*.*$", re.MULTILINE)
 """A line with an import, and the lines it is continued on with a backslash."""
-_HOST_RE = re.compile(r"[\w.:-]+")
-"""Commands shown to the user name the host: nothing in it may mean something to a shell."""
+_HOST_RE = re.compile(r"[\w.:-]+", re.ASCII)
+"""Commands shown to the user name the host: nothing in it may mean something to a shell, and
+no letter may look like another one."""
 _MODEL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*:\S+$")
 
 
@@ -105,7 +106,8 @@ class ProviderConfig(SpecModel):
             )
         if not _HOST_RE.fullmatch(parts.hostname or ""):
             raise ValueError(
-                "base_url needs a plain host name or address, like https://api.openai.com/v1"
+                "base_url needs a plain host name or address, like https://api.openai.com/v1; "
+                "write a name with other letters in its xn-- form"
             )
         if parts.scheme == "http" and self.api_key is not None and not is_local(self.base_url):
             raise ValueError(

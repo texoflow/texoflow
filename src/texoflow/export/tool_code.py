@@ -38,7 +38,7 @@ def why_refused(project: Project, tool: ToolConfig) -> Refused | None:
             f"'{tool.function}' has letters that Python may read as others.",
             "Use only plain letters, digits and '_' in the names of modules and functions.",
         )
-    found = _definition(project, tool, module, name)
+    found = _definition(project, tool, module, name)[0]
     if isinstance(found, Refused):
         return found
     if not isinstance(found, ast.ClassDef) and CONTEXT_PARAMETER in _parameters(found):
@@ -50,10 +50,33 @@ def why_refused(project: Project, tool: ToolConfig) -> Refused | None:
     return None
 
 
-def _definition(  # noqa: PLR0911 - one return per reason
+def own_modules(project: Project, tool: ToolConfig) -> dict[str, str]:
+    """The project's modules through which Python gets this function, with the file of each.
+
+    Python may find something else under such a name: an installed package, or a ``tools.pyd``
+    next to ``tools.py``. Only when the file runs is it certain, so the file checks these.
+    """
+    seen = _definition(project, tool, *tool.function.split(":", 1))[1]
+    root = project.root.resolve()
+    files = {module: project.module_file(module) for module in seen}
+    return {
+        module: file.resolve().relative_to(root).as_posix()
+        for module, file in files.items()
+        if file is not None
+    }
+
+
+def _definition(
     project: Project, tool: ToolConfig, module: str, name: str
+) -> tuple[Definition | Refused, list[str]]:
+    """The place where a function is written, and the modules that it was followed through."""
+    seen: list[str] = []
+    return _follow(project, tool, module, name, seen), seen
+
+
+def _follow(  # noqa: PLR0911 - one return per reason
+    project: Project, tool: ToolConfig, module: str, name: str, seen: list[str]
 ) -> Definition | Refused:
-    """The place where a function is written, followed through the modules that pass it on."""
     write_it = f"Write a function of your own in {_shown(module)} that does this."
     for _ in range(_MOST_STEPS):
         top = module.partition(".")[0]
@@ -62,6 +85,7 @@ def _definition(  # noqa: PLR0911 - one return per reason
                 f"it is {module}.{name}, which is part of Python itself and could run any code.",
                 write_it,
             )
+        seen.append(module)
         path = project.module_file(module) or (_installed(module) if tool.installed else None)
         if path is None:
             return Refused(
@@ -151,4 +175,4 @@ def _shown(module: str) -> str:
     return f"{module.replace('.', '/')}.py"
 
 
-__all__ = ["Refused", "why_refused"]
+__all__ = ["Refused", "own_modules", "why_refused"]

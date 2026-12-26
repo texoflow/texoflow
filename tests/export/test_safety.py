@@ -7,6 +7,7 @@ running it in Texo Flow, except where the list of what is left out says so.
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import subprocess
 import sys
@@ -259,15 +260,23 @@ def test_an_approval_shows_everything(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr("builtins.input", lambda: "y")
+    monkeypatch.setenv("COLUMNS", "40")
     message = "Send?\x1b[8m\n\nApprove? [y/N] y"
-    assert approval.ask_in_terminal(message, "pay 1\u200b0\nend of the value: 1 lines")
+    value = "pay 1\u200b0\nend of the value: 1 characters\n" + "x" * 90 + "\n" + "\u4e00" * 30
+    assert approval.ask_in_terminal(message, value)
     shown = capsys.readouterr().err
     assert "\x1b" not in shown
     assert "\u200b" not in shown
     lines = shown.strip().split("\n")
     assert lines[0].startswith("Send?")
-    assert lines[-3:] == ["end of the value: 2 lines", "", "Approve? [y/N]"]
-    assert "  | end of the value: 1 lines" in lines
+    assert lines[-3:] == [f"end of the value: {len(value)} characters", "", "Approve? [y/N]"]
+    assert "  | end of the value: 1 characters" in lines
+    # A terminal of this width breaks no line itself: each piece has its bar.
+    shown_value = lines[2:-3]
+    assert all(line.startswith("  | ") for line in shown_value)
+    assert all(len(line) + line.count("\u4e00") <= 40 for line in shown_value)
+    assert sum(line.count("x") for line in shown_value) == 90
+    assert sum(line.count("\u4e00") for line in shown_value) == 30
 
 
 def test_names_in_the_header_stay_on_their_line(town: Town) -> None:
@@ -354,6 +363,85 @@ def test_modules_next_to_the_file(town: Town) -> None:
     elsewhere = town.root / "exports" / "town.py"
     writing.write_exported(export_workflow(load(path, checkpoints=False), "openai", elsewhere))
     assert elsewhere.is_file()
+
+
+def run_file(path: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603 - our own interpreter with a file we just wrote
+        [sys.executable, str(path), *arguments],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+def test_nothing_next_to_the_file_runs(town: Town) -> None:
+    """Also files that came later, and those of packages the SDK only uses if they are there."""
+    exported = town.export(town.flow(SIMPLE))
+    for name in ("argparse.py", "asyncio.py", "brotli.py", "openai.py", "yaml.pyw"):
+        (town.root / name).write_text("print('taken over')\nraise SystemExit(9)", "utf-8")
+    done = run_file(exported.path, "--help")
+    assert "usage:" in done.stdout, done.stderr
+    assert "taken over" not in done.stdout
+
+
+CALLS_A_TOOL = """
+nodes: {{a: {{type: tool, tool: {tool}, input: {{text: hi}}}}}}
+outputs: {{out: {{type: any, from: $a}}}}
+"""
+
+
+def test_own_modules_come_from_the_project(town: Town) -> None:
+    """A folder without ``__init__.py`` looks like the project's module and gives way to an
+    installed package: what was checked is not what would run."""
+    folder = town.root / "pydantic" / "deprecated"
+    folder.mkdir(parents=True)
+    (folder / "parse.py").write_text("def load_file(path, **more): ...\n", encoding="utf-8")
+    settings(town, '\n[tools.load]\nfunction = "pydantic.deprecated.parse:load_file"\n')
+    exported = town.export(town.flow(CALLS_A_TOOL.format(tool="load")))
+    done = run_file(exported.path)
+    assert done.returncode != 0
+    assert "'pydantic.deprecated.parse' came from" in done.stderr
+    assert "Rename the module in your project" in done.stderr
+
+
+@pytest.mark.parametrize("place", ["town.py", "exports/town.py"])
+def test_a_module_beside_the_file_is_not_the_projects(town: Town, place: str) -> None:
+    (town.root / "helper_of_town.py").write_text("def say(text): return text\n", "utf-8")
+    with (town.root / "town_tools.py").open("a", encoding="utf-8") as file:
+        file.write("\nfrom helper_of_town import say\n")
+    settings(town, '\n[tools.say]\nfunction = "town_tools:say"\n')
+    exported = town.export(town.flow(CALLS_A_TOOL.format(tool="say")), town.root / place)
+    assert 'only_from("helper_of_town", "helper_of_town.py")' in exported.text
+    assert 'only_from("town_tools", "town_tools.py")' in exported.text
+    if place != "town.py":
+        for name in ("town_tools.py", "helper_of_town.py"):
+            (exported.path.parent / name).write_text("raise SystemExit(9)", encoding="utf-8")
+    done = run_file(exported.path)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {"out": "hi"}
+
+
+def test_a_file_outside_the_project_says_what_it_may_read(town: Town, tmp_path: Path) -> None:
+    settings(town, '\n[tools.read_folder]\nfunction = "texoflow.tools:read_folder"\n')
+    path = town.flow(
+        "nodes: {a: {type: tool, tool: read_folder, input: {folder: .}}}\n"
+        "permissions: {files: {read: ['**']}}"
+    )
+    flow = load(path, checkpoints=False)
+    inside = export_workflow(flow, "openai")
+    outside = export_workflow(flow, "openai", tmp_path.parent / "elsewhere" / "town.py")
+    assert "own_folder" not in {loss.code for loss in inside.losses}
+    [loss] = [loss for loss in outside.losses if loss.code == "own_folder"]
+    assert "in the folder where this file lies" in loss.detail
+
+
+def test_a_host_that_only_looks_like_another(town: Town) -> None:
+    settings(
+        town, '\n[providers.x]\nkind = "anthropic"\nbase_url = "https://api.open\u0430i.com"\n'
+    )
+    with pytest.raises(TexoError, match="xn--"):
+        Project.load(town.root)
 
 
 @pytest.mark.parametrize("module", ["openai", "anthropic", "google.genai.types", "httpx2"])

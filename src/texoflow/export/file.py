@@ -61,9 +61,20 @@ _OWN_IMPORTS = {
     "asynccontextmanager": "from contextlib import asynccontextmanager",
     "asyncio": "import asyncio",
     "json": "import json",
+    "os": "import os",
     "partial": "from functools import partial",
     "sys": "import sys",
 }
+_STARTS_WITH = {"import os", "import sys"}
+_START = """\
+import os
+import sys
+
+# Installed modules come first, as in Texo Flow: no file next to this one takes their place.
+if __name__ == "__main__" and os.path.realpath(sys.path[0]) == os.path.dirname(
+    os.path.realpath(__file__)
+):
+    del sys.path[0]"""
 MARK = "Written by Texo Flow"
 """Stands in the docstring of every exported file: only such files are ever replaced."""
 _PACKAGES = {"httpx2": "httpx2>=2,<3", "jinja2": "jinja2>=3.1.6,<4"}
@@ -144,6 +155,7 @@ class _FileWriter:
                 "templates",
                 "files",
                 "web",
+                "modules",
             ]
         )
         self.names = Names({*self.parts.names(), *_OWN_NAMES, *_OWN_IMPORTS})
@@ -337,7 +349,11 @@ class _FileWriter:
         """The file as text, with the helpers it needs and nothing else."""
         connections = self._connections()
         main = self._main()
-        constants = self.material.constants
+        checks = [
+            lay_out(call("only_from", Text(module), Text(file)))
+            for module, file in sorted(self.material.modules.items())
+        ]
+        constants = [*(["\n".join(checks)] if checks else []), *self.material.constants]
         written = "\n".join(["", *constants, *connections, *body, *main])
         used = _names_in(ast.parse(written))
         copied = self.parts.copy(used)
@@ -351,10 +367,10 @@ class _FileWriter:
         above = _in_order([(name, d) for name, d in definitions if name in early])
 
         root = self._root()
-        needs_path = bool(self.material.imports) and self.path.parent != self._project_root()
+        needs_path = bool(self.material.modules)
         at_top = [f"ROOT = {root}"] if "ROOT" in copied.definitions or needs_path else []
         if needs_path:
-            at_top.append("sys.path.append(str(ROOT))  # the project's own modules are there")
+            at_top.append("sys.path.append(str(ROOT))  # the project's own modules, last of all")
         above = [(name, d) for name, d in above if name != "ROOT"]
         below = [(name, d) for name, d in below if name != "ROOT"]
 
@@ -369,14 +385,18 @@ class _FileWriter:
         left_out = tuple(losses(self.workflow, self.target))
         if "render" in copied.definitions:
             left_out = (*left_out, TEMPLATE_LIMITS)
+        uses_files = "_may_use" in copied.definitions
+        if uses_files:
+            left_out = (*left_out, *self._own_folder())
 
         commands = self._commands(packages)
-        beside = self._beside("ROOT" in copied.definitions)
+        beside = self._beside(uses_files)
 
         sections = [
             "\n".join(self._header(commands, beside, left_out)),
             "from __future__ import annotations",
-            _import_block(lines, [] if needs_path else own),
+            _START,
+            _import_block(lines - _STARTS_WITH, [] if needs_path else own),
         ]
         if at_top:
             sections.append("\n".join(at_top))
@@ -402,6 +422,16 @@ class _FileWriter:
             commands=commands,
             beside=beside,
         )
+
+    def _own_folder(self) -> Iterable[Loss]:
+        """Outside the project, "the project folder" is whatever folder the file lies in."""
+        if not self.path.is_relative_to(self._project_root()):
+            yield Loss(
+                "own_folder",
+                "The project folder as the only place for files",
+                "This file lies outside the project. What the workflow may read and write in the "
+                "project folder, it may now read and write in the folder where this file lies.",
+            )
 
     def _project_root(self) -> Path:
         return self.workflow.project.root.resolve()
@@ -437,8 +467,7 @@ class _FileWriter:
         """What has to come along to a place outside the project."""
         if self.path.is_relative_to(self._project_root()):
             return ()
-        modules = sorted({module for module, _ in self.material.imports.values()})
-        found = [f"{module.replace('.', '/')}.py" for module in modules]
+        found = sorted(self.material.modules.values())
         return (*found, *(["the project files it works with"] if uses_files else []))
 
     def _header(

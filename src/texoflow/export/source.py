@@ -165,7 +165,8 @@ class Parts:
         found: set[str] = set()
         for module in self.modules:
             found |= {*module.definitions, *module.imports, *module.own}
-        return frozenset(found)
+        # And what comes along from other modules of Texo Flow.
+        return frozenset(found) | self.copy(found).definitions.keys()
 
     def copy(self, names: Iterable[str]) -> Copied:
         """These definitions and, step by step, all they use."""

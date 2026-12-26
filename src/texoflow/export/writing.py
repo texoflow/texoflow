@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import sys
+from importlib.machinery import all_suffixes
 from importlib.util import find_spec
 from pathlib import Path
 
@@ -64,14 +65,16 @@ def check_place(path: Path, *, replace: bool = False) -> None:
 def check_neighbours(exported: Exported) -> None:
     """Raise ``TexoError`` if the file would import something else than it should.
 
-    Python looks for modules next to a program first. Texo Flow looks there last: a project's
-    ``json.py`` never runs in place of Python's own ``json``.
+    The file itself has Python look next to it last, as Texo Flow does. This is for the time
+    before that, for other programs that import the file, and for files somebody changes.
     """
     wanted = (sys.stdlib_module_names - _NEVER_LOADED) | _OF_SDKS | exported.modules
     with contextlib.suppress(OSError):  # the folder may not be there yet
         for entry in sorted(exported.path.parent.iterdir()):
             name = entry.name.partition(".")[0]
-            is_module = entry.suffix in _MODULE_FILES or (entry / "__init__.py").is_file()
+            is_module = entry.suffix in _MODULE_FILES or any(
+                (entry / f"__init__{suffix}").is_file() for suffix in _MODULE_FILES
+            )
             if name in wanted and is_module and entry != exported.path:
                 raise TexoError(
                     f"'{entry.name}' lies next to the file. Python would load it in place of the "
@@ -82,7 +85,7 @@ def check_neighbours(exported: Exported) -> None:
                 )
 
 
-_MODULE_FILES = frozenset({".py", ".pyc", ".pyd", ".so"})
+_MODULE_FILES = frozenset({*all_suffixes(), ".py", ".pyw", ".pyc", ".pyd", ".so"})
 _NEVER_LOADED = frozenset(
     {"antigravity", "idlelib", "lib2to3", "test", "this", "tkinter", "turtle", "turtledemo"}
 )

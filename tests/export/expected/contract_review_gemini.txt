@@ -17,12 +17,20 @@ Texo Flow does more for a run than this file:
 
 from __future__ import annotations
 
+import os
+import sys
+
+# Installed modules come first, as in Texo Flow: no file next to this one takes their place.
+if __name__ == "__main__" and os.path.realpath(sys.path[0]) == os.path.dirname(
+    os.path.realpath(__file__)
+):
+    del sys.path[0]
+
 import argparse
 import asyncio
 import copy
 import json
 import re
-import sys
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import dataclass

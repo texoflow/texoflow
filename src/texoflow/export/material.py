@@ -24,7 +24,8 @@ from texoflow.export.code import (
     quoted,
 )
 from texoflow.export.targets import Target
-from texoflow.project import BUILTIN_TOOLS, ModelRef, ProviderConfig
+from texoflow.export.tool_code import own_modules
+from texoflow.project import BUILTIN_TOOLS, ModelRef, ProviderConfig, ToolConfig
 from texoflow.providers._sdk import DEFAULT_URLS
 from texoflow.providers.pricing import is_local
 from texoflow.runtime.context import Runtime
@@ -85,6 +86,8 @@ class Material:
     """Environment variable -> what its key is for."""
     imports: dict[str, tuple[str, str]] = field(default_factory=dict)
     """The project's own functions: name in the file -> (module, function)."""
+    modules: dict[str, str] = field(default_factory=dict)
+    """The project's own modules that those come from -> the file of each."""
     _named: dict[str, str] = field(default_factory=dict)
     _variables: dict[tuple[str, str], str] = field(default_factory=dict)
     """(Secret, server) -> the environment variable that holds the key."""
@@ -249,7 +252,7 @@ class Material:
         function = (
             _ready_made(config.function, layers)
             if config.function in BUILTIN_TOOLS
-            else Code(self.function(config.function))
+            else Code(self.function(config))
         )
         return self.constant(
             name,
@@ -264,9 +267,10 @@ class Material:
             ),
         )
 
-    def function(self, path: str) -> str:
+    def function(self, tool: ToolConfig) -> str:
         """The name under which one of the project's own functions is imported."""
-        module, function = path.split(":", 1)
+        module, function = tool.function.split(":", 1)
+        self.modules.update(own_modules(self.runtime.project, tool))
         for name, known in self.imports.items():
             if known == (module, function):
                 return name

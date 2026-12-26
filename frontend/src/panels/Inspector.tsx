@@ -84,9 +84,9 @@ export function Inspector(props: InspectorProps) {
     title = "New agent";
     body = (
       <AgentEditor
-        key={newForm(selection.from)}
+        key={newForm(flow?.name, selection.from)}
         agent={null}
-        place={newForm(selection.from)}
+        place={newForm(flow?.name, selection.from)}
         forms={forms}
         schema={schemas.agent}
         choices={choices}

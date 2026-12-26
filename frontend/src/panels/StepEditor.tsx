@@ -41,6 +41,8 @@ export interface StepEditing {
   remove: (path: string) => void;
   /** Save a one-off agent as a library agent, then use it in this step. */
   promote: (path: string) => Promise<string | null>;
+  /** The step at this path is a new one now: what was kept for the one before is dropped. */
+  renew: (path: string) => void;
   add: (step: Dropped, parent: string | null, after: string | null) => void;
   stock: Stock;
 }
@@ -117,7 +119,16 @@ export function StepEditor(props: StepEditorProps) {
         .map((problem, index) => (
           <ProblemNotice key={index} problem={problem} />
         ))}
-      {repeated && <KindChoice node={node} stock={editing.stock} onChange={update} />}
+      {repeated && (
+        <KindChoice
+          node={node}
+          stock={editing.stock}
+          onChange={(next) => {
+            editing.renew(path);
+            update(next);
+          }}
+        />
+      )}
       {node.type === "agent" && (
         <AgentChoice
           id={path}

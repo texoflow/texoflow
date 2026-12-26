@@ -18,6 +18,8 @@ Repairs only.
   message for a date that does not exist, such as `2026-13-01`, now names the line.
 - Studio: unticking the last tool of an agent step left the step with all of its agent's tools. It now has none,
   as `tools: []` says in the file. A button gives the step its agent's tools again.
+- Studio: "Save to library" could open the half-written agent of another step with the same name, in another
+  workflow or already removed, and then put that agent into this step. Each step's form is now its own.
 
 ## [0.1.0] - 2026-12-26
 

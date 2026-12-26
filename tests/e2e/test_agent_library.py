@@ -173,6 +173,53 @@ def test_a_one_off_agent_goes_to_the_library(open_studio: Open, studio_root: Pat
     assert load_agent(studio_root / "agents" / "risk_reader.agent.yaml").model.name == "Risk reader"
 
 
+ONE_OFF = """version: 1
+name: {name}
+nodes:
+  new_agent:
+    type: agent
+    agent: {{name: {agent}, description: Writes., task: Write about {name}., model: fast}}
+    input: hi
+"""
+
+
+def test_a_kept_agent_form_stays_with_its_step(open_studio: Open, studio_root: Path) -> None:
+    folder = studio_root / "workflows"
+    for name, agent in (("alpha", "Ann"), ("beta", "Ben")):
+        text = ONE_OFF.format(name=name, agent=agent)
+        (folder / f"{name}.flow.yaml").write_text(text, "utf-8")
+    page = open_studio(studio_root, path="/?flow=alpha")
+    inspector = page.get_by_role("complementary", name="Inspector")
+    form = page.get_by_role("form", name="New agent")
+    to_library = inspector.get_by_role("button", name="Save to library")
+    step(page, "Ann").click()
+    to_library.click()
+    form.get_by_label("Description", exact=True).fill("Half written.")
+
+    # The step of another workflow has the same name in its file, but not the same agent.
+    page.get_by_label("Workflow", exact=True).select_option("beta")
+    step(page, "Ben").click()
+    to_library.click()
+    expect(form.get_by_label("Name", exact=True)).to_have_value("Ben")
+    expect(form.get_by_label("Task", exact=True)).to_have_value("Write about beta.")
+
+    # What was typed for the first one is still there.
+    page.get_by_label("Workflow", exact=True).select_option("alpha")
+    step(page, "Ann").click()
+    to_library.click()
+    expect(form.get_by_label("Description", exact=True)).to_have_value("Half written.")
+
+    # A new step takes the name of the removed one. It starts afresh.
+    step(page, "Ann").click()
+    page.keyboard.press("Delete")
+    expect(step(page, "Ann")).to_have_count(0)
+    page.get_by_role("tab", name="Steps").click()
+    library(page).get_by_role("button", name="Add agent step").click()
+    assert page.locator(".react-flow__node").get_attribute("data-id") == "new_agent"
+    to_library.click()
+    expect(form.get_by_label("Name", exact=True)).to_have_value("New agent")
+
+
 def test_an_agent_changed_on_disk_is_not_overwritten(open_studio: Open, studio_root: Path) -> None:
     path = studio_root / "agents" / "brief_writer.agent.yaml"
     open_studio.requests_may_fail = True

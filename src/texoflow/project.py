@@ -328,7 +328,9 @@ class Project:
 
     root: Path
     config: ProjectConfig = field(default_factory=ProjectConfig)
-    _agents: dict[str, Document[AgentSpec]] | None = field(default=None, repr=False)
+    _agents: tuple[dict[str, Document[AgentSpec]], list[Diagnostic]] | None = field(
+        default=None, repr=False
+    )
 
     @classmethod
     def load(cls, root: Path) -> Project:
@@ -493,7 +495,14 @@ class Project:
         return found
 
     def agents(self) -> dict[str, Document[AgentSpec]]:
-        """Every agent in ``agents/``, by id (loaded once)."""
+        """Every agent in ``agents/``, by id. A ``SpecError`` if one of the files is broken."""
+        found, problems = self.readable_agents()
+        if problems:
+            raise SpecError(problems)
+        return found
+
+    def readable_agents(self) -> tuple[dict[str, Document[AgentSpec]], list[Diagnostic]]:
+        """The agents whose files can be read, and what is wrong with the others (loaded once)."""
         if self._agents is None:
             found: dict[str, Document[AgentSpec]] = {}
             folder = self.root / "agents"
@@ -516,7 +525,5 @@ class Project:
                     problems.extend(exc.diagnostics)
                     continue
                 found[doc.model.id] = doc
-            if problems:
-                raise SpecError(problems)
-            self._agents = found
+            self._agents = (found, problems)
         return self._agents

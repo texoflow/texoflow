@@ -16,7 +16,7 @@ from texoflow.errors import BudgetError, PermissionDenied, RunError
 from texoflow.project import ModelRef, ToolConfig
 from texoflow.providers.base import ChatRequest, Message, ToolCall, ToolSpec
 from texoflow.runtime.budget import Budget
-from texoflow.runtime.context import RunContext, as_text
+from texoflow.runtime.context import RunContext, as_text, tools_in_threads
 from texoflow.runtime.replies import check_reply, repair_message, schema_failure
 from texoflow.runtime.schema import input_with_defaults, object_schema, problems
 from texoflow.security.permissions import Grant
@@ -320,18 +320,22 @@ async def run_agent(
     if agent.limits.timeout_s is None:
         result = await loop.run(value)
     else:
-        try:
-            async with asyncio.timeout(agent.limits.timeout_s):
-                result = await loop.run(value)
-        except TimeoutError:
-            in_thread = bool(ctx.threads_started) if node is None else node in ctx.threads_started
-            raise RunError(
-                f"Agent '{agent.name}' took longer than {agent.limits.timeout_s:g} s.",
-                "Raise limits.timeout_s on the agent, or make its task narrower."
-                + (" A Python tool may still be finishing in the background." if in_thread else ""),
-                node=node,
-                code="timeout",
-                retryable=not in_thread,
-            ) from None
+        with tools_in_threads() as started:
+            try:
+                async with asyncio.timeout(agent.limits.timeout_s):
+                    result = await loop.run(value)
+            except TimeoutError:
+                raise RunError(
+                    f"Agent '{agent.name}' took longer than {agent.limits.timeout_s:g} s.",
+                    "Raise limits.timeout_s on the agent, or make its task narrower."
+                    + (
+                        " A Python tool may still be finishing in the background."
+                        if started
+                        else ""
+                    ),
+                    node=node,
+                    code="timeout",
+                    retryable=not started,
+                ) from None
     result.cost_usd = own.spent
     return result

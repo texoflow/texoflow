@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -26,7 +26,7 @@ from texoflow.errors import BudgetError, ExprError, PermissionDenied, RunError, 
 from texoflow.nodes import HANDLERS, ApprovalPending, NodeCall, Rejected
 from texoflow.runtime.budget import Budget
 from texoflow.runtime.checkpoints import NodeRecord
-from texoflow.runtime.context import ApprovalRequest, RunContext
+from texoflow.runtime.context import ApprovalRequest, RunContext, tools_in_threads
 from texoflow.runtime.values import Scope, ensure_json
 from texoflow.security.redact import redact, redact_value
 from texoflow.spec.nodes import BranchNode, HumanApprovalNode, ToolNode
@@ -101,13 +101,6 @@ def _tool_at_work(error: RunError) -> bool:
     return error.diagnostic.code == "timeout" and not error.retryable
 
 
-def _steps_in(pn: PlanNode) -> Iterator[str]:
-    """The step and every step inside it (a loop's or a map's)."""
-    yield pn.id
-    for inner in pn.body.nodes.values() if pn.body is not None else ():
-        yield from _steps_in(inner)
-
-
 class Executor:
     """Runs plans. One executor can run many plans and nested graphs."""
 
@@ -123,7 +116,18 @@ class Executor:
         effort: Effort | None = None,
     ) -> Outcome:
         """Run one node with its retries, timeout and fallback model."""
-        effort = effort or Effort()
+        with tools_in_threads() as started:
+            return await self._tried(ctx, pn, scope, parent, effort or Effort(), started)
+
+    async def _tried(  # noqa: PLR0917 - internal; called in one place
+        self,
+        ctx: RunContext,
+        pn: PlanNode,
+        scope: Scope,
+        parent: Budget,
+        effort: Effort,
+        started: list[str],
+    ) -> Outcome:
         spec = pn.spec
         attempts = spec.retry.attempts if spec.retry else 1
         backoff = spec.retry.backoff_s if spec.retry else 0.0
@@ -136,7 +140,7 @@ class Executor:
                 effort.attempts += 1
                 call = NodeCall(ctx, pn, scope, budget, model, self)
                 try:
-                    output = await self._once(call)
+                    output = await self._once(call, started)
                 except (ApprovalPending, Rejected):
                     raise
                 except Exception as exc:  # noqa: BLE001 - every failure becomes a RunError
@@ -175,7 +179,7 @@ class Executor:
             )
         raise error
 
-    async def _once(self, call: NodeCall) -> Any:
+    async def _once(self, call: NodeCall, started: list[str]) -> Any:
         handler = HANDLERS[call.pn.spec.type]
         timeout = call.pn.spec.timeout_s
         if timeout is None:
@@ -185,18 +189,17 @@ class Executor:
                 async with asyncio.timeout(timeout):
                     output = await handler(call)
             except TimeoutError:
-                in_thread = not call.ctx.threads_started.isdisjoint(_steps_in(call.pn))
                 raise RunError(
                     f"Node '{call.id}' took longer than {timeout:g} s.",
                     "Raise timeout_s on the node, or make its work smaller."
                     + (
                         " A Python tool may still be finishing in the background."
-                        if in_thread
+                        if started
                         else ""
                     ),
                     node=call.id,
                     code="timeout",
-                    retryable=not in_thread,
+                    retryable=not started,
                 ) from None
         return ensure_json(output, f"Node '{call.id}' output")
 

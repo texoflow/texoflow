@@ -27,12 +27,26 @@ from texoflow.providers._sdk import DEFAULT_URLS
 from texoflow.providers.pricing import is_local
 from texoflow.security.redact import key_kind, key_matches, redact
 from texoflow.security.secrets import env_allowed
+from texoflow.spec.nodes import HttpNode
 from texoflow.spec.yamlio import FLOW_SUFFIX
 
 if TYPE_CHECKING:
     from texoflow.cli.servers import Server
     from texoflow.compile import Plan
     from texoflow.security.secrets import DefaultSource
+
+
+@dataclass
+class Used:
+    """What the workflows and agents of a project need."""
+
+    models: set[tuple[str, str]]
+    """(Provider, model)."""
+    secrets: dict[str, str] = field(default_factory=dict)
+    """By name: who uses it."""
+    hosts: dict[str, set[str]] = field(default_factory=dict)
+    """By name of the secret: where ``http`` steps send it."""
+
 
 _PACKAGES = {
     "openai_compat": ("openai", "openai"),
@@ -176,11 +190,10 @@ def doctor(path: Path | None) -> int:
     root = project.root if project is not None else start
     if project is not None:
         _check_packages(project)
-        secrets: dict[str, str] = {}
-        models = _agent_models(project)
-        broken = _check_flows(project, flow_files(project), secrets, models)
-        problems += _check_keys(project, secrets) + broken
-        problems += _check_servers(project, models)
+        found_in = Used(models=_agent_models(project))
+        broken = _check_flows(project, flow_files(project), found_in)
+        problems += _check_keys(project, found_in) + broken
+        problems += _check_servers(project, found_in.models)
         _check_gitignore(project.root)
     # A folder that was named is what gets read; without one it is the whole project.
     folder = start if path is not None else root
@@ -278,8 +291,8 @@ def _other_host(provider: ProviderConfig) -> str | None:
     return None if own or is_local(address) else host
 
 
-def _check_keys(project: Project, others: dict[str, str]) -> int:
-    """The keys of the providers, and ``others``: secrets by name, with what uses them."""
+def _check_keys(project: Project, used: Used) -> int:
+    """The keys of the providers, and the other secrets that workflows use."""
     from texoflow.security.secrets import default_source, stored_secrets  # noqa: PLC0415
 
     needed = {
@@ -289,7 +302,7 @@ def _check_keys(project: Project, others: dict[str, str]) -> int:
     }
     if not needed:
         out.status("ok", "ok", "no provider needs a key (local models)")
-    others = {name: user for name, user in others.items() if name not in needed.values()}
+    others = {name: user for name, user in used.secrets.items() if name not in needed.values()}
     names = {*needed.values(), *others}
     if not names:
         return 0
@@ -334,17 +347,29 @@ def _check_keys(project: Project, others: dict[str, str]) -> int:
                 f"Fix: texo secrets set {escape(secret)}",
             )
     for secret, user in sorted(others.items()):
-        if secret in given or secret in stored:
-            out.status("ok", "ok", f"secret '{escape(secret)}' for {escape(user)} is stored")
-        else:
-            missing += 1
-            out.status(
-                "missing",
-                "error",
-                f"secret '{escape(secret)}' for {escape(user)} is not stored. "
-                f"Fix: texo secrets set {escape(secret)}",
-            )
+        hosts = sorted(used.hosts.get(secret, set()))
+        allowed = hosts if secret in given else stored.get(secret)
+        missing += _say_secret(secret, user, hosts, allowed)
     return missing
+
+
+def _say_secret(secret: str, user: str, hosts: list[str], allowed: list[str] | None) -> int:
+    """``allowed``: the hosts that the secret of a workflow may go to, or None if it is missing."""
+    what, name = f"secret '{escape(secret)}' for {escape(user)}", escape(secret)
+    if allowed is None:
+        host = f" --host {escape(hosts[0])}" if hosts else ""
+        out.status("missing", "error", f"{what} is not stored. Fix: texo secrets set {name}{host}")
+        return 1
+    if refused := [escape(host) for host in hosts if host not in allowed]:
+        out.status(
+            "problem",
+            "error",
+            f"{what} is stored, but may not go to {refused[0]}. Fix, if you trust it: "
+            f"texo secrets allow {name} {refused[0]}",
+        )
+        return 1
+    out.status("ok", "ok", f"{what} is stored")
+    return 0
 
 
 def _agent_models(project: Project) -> set[tuple[str, str]]:
@@ -442,10 +467,18 @@ def _say_model(model: str, server: Server, *, used: bool) -> int:
     return 0
 
 
-def _check_flows(
-    project: Project, paths: list[Path], secrets: dict[str, str], models: set[tuple[str, str]]
-) -> int:
-    """Check every workflow, and note what they ask for in ``secrets`` and ``models``."""
+def _hosts_of_secrets(plan: Plan) -> Iterator[tuple[str, str]]:
+    """The secrets that ``http`` steps send, each with the host it goes to."""
+    for step in plan.nodes.values():
+        if isinstance(step.spec, HttpNode) and step.spec.auth is not None:
+            host = urlsplit(step.spec.url).hostname or ""
+            yield step.spec.auth.secret, host.lower().rstrip(".")
+        if step.body is not None:
+            yield from _hosts_of_secrets(step.body)
+
+
+def _check_flows(project: Project, paths: list[Path], used: Used) -> int:
+    """Check every workflow, and note what they need in ``used``."""
     from texoflow.compile import compile_document  # noqa: PLC0415
     from texoflow.spec.yamlio import load_flow  # noqa: PLC0415
 
@@ -455,10 +488,12 @@ def _check_flows(
             result = compile_document(load_flow(path), project)
             broken += bool(result.errors)
             if result.plan is not None:
-                models.update(_plan_models(result.plan))
+                used.models.update(_plan_models(result.plan))
+                for secret, host in _hosts_of_secrets(result.plan):
+                    used.hosts.setdefault(secret, set()).add(host)
                 name = path.name.removesuffix(FLOW_SUFFIX)
                 for secret in result.plan.secrets:
-                    secrets.setdefault(secret, f"workflow '{name}'")
+                    used.secrets.setdefault(secret, f"workflow '{name}'")
         except SpecError:
             broken += 1
     if broken:

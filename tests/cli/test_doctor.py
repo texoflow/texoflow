@@ -174,6 +174,28 @@ def test_a_key_that_may_not_go_to_its_host_is_reported(texo: Texo, workdir: Path
     assert texo("doctor").exit_code == 0
 
 
+def test_a_secret_of_a_step_that_may_not_go_to_its_host_is_reported(
+    texo: Texo, workdir: Path
+) -> None:
+    texo("init", "--bare")
+    (workdir / "workflows" / "post.flow.yaml").write_text(
+        "version: 1\nname: post\ninputs: {xs: {type: array}}\nnodes:\n"
+        "  m:\n    type: map\n    over: $inputs.xs\n"
+        "    node: {type: http, url: 'https://API.blog.test/x', auth: {secret: blog}}\n"
+        "permissions: {network: [api.blog.test], secrets: [blog]}\n",
+        encoding="utf-8",
+    )
+    set_secret("blog", "abcdefgh12345678")
+    result = texo("doctor")
+    assert result.exit_code == 1
+    said = " ".join(result.stdout.split())
+    assert "secret 'blog' for workflow 'post' is stored, but may not go to api.blog.test" in said
+    assert "texo secrets allow blog api.blog.test" in said
+    assert "abcdefgh12345678" not in said
+    allow_host("blog", "api.blog.test")
+    assert texo("doctor").exit_code == 0
+
+
 def test_keys_in_the_environment_count_where_they_are_allowed(
     texo: Texo, workdir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

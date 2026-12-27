@@ -471,6 +471,16 @@ def test_tool_input_schema(tmp_path: Path) -> None:
     assert d.message == "Node 't' passes integer as 'host', but tool 'ping' expects string."
 
 
+def test_a_field_that_a_tool_does_not_take(tmp_path: Path) -> None:
+    proj = _agent_project(tmp_path, {})
+    step = {"type": "tool", "tool": "ping", "input": {"host": "a", "hots": "b"}}
+    d = only(check(proj, flow({"t": step}, permissions={})), "unknown_input")
+    assert d.message == "Node 't' passes 'hots', which tool 'ping' does not take."
+    assert "Did you mean 'host'?" in d.fix
+    free = {"type": "tool", "tool": "read_url", "input": {"anything": 1}}  # it declares nothing
+    assert check(proj, flow({"t": free}, permissions={})).ok
+
+
 def test_a_tool_step_without_input_lacks_what_the_tool_needs(tmp_path: Path) -> None:
     proj = _agent_project(tmp_path, {})
     d = only(
@@ -494,6 +504,20 @@ def test_broken_agent_file_is_reported(tmp_path: Path) -> None:
     (tmp_path / "agents" / "bad.agent.yaml").write_text("version: 1\n", encoding="utf-8")
     result = check(proj, flow({"a": llm()}, permissions={}))
     assert any(d.file and d.file.name == "bad.agent.yaml" for d in result.errors)
+
+
+def test_a_broken_agent_file_is_the_only_mistake_named(tmp_path: Path) -> None:
+    """Not that the other agents, or the broken one, did not exist."""
+    proj = _agent_project(tmp_path, {"good": "delegates: [bad]\n"})
+    (tmp_path / "agents" / "bad.agent.yaml").write_text("version: 1\nid: bad\n", encoding="utf-8")
+    steps = {"a": {"type": "agent", "agent": "good"}, "b": {"type": "agent", "agent": "bad"}}
+    result = check(proj, flow(steps, permissions={}))
+    assert {d.file.name for d in result.errors if d.file} == {"bad.agent.yaml"}
+    steps["c"] = {"type": "agent", "agent": "godo"}
+    message = "There is no agent 'godo' in agents/."
+    [unknown] = [d for d in check(proj, flow(steps, permissions={})).errors if d.node == "c"]
+    assert unknown.message == message
+    assert "Did you mean 'good'?" in unknown.fix
 
 
 # ---------------------------------------------------------------- router
@@ -537,6 +561,27 @@ def test_router_output_is_the_fields_every_agent_returns(project: Project) -> No
 def test_http_url_must_be_absolute(project: Project) -> None:
     d = only(check(project, flow({"h": {"type": "http", "url": "api.example.com/x"}})), "bad_url")
     assert d.fix == "Write the full address, e.g. https://api.example.com/items."
+
+
+@pytest.mark.parametrize(
+    ("url", "hosts", "code"),
+    [
+        ("https://api.example.com/x", [], "host_not_allowed"),
+        ("https://api.example.com/x", ["example.com"], "host_not_allowed"),
+        ("https://user:pw@api.example.com/x", ["api.example.com"], "bad_url"),
+        ("https://", [], "bad_url"),
+        ("https://api.example.com/x", ["api.example.com"], None),
+        ("https://API.example.com./x", ["*.example.com"], None),
+    ],
+)
+def test_an_address_that_will_be_refused(
+    project: Project, url: str, hosts: list[str], code: str | None
+) -> None:
+    """A warning: the run itself refuses it, whatever this check says."""
+    step = {"h": {"type": "http", "url": url}}
+    result = check(project, flow(step, permissions={"network": hosts}))
+    assert result.ok
+    assert [d.code for d in result.warnings] == ([code] if code else [])
 
 
 def test_plain_http_is_a_warning(project: Project) -> None:

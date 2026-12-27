@@ -705,6 +705,27 @@ class RunClock:
             self._left = None
 
 
+_THREADS: contextvars.ContextVar[tuple[list[str], ...]] = contextvars.ContextVar(
+    "texoflow_threads", default=()
+)
+
+
+@contextmanager
+def tools_in_threads() -> Iterator[list[str]]:
+    """The plain (not async) tools that are called while this is open, however far inside.
+
+    Their threads cannot be stopped, so a step or an agent that called one is never tried again
+    after a timeout: the tool would run twice at the same time. Each step keeps a list of its own,
+    because steps in different loops and maps can have the same id.
+    """
+    started: list[str] = []
+    token = _THREADS.set((*_THREADS.get(), started))
+    try:
+        yield started
+    finally:
+        _THREADS.reset(token)
+
+
 @dataclass
 class RunContext:
     """One run in progress."""
@@ -722,8 +743,7 @@ class RunContext:
     on_spend: Callable[[], None] | None = None
     """Called after every paid call (saves the run's spend, so a crash cannot reset it)."""
     threads_started: set[str] = field(default_factory=set)
-    """Steps that called a plain (not async) tool. Its thread cannot be stopped, so such a step is
-    never tried again after a timeout: the tool would run twice at the same time."""
+    """Steps that called a plain (not async) tool, by id. See also ``tools_in_threads``."""
     max_steps: int | None = None
     """The flow's ``limits.max_steps``: model calls in this run, whichever node makes them."""
     max_delegations: int | None = None
@@ -890,6 +910,8 @@ class RunContext:
                 # A thread cannot be stopped: if this node times out, it must not be retried
                 # while the first call may still be running (it could repeat a side effect).
                 self.threads_started.add(node or name)
+                for started in _THREADS.get():
+                    started.append(name)
                 result = await self.in_thread(call)
                 if inspect.isawaitable(result):
                     result = await result

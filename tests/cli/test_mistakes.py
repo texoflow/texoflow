@@ -16,7 +16,7 @@ from texoflow.cli import _reader_gone
 from texoflow.cli.commands import _argument
 from texoflow.errors import SpecError
 from texoflow.project import Project, ProviderConfig
-from texoflow.security.secrets import set_secret
+from texoflow.security.secrets import allow_host, set_secret
 
 
 def test_a_failed_run_continues_with_the_printed_command(texo: Texo, workdir: Path) -> None:
@@ -68,8 +68,12 @@ def test_doctor_names_the_secrets_of_workflows(texo: Texo, workdir: Path) -> Non
     )
     result = texo("doctor")
     assert result.exit_code == 1
-    assert "secret 'crm' for workflow 'post' is not stored" in result.stdout.replace("\n", " ")
+    said = " ".join(result.stdout.split())
+    assert "secret 'crm' for workflow 'post' is not stored" in said
+    assert "Fix: texo secrets set crm --host api.test" in said
     set_secret("crm", "abcdefgh12345678")
+    assert texo("doctor").exit_code == 1  # without its host, the run would still be refused
+    allow_host("crm", "api.test")
     assert texo("doctor").exit_code == 0
 
 

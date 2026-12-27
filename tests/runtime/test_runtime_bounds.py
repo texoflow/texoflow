@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import json
 import sys
@@ -199,6 +200,66 @@ def test_timed_out_thread_tools_are_not_retried(make_flow: FlowFactory) -> None:
     assert result.status == "failed"
     assert calls == [1]
     assert "may still be finishing" in (result.error or "")
+
+
+TWO_MAPS = """
+inputs: {xs: {type: array, default: [1]}}
+nodes:
+  first: {type: map, over: $inputs.xs, node: {type: tool, tool: read_url, input: {url: x}}}
+  second:
+    type: map
+    over: $inputs.xs
+    node:
+      type: llm
+      model: fast
+      fallback_model: smart
+      prompt: Go.
+      timeout_s: 0.2
+      retry: {attempts: 2, backoff_s: 0}
+edges: [[first, second]]
+"""
+
+
+def test_a_tool_in_one_step_does_not_stop_the_retry_of_another(make_flow: FlowFactory) -> None:
+    """The step inside every map has the same id. Each counts its own tools only."""
+    asked: list[str] = []
+
+    class SlowAtFirst(FakeProvider):
+        async def complete(self, request: ChatRequest) -> ChatResponse:
+            asked.append(request.model)
+            if len(asked) < 3:
+                await asyncio.sleep(5)
+            return ChatResponse(text="done")
+
+    flow = make_flow(TWO_MAPS, provider=SlowAtFirst(), tools={"read_url": lambda url: {}})
+    result = flow.run()
+    assert result.status == "completed", result.error
+    assert len(asked) == 3
+    assert asked[0] == asked[1] != asked[2]
+
+
+@pytest.mark.parametrize("around", ["map", "loop"])
+def test_a_tool_at_work_inside_a_step_stops_its_retry(make_flow: FlowFactory, around: str) -> None:
+    calls: list[int] = []
+
+    def slow(url: str) -> dict[str, str]:
+        calls.append(1)
+        time.sleep(0.4)
+        return {}
+
+    body = {
+        "map": "over: $inputs.xs, node: {type: tool, tool: read_url, input: {url: x}}",
+        "loop": "max_rounds: 1, nodes: {t: {type: tool, tool: read_url, input: {url: x}}}",
+    }[around]
+    flow = make_flow(
+        "inputs: {xs: {type: array, default: [1]}}\n"
+        f"nodes:\n  s: {{type: {around}, {body}, timeout_s: 0.1,"
+        " retry: {attempts: 3, backoff_s: 0}}\n",
+        tools={"read_url": slow},
+    )
+    result = flow.run()
+    assert "may still be finishing" in (result.error or "")
+    assert calls == [1]
 
 
 # L6: template bombs ------------------------------------------------------------------------

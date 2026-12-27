@@ -36,7 +36,8 @@ outbound = true
 [tools.post_webhook]
 function = "x:post"
 outbound = true
-input_schema = { text = { type = "string" } }
+input_schema = { text = { type = "string" }, to = { type = "string", required = false }, \
+cc = { type = "string", required = false } }
 """
 
 

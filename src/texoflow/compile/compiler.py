@@ -28,7 +28,8 @@ from texoflow.providers._openai_models import TOOL_MODELS, is_openai, tools_refu
 from texoflow.runtime.schema import problems
 from texoflow.runtime.values import ensure_json
 from texoflow.security.hidden import hidden_in
-from texoflow.security.permissions import always_blocked, is_provider_key
+from texoflow.security.net import check_url
+from texoflow.security.permissions import always_blocked, host_allowed, is_provider_key
 from texoflow.security.redact import strings_in, written_key
 from texoflow.spec.agent import AgentBody, AgentSpec
 from texoflow.spec.common import Limits, Ref, names_text_file, parse_ref
@@ -58,7 +59,7 @@ from texoflow.spec.nodes import (
     ToolNode,
     TransformNode,
 )
-from texoflow.spec.yamlio import Document, read_text
+from texoflow.spec.yamlio import AGENT_SUFFIX, Document, read_text
 
 MAX_DIAGNOSTICS = 200
 
@@ -182,11 +183,11 @@ class _Compiler:
         self.used_secrets: dict[str, str] = {}
         self.checked_agents: set[str] = set()
         self.read_prompts: set[str] = set()
-        try:
-            self.library: dict[str, AgentSpec] = {k: d.model for k, d in project.agents().items()}
-        except SpecError as exc:
-            self.diagnostics.extend(exc.diagnostics)
-            self.library = {}
+        agents, broken = project.readable_agents()
+        self.library: dict[str, AgentSpec] = {k: d.model for k, d in agents.items()}
+        self.diagnostics.extend(broken)
+        files = {d.file.name for d in broken if d.file is not None}
+        self.broken_agents = {name.removesuffix(AGENT_SUFFIX) for name in files}
 
     # ------------------------------------------------------------ reporting
 
@@ -639,6 +640,8 @@ class _Compiler:
 
     def check_library_agent(self, agent_id: str, node: str, scope: _Scope) -> AgentSpec | None:
         agent = self.library.get(agent_id)
+        if agent is None and agent_id in self.broken_agents:
+            return None  # what is wrong with its file is said already
         if agent is None:
             self.report(
                 "unknown_agent",
@@ -674,6 +677,8 @@ class _Compiler:
                     node,
                 )
         for delegate in agent.delegates:
+            if delegate in self.broken_agents and delegate not in self.library:
+                continue
             if delegate not in self.library:
                 self.report(
                     "unknown_agent",
@@ -883,6 +888,16 @@ class _Compiler:
         given = {} if spec.input is None else spec.input
         if tool.input_schema is not None and isinstance(given, Mapping):
             self._check_inputs(tool.input_schema, given, name, scope, f"tool '{spec.tool}'")
+            for key in given:
+                if key not in tool.input_schema:
+                    self.report(
+                        "unknown_input",
+                        f"Node '{name}' passes '{key}', which tool '{spec.tool}' does not take.",
+                        "Remove it, fix its name, or add it to the tool's input_schema."
+                        + _suggest(str(key), tool.input_schema),
+                        (*scope.loc, name, "input"),
+                        name,
+                    )
         pn.output_type = object_of(tool.output_schema) if tool.output_schema else None
 
     def http_node(self, name: str, spec: HttpNode, scope: _Scope, pn: PlanNode) -> None:
@@ -1008,15 +1023,17 @@ class _Compiler:
                 loc,
                 name,
             )
-        elif spec.url.startswith("http://"):
-            self.report(
-                "insecure_url",
-                f"HTTP node '{name}' uses plain http://.",
-                "Use https:// so the request cannot be read or changed on the way.",
-                loc,
-                name,
-                "warning",
-            )
+        else:
+            if spec.url.startswith("http://"):
+                self.report(
+                    "insecure_url",
+                    f"HTTP node '{name}' uses plain http://.",
+                    "Use https:// so the request cannot be read or changed on the way.",
+                    loc,
+                    name,
+                    "warning",
+                )
+            self._check_host(name, spec.url, loc)
         for part in (spec.query, spec.body):
             self.value_type(part, name, scope, f"node '{name}'")
         if spec.auth is not None:
@@ -1030,6 +1047,23 @@ class _Compiler:
                     (*scope.loc, name, "auth"),
                     name,
                 )
+
+    def _check_host(self, name: str, url: str, loc: tuple[str | int, ...]) -> None:
+        """Warn about an address that will be refused when the step runs: it never changes."""
+        try:
+            host = check_url(url, has_secret=False, node=name, what=f"HTTP node '{name}'").host
+        except RunError as error:
+            self.report("bad_url", error.message, error.fix, loc, name, "warning")
+            return
+        if not host_allowed(host, self.flow.permissions.network):
+            self.report(
+                "host_not_allowed",
+                f"HTTP node '{name}' will be refused: {host} is not in permissions.network.",
+                f"If this is intended, add to this flow: permissions: {{network: [{host}]}}",
+                loc,
+                name,
+                "warning",
+            )
 
     def branch_edges(self, name: str, spec: BranchNode, scope: _Scope) -> None:
         targets = [c.goto for c in spec.cases] + ([spec.default] if spec.default else [])

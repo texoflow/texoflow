@@ -143,34 +143,37 @@ def redact(text: str) -> str:
     """``text`` with every known secret and anything key-shaped masked."""
     if not text:
         return text
-    with _lock:
-        known = sorted(_known.items(), key=lambda kv: len(kv[0]), reverse=True)
-    for value, name in known:
-        if value in text:
-            text = text.replace(value, f"[secret:{name}]")
-    return _KEY_PATTERN.sub("[redacted]", text)
+    return _KEY_PATTERN.sub("[redacted]", _masked_text(text, _longest_first()))
 
 
 def redact_value(value: Any) -> Any:
     """A copy of a JSON value with known secrets masked inside every string."""
+    known = _longest_first()
+    return _masked(value, known) if known else value
+
+
+def _longest_first() -> list[tuple[str, str]]:
+    """The known secrets with their names. A long one may hold a shorter one, so it goes first."""
     with _lock:
-        if not _known:
-            return value
+        return sorted(_known.items(), key=lambda kv: len(kv[0]), reverse=True)
+
+
+def _masked(value: Any, known: list[tuple[str, str]]) -> Any:
     if isinstance(value, str):
-        return _redact_known(value)
+        return _masked_text(value, known)
     if isinstance(value, Mapping):
         return {
-            (_redact_known(k) if isinstance(k, str) else k): redact_value(v)
+            (_masked_text(k, known) if isinstance(k, str) else k): _masked(v, known)
             for k, v in value.items()
         }
     if isinstance(value, list | tuple):
-        return [redact_value(v) for v in value]
+        return [_masked(v, known) for v in value]
     return value
 
 
-def _redact_known(text: str) -> str:
-    with _lock:
-        known = sorted(_known.items(), key=lambda kv: len(kv[0]), reverse=True)
+def _masked_text(text: str, known: list[tuple[str, str]]) -> str:
+    if len(text) < MIN_SECRET_LENGTH:  # nothing shorter is known: most names of fields end here
+        return text
     for value, name in known:
         if value in text:
             text = text.replace(value, f"[secret:{name}]")

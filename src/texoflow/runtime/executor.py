@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -280,6 +280,7 @@ class _Scheduler:
         self.budget = budget
         self._record = record
         self.status: dict[str, str] = {}
+        self.waiting: Sequence[str] = plan.order
         self.running: dict[asyncio.Task[Outcome], str] = {}
         self.efforts: dict[str, Effort] = {}
         self.outcome = GraphOutcome(results=scope.results)
@@ -365,24 +366,25 @@ class _Scheduler:
         return True
 
     def schedule(self) -> None:
-        """Start every node that can run; skip those no active edge reaches."""
-        changed = True
-        while changed:
-            changed = False
-            for node_id in self.plan.order:
-                if node_id in self.status or node_id in self.running.values():
-                    continue
-                preds = self.plan.nodes[node_id].preds
-                if any(self.status.get(p) in {"pending", "blocked"} for p in preds):
-                    self.status[node_id] = "blocked"  # waits behind an approval
-                    changed = True
-                elif not all(self.status.get(p) in {"completed", "skipped"} for p in preds):
-                    continue
-                elif preds and not any(self.active(p, node_id) for p in preds):
-                    self.skip(node_id)
-                    changed = True
-                else:
-                    self.start(node_id)
+        """Start every node that can run; skip those no active edge reaches.
+
+        One pass is enough: in the plan's order, a node comes after all that lead to it.
+        """
+        waiting = []
+        for node_id in self.waiting:
+            if node_id in self.status:  # done before a resume
+                continue
+            preds = self.plan.nodes[node_id].preds
+            before = [self.status.get(p) for p in preds]
+            if "pending" in before or "blocked" in before:
+                self.status[node_id] = "blocked"  # waits behind an approval
+            elif any(status not in {"completed", "skipped"} for status in before):
+                waiting.append(node_id)
+            elif preds and not any(self.active(p, node_id) for p in preds):
+                self.skip(node_id)
+            else:
+                self.start(node_id)
+        self.waiting = waiting
 
     def skip(self, node_id: str) -> None:
         self.status[node_id] = "skipped"

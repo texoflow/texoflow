@@ -537,11 +537,13 @@ def _merge_map(tree: CommentedMap, data: Mapping[str, Any]) -> list[str]:
 def _update(tree: CommentedMap | CommentedSeq, key: Any, new: Any) -> list[str]:
     """Change one value. Returns the comment lines below it that belong to what comes after."""
     old = tree[key]
-    if isinstance(old, CommentedMap) and isinstance(new, Mapping):
+    if new and isinstance(old, CommentedMap) and isinstance(new, Mapping):
         return _merge_map(old, new)
-    if isinstance(old, CommentedSeq) and isinstance(new, list):
+    if new and isinstance(old, CommentedSeq) and isinstance(new, list):
         return _merge_list(old, new)
     below = [] if _keeps_comments(old) else _cut_below(tree, key, tree.lc.col)
+    if isinstance(old, (CommentedMap, CommentedSeq)) and not old.fa.flow_style():
+        _lift_comments(tree, key)
     tree[key] = to_tree(new)
     return below
 
@@ -589,6 +591,16 @@ def _cut_below(tree: CommentedMap | CommentedSeq, key: Any, column: int | None) 
         kept = kept.lstrip(" ") if block else f"{beside}\n{kept}"
         slots[place] = CommentToken(kept, token.start_mark, None) if kept.strip() else None
     return lines[start:]
+
+
+def _lift_comments(tree: CommentedMap | CommentedSeq, key: Any) -> None:
+    """Put comments between a key and its block above the key: only a block can follow them."""
+    slots = tree.ca.items.get(key)
+    if isinstance(tree, CommentedMap) and slots:
+        text = "".join(token.value for token in (slots[2], *(slots[3] or [])) if token)
+        slots[2] = slots[3] = None
+        indent = " " * (tree.lc.col or 0)
+        _put_above(tree, key, [indent + line.strip() for line in text.splitlines() if line.strip()])
 
 
 def _put_above(tree: CommentedMap | CommentedSeq, key: Any, lines: list[str]) -> None:

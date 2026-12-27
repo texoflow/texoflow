@@ -188,7 +188,18 @@ def test_a_comment_stays_with_the_item_below_it() -> None:
     assert "  # three\n  - when: c\n" in after(lambda cases: cases.__delitem__(slice(0, 2)))
     assert "    goto: z\n  - {when: d}\n" in after(lambda cases: cases.append({"when": "d"}))
     assert "  # two\n  - when: b\n" in after(lambda cases: cases.__setitem__(0, "other"))
-    assert after(lambda cases: cases.clear()).count("#") == 1
+
+
+@pytest.mark.parametrize("value", [[], {}, "text", None, [1, 2], {"k": 1}])
+@pytest.mark.parametrize("block", ["  - a: 1\n", "  a: 1\n", "  - 1\n  - 2\n"])
+@pytest.mark.parametrize("beside", ["", "  # beside"])
+def test_a_block_that_goes_leaves_its_comments(value: Any, block: str, beside: str) -> None:
+    """Without a block below it, a comment between a key and its value is not valid YAML."""
+    text = f"first: 1\ncases:{beside}\n  # inside\n{block}# after\nlast: 1\n"
+    saved, data = edited(text, lambda data: data.update(cases=value))
+    assert to_plain(parse_yaml(saved)) == data
+    assert comments(saved) == [*comments(beside), "# inside", "# after"]
+    assert "# after\nlast: 1\n" in saved
 
 
 def test_a_merge_that_goes_wrong_costs_comments_and_not_content(

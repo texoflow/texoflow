@@ -24,6 +24,20 @@ will say so here.
 ### Changed
 
 - The next steps that `texo init` prints begin with `cd`, name the inputs a workflow needs, and mention `texo studio`.
+- `texo lint` reports an input that a tool does not take, such as a misspelled one, as a mistake. It warns when a step's
+  address is on a host that `permissions.network` does not allow; a run would refuse it.
+- An agent file with a mistake is reported once. Before, every step that uses the agent was reported too.
+- `texo doctor` says when a secret that a step uses is not allowed for that step's host, with the command that allows it.
+
+### Fixed
+
+- A tool that had started in one step could keep a failed tool in another step from being tried again.
+- A step that a branch left out reads as empty through a `merge` step too, as `$merge.step.text`. It ended the run before.
+
+### Security
+
+- A project's own tools always run from their `.py` files, the text that you can read and that Texo Flow checks for
+  changes. Python prefers a compiled file next to them, and a project from somebody else could bring one with other code.
 
 ## [0.1.1] - 2026-12-28
 

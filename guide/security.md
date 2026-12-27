@@ -33,8 +33,8 @@ Three things together make a leak possible:
 2. private data,
 3. a way to send something out.
 
-Texo Flow follows values through the workflow and refuses to load one where they meet. It can only follow
-what is labelled:
+Texo Flow follows values through the workflow and refuses to load one where they meet. Its messages call this
+a "lethal trifecta". It can only follow what is labelled:
 
 - inputs: `trust: untrusted` and `sensitivity: private`
 - tools: `output_trust`, `reads_private` and `outbound`, see [Agents](agents.md#tools)
@@ -47,7 +47,8 @@ a `loop` ends, that alone is not reported. An `http` step has a fixed address, s
 and private data together when no model wrote either of them. Check that the text cannot name a recipient.
 
 **What to do about it:** put a `human_approval` step before the value goes out, or split the work so that
-the agent that reads the untrusted text has no access to private data. If the risk is acceptable, write
+the agent that reads the untrusted text has no access to private data. [An example of such a
+split](troubleshooting.md#the-dangerous-mix-is-refused) is in the page about problems. If the risk is acceptable, write
 down why:
 
 ```yaml

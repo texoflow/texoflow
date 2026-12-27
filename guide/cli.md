@@ -63,6 +63,22 @@ texo run [flow] [options]
 | `--replay` | Answer from a recording instead of calling models. |
 | `--json` | Print the result as JSON. |
 
+With `--json`, the command prints one object with these fields:
+
+| Field | |
+| --- | --- |
+| `run_id` | The id for `--resume`. |
+| `status` | `completed`, `paused`, `rejected` or `failed`. |
+| `outputs` | The outputs by name. Empty unless the run is completed. |
+| `cost_usd` | What the whole run has cost, with the parts before a `--resume`. |
+| `duration_s` | How long this command worked on it, in seconds. |
+| `error` | What went wrong and how to fix it, or `null`. |
+| `pending` | The approvals it waits for: `node` (the step), `message`, `value` and `seal`. |
+
+An answer without `--seal` answers nothing: `error` says so, and `outputs`, `cost_usd` and
+`duration_s` are left out. A run that cannot start, for example because an input is missing, prints
+no JSON. The message is on the error output, and the exit code is 1.
+
 ## texo lint
 
 Check workflows for errors and security risks before running them.

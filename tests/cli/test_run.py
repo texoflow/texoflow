@@ -21,6 +21,7 @@ TICKET = (
     "charge? Thanks, Priya"
 )
 REC = "workflows/support_triage.recording.json"
+ROOT = Path(__file__).parents[2]
 
 
 @pytest.fixture
@@ -80,6 +81,15 @@ def test_run_by_path_with_json_output(texo: Texo, triage: Path) -> None:
     data = json.loads(result.stdout)
     assert data["status"] == "rejected"
     assert result.exit_code == 1
+
+
+def test_the_guide_names_the_fields_of_the_json_output(texo: Texo) -> None:
+    page = (ROOT / "guide" / "cli.md").read_text(encoding="utf-8")
+    [table] = re.findall(r"prints one object with these fields:\n\n(.*?)\n\n", page, re.DOTALL)
+    result = json.loads(texo("run", "--demo", "support_triage", "--json").stdout)
+    assert re.findall(r"^\| `(\w+)`", table, re.MULTILINE) == list(result)
+    [row] = [line for line in table.splitlines() if line.startswith("| `pending`")]
+    assert set(result["pending"][0]) <= set(re.findall(r"`(\w+)`", row))
 
 
 TWO_APPROVALS = """version: 1

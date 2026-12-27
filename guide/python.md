@@ -9,6 +9,8 @@ result.raise_for_status()
 print(result.outputs["reply"], result.cost_usd)
 ```
 
+The examples here use `feedback.flow.yaml` and `publish.flow.yaml` from [Workflows](workflows.md).
+
 `load` reads and checks the workflow, and raises an error that lists every problem. Do it once, when your
 program starts, and call `run` as often as you like. A relative path starts at the folder your program was
 started in. To be independent of that, build the path from `Path(__file__).parent`.

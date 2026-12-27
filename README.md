@@ -168,7 +168,7 @@ not covered.
 ## Guide
 
 The guide describes the newest code. What the
-[changelog](https://github.com/texoflow/texoflow/blob/main/CHANGELOG.md) lists as "Unreleased" comes with the next version.
+[changelog](https://github.com/texoflow/texoflow/blob/main/CHANGELOG.md) lists above your version comes with a later one.
 
 - [Getting started](https://github.com/texoflow/texoflow/blob/main/guide/getting-started.md)
 - [Agents](https://github.com/texoflow/texoflow/blob/main/guide/agents.md)

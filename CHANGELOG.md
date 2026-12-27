@@ -7,6 +7,12 @@ will say so here.
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.2.0rc1] - 2026-12-28
+
+A trial of 0.2.0, on TestPyPI only.
+
 ### Added
 
 - `texo export` writes a workflow as an ordinary Python file that runs without Texo Flow. The file uses the
@@ -173,7 +179,8 @@ The first version.
 
 A trial of 0.1.0, on TestPyPI only.
 
-[Unreleased]: https://github.com/texoflow/texoflow/compare/v0.1.1...main
+[Unreleased]: https://github.com/texoflow/texoflow/compare/v0.2.0rc1...main
+[0.2.0rc1]: https://github.com/texoflow/texoflow/releases/tag/v0.2.0rc1
 [0.1.1]: https://github.com/texoflow/texoflow/releases/tag/v0.1.1
 [0.1.0]: https://github.com/texoflow/texoflow/releases/tag/v0.1.0
 [0.1.0rc1]: https://github.com/texoflow/texoflow/releases/tag/v0.1.0rc1

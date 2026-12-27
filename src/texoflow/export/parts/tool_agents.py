@@ -7,7 +7,15 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from texoflow.export.parts.common import NoMoreTries, StepFailed, as_text, problems, read_answer
+from texoflow.export.parts.common import (
+    NoMoreTries,
+    StepFailed,
+    as_text,
+    problems,
+    read_answer,
+    warn_of_half,
+    with_defaults,
+)
 from texoflow.export.parts.openai_sdk import Model, from_person
 from texoflow.export.parts.openai_sdk_tools import chat_with_tools, from_tools
 from texoflow.export.parts.questions import correction
@@ -102,9 +110,12 @@ async def _work(
                 messages += from_tools(results)
                 continue
             if agent.answer is None:
+                if reply.cut_off:
+                    warn_of_half(model.name)
                 work.answer = {"text": reply.text}
                 return
-            work.answer, wrong = read_answer(reply.text, agent.check or agent.answer)
+            form = agent.check or agent.answer
+            work.answer, wrong = read_answer(reply.text, form, cut_off=reply.cut_off)
             if not wrong:
                 return
             if corrected:
@@ -199,6 +210,7 @@ async def _delegate(
     form = other.takes_check or other.takes
     if form and (wrong := problems(given, form)):
         return json.dumps({"error": f"Bad input for {key}: {'; '.join(wrong)}."})
+    given = with_defaults(given, form)
     theirs = Work(untrusted=work.untrusted or other.untrusted_input)
     limit = min(left, other.max_steps)
     model = models[other.model]

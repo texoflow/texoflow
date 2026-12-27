@@ -121,6 +121,13 @@ def test_answers_that_end_the_step(
     assert runtime[1] == exported[1]
 
 
+def test_json_that_starts_with_a_mark(town: Town) -> None:
+    good = {"content": b'\xef\xbb\xbf{"id": 7}', "headers": {"Content-Type": "application/json"}}
+    runtime, exported = run_twice(town.flow(FLOW), town, [(200, good)], name="x")
+    assert runtime == exported
+    assert exported[0]["id"] == 7
+
+
 def test_a_page_as_text(town: Town) -> None:
     path = town.flow(
         """

@@ -28,6 +28,7 @@ if __name__ == "__main__" and os.path.realpath(sys.path[0]) == os.path.dirname(
 import argparse
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass

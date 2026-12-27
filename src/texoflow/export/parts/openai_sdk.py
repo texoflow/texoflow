@@ -25,20 +25,30 @@ async def chat(
     messages: list[dict[str, Any]],
     *,
     system: str | None = None,
-    schema: dict[str, Any] | None = None,
     temperature: float = 0.0,
-) -> str:
-    """One call of the model. Its answer is text, which follows ``schema`` if there is one."""
-    request = request_for(model, messages, system, schema, temperature)
-    return answer_in(await answered(model.client.chat.completions.create(**request))).content or ""
+) -> tuple[str, bool]:
+    """One call of the model: its answer, and whether that was cut off at its length limit."""
+    request = request_for(model, messages, system, temperature)
+    message, cut_off = await answer_to(model, request)
+    return message.content or "", cut_off
+
+
+async def chat_for_json(
+    model: Model,
+    messages: list[dict[str, Any]],
+    schema: dict[str, Any],
+    *,
+    system: str | None = None,
+    temperature: float = 0.0,
+) -> tuple[str, bool]:
+    """The same for an answer that has to follow ``schema``."""
+    request = in_form(request_for(model, messages, system, temperature), schema)
+    message, cut_off = await answer_to(model, request)
+    return message.content or "", cut_off
 
 
 def request_for(
-    model: Model,
-    messages: list[dict[str, Any]],
-    system: str | None,
-    schema: dict[str, Any] | None,
-    temperature: float,
+    model: Model, messages: list[dict[str, Any]], system: str | None, temperature: float
 ) -> dict[str, Any]:
     """What is sent to the model."""
     if system:
@@ -46,20 +56,29 @@ def request_for(
     request: dict[str, Any] = {"model": model.name, "messages": messages}
     if model.takes_temperature:
         request["temperature"] = temperature
-    if schema:
-        form = {"name": "output", "schema": schema, "strict": is_strict(schema)}
-        request["response_format"] = {"type": "json_schema", "json_schema": form}
     return request
 
 
-def answer_in(response: Any) -> Any:
-    """The message in a response, unless the model gave none or declined."""
+def in_form(request: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
+    """The request, for an answer that follows ``schema``."""
+    form = {"name": "output", "schema": schema, "strict": is_strict(schema)}
+    return request | {"response_format": {"type": "json_schema", "json_schema": form}}
+
+
+async def answer_to(model: Model, request: dict[str, Any]) -> tuple[Any, bool]:
+    """The model's message, if it gives one, and whether that was cut off."""
+    response: Any = await answered(model.client.chat.completions.create(**request))
     if not response.choices:
         raise StepFailed("The model returned no answer.", again=True)
-    message = response.choices[0].message
-    if message.refusal and not message.content and not message.tool_calls:
-        raise StepFailed(f"The model declined to answer: {message.refusal[:200]}")
-    return message
+    message, reason = response.choices[0].message, response.choices[0].finish_reason
+    if not (message.content or "").strip() and not message.tool_calls:
+        if message.refusal:
+            raise StepFailed(f"The model declined to answer: {message.refusal[:200]}")
+        if reason == "content_filter":
+            raise StepFailed("The answer was held back (by a content filter).")
+        if reason == "length":
+            raise StepFailed("The model reached its length limit before it wrote anything.")
+    return message, reason == "length"
 
 
 def from_person(text: str) -> dict[str, Any]:
@@ -88,9 +107,11 @@ __all__ = [
     "AsyncOpenAI",
     "DefaultAsyncHttpxClient",
     "Model",
-    "answer_in",
+    "answer_to",
     "chat",
+    "chat_for_json",
     "from_model",
     "from_person",
+    "in_form",
     "request_for",
 ]

@@ -36,12 +36,16 @@ class Asked:
 class Answer:
     text: str | None = None
     calls: list[tuple[str, Any]] = field(default_factory=list)
+    ended: str = "done"
+    """Why it ended: ``done``, ``cut off`` at the length limit, or ``blocked`` by a filter."""
 
 
-def answer(content: Any = None, calls: list[tuple[str, Any]] | None = None) -> Answer:
+def answer(
+    content: Any = None, calls: list[tuple[str, Any]] | None = None, *, ended: str = "done"
+) -> Answer:
     """A model's answer: text (or JSON), or functions to call."""
     text = content if content is None or isinstance(content, str) else json.dumps(content)
-    return Answer(text, calls or [])
+    return Answer(text, calls or [], ended)
 
 
 def made_up(schema: Body, seed: str) -> Any:
@@ -116,7 +120,15 @@ class OpenAI(Protocol):
             ]
         return {
             "id": "c", "object": "chat.completion", "created": 0, "model": "m",
-            "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
+            "choices": [
+                {
+                    "index": 0,
+                    "message": message,
+                    "finish_reason": {"cut off": "length", "blocked": "content_filter"}.get(
+                        said.ended, "stop"
+                    ),
+                }
+            ],
             "usage": {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10},
         }  # fmt: skip
 
@@ -158,7 +170,10 @@ class Anthropic(Protocol):
         ]
         return {
             "id": "m", "type": "message", "role": "assistant", "model": "m", "content": content,
-            "stop_reason": "tool_use" if said.calls else "end_turn", "stop_sequence": None,
+            "stop_reason": {"cut off": "max_tokens", "blocked": "refusal"}.get(
+                said.ended, "tool_use" if said.calls else "end_turn"
+            ),
+            "stop_sequence": None,
             "usage": {"input_tokens": 5, "output_tokens": 5},
         }  # fmt: skip
 
@@ -199,9 +214,10 @@ class Gemini(Protocol):
             }
             for index, (name, given) in enumerate(said.calls)
         ]
+        ended = {"cut off": "MAX_TOKENS", "blocked": "SAFETY"}.get(said.ended, "STOP")
         return {
             "candidates": [
-                {"content": {"role": "model", "parts": parts}, "finishReason": "STOP", "index": 0}
+                {"content": {"role": "model", "parts": parts}, "finishReason": ended, "index": 0}
             ],
             "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 5},
         }

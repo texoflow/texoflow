@@ -8,12 +8,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
+from texoflow.errors import RunError
 from texoflow.export.material import schema_for_checking
 from texoflow.export.parts import common, files, web
 from texoflow.export.parts.openai_sdk import is_strict
+from texoflow.export.parts.openai_sdk_tools import arguments_of
+from texoflow.export.values import already_filled
 from texoflow.runtime import schema as runtime
 from texoflow.security.permissions import host_allowed, path_matches
 from texoflow.spec.fields import FieldSpec, object_of
@@ -25,6 +28,7 @@ VALUES: dict[str, Any] = {
     "integer": st.integers(-3, 3),
     "boolean": st.booleans(),
 }
+MIXED = st.sampled_from([True, False, 0, 1, 2.5, "a", "b", None])
 ANYTHING = st.recursive(
     st.none() | st.booleans() | st.integers(-3, 3) | st.sampled_from([1.0, 2.5]) | st.text("ab"),
     lambda inner: st.lists(inner, max_size=3) | st.dictionaries(NAMES, inner, max_size=3),
@@ -42,6 +46,9 @@ def fields(draw: Any, depth: int = 2) -> FieldSpec:
             settings_["enum"] = draw(st.lists(VALUES[kind], min_size=1, max_size=3, unique=True))
         if draw(st.booleans()):
             settings_["default"] = draw(st.sampled_from(settings_.get("enum") or [None]))
+    if kind == "any" and draw(st.booleans()):  # choices of several kinds
+        del settings_["type"]
+        settings_["enum"] = draw(st.lists(MIXED, min_size=2, max_size=4, unique_by=repr))
     if kind == "array" and draw(st.booleans()):
         settings_["items"] = draw(fields(depth=depth - 1))
     if kind == "object" and draw(st.booleans()):
@@ -79,6 +86,35 @@ def test_answers_are_judged_the_same(data: st.DataObject) -> None:
     if not wrong:
         assert found == runtime.with_defaults(value, spec)
         assert repr(found) == repr(runtime.with_defaults(value, spec))  # 3 is not 3.0
+
+
+@settings(max_examples=400, deadline=None)
+@given(st.data())
+def test_defaults_of_an_input_are_the_same(data: st.DataObject) -> None:
+    want = data.draw(st.dictionaries(NAMES, fields(), min_size=1, max_size=3))
+    spec = object_of(want)
+    value = data.draw(near(spec))
+    try:
+        filled = runtime.input_with_defaults(value, want, "x")
+    except RunError:  # a default deep inside does not fit
+        assume(False)
+    found = common.with_defaults(value, schema_for_checking(spec))
+    assert json.dumps(found) == json.dumps(filled)  # in the same order too
+
+
+@settings(max_examples=600, deadline=None)
+@given(st.data())
+def test_filling_in_is_only_left_out_where_it_changes_nothing(data: st.DataObject) -> None:
+    want = data.draw(st.dictionaries(NAMES, fields(), min_size=1, max_size=3))
+    kept = data.draw(st.sets(st.sampled_from(sorted(want))))
+    other = data.draw(st.dictionaries(NAMES, fields(), max_size=2))
+    have = object_of(
+        data.draw(st.sampled_from([want, {n: s for n, s in want.items() if n in kept}, other]))
+    )
+    value = data.draw(near(have))
+    assume(already_filled(have, object_of(want)) and not runtime.problems(value, have))
+    value = runtime.with_defaults(value, have)
+    assert json.dumps(runtime.input_with_defaults(value, want, "x")) == json.dumps(value)
 
 
 @pytest.mark.parametrize(
@@ -177,6 +213,8 @@ def test_files_that_may_be_written(project: Path) -> None:
     everything = [["**"]]
     assert files.write_file(everything, "out/new.md", "hé")["written"] == 2
     assert (project / "out/new.md").read_text(encoding="utf-8") == "hé"
+    files.write_file(everything, "out/windows.md", "a\r\nb")  # not a second mark for each line
+    assert (project / "out/windows.md").read_bytes() == b"a\r\nb"
     for code in ("tool.py", "texo.toml", "workflows/x.flow.yaml", ".github/workflows/x.yml"):
         with pytest.raises(common.StepFailed):
             files.write_file(everything, code, "x")
@@ -202,6 +240,14 @@ def test_a_link_out_of_the_project_is_not_followed(project: Path) -> None:
 def test_pages_that_may_not_be_read(url: str) -> None:
     with pytest.raises(common.StepFailed):
         asyncio.run(web.fetch_url([["a.com", "*.a.com"]], url))
+
+
+def test_arguments_of_a_call_as_text_or_as_an_object() -> None:
+    assert arguments_of('{"a": 1}') == arguments_of({"a": 1}) == {"a": 1}
+    assert arguments_of(None) == arguments_of("") == {}
+    for wrong in ("[1]", '{"a": ', "null"):
+        with pytest.raises(common.StepFailed, match="unreadable"):
+            arguments_of(wrong)
 
 
 def test_schemas_openai_can_hold_a_model_to() -> None:

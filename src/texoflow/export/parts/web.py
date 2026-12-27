@@ -27,13 +27,14 @@ async def request(
 
     Returns ``{"status", "headers", "body"}``. Anything but a success is an error.
     """
-    host = httpx2.URL(url).host
+    address = httpx2.URL(url).copy_merge_params(query or {})  # the url may have a query already
+    host = address.host
     content = b""
     try:
         async with (
             asyncio.timeout(timeout),
             httpx2.AsyncClient(follow_redirects=False, trust_env=False, timeout=timeout) as client,
-            client.stream(method, url, params=query, json=body, headers=headers) as response,
+            client.stream(method, address, json=body, headers=headers) as response,
         ):
             async for chunk in response.aiter_bytes(65_536):
                 content += chunk
@@ -49,6 +50,7 @@ async def request(
         raise StepFailed(f"{host} answered {response.status_code}.", again=busy)
     text: Any = content.decode(_charset(response.encoding), errors="replace")
     if as_json:
+        text = text.removeprefix("\ufeff")  # a mark that some Windows servers begin with
         try:
             text = json.loads(text) if text.strip() else None
         except (ValueError, RecursionError):

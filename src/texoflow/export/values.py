@@ -33,6 +33,30 @@ def certain(spec: FieldSpec | None) -> FieldSpec | None:
     return spec
 
 
+def already_filled(have: FieldSpec | None, want: FieldSpec) -> bool:
+    """Whether filling in the defaults of ``want`` changes no value of the type ``have``.
+
+    It also puts the fields in the order of ``want``, which a model gets to see.
+    """
+    kind = have.kind if have is not None else "any"
+    if want.default is not None and not want.required and certain(have) is None:
+        return False  # null means that the default counts
+    if want.properties is None and want.items is None:
+        return want.kind != "integer" or kind == "integer"  # 3.0 becomes 3
+    if have is None or kind != want.kind:
+        return kind != "any"  # what cannot fit stays as it is
+    if want.items is not None:
+        return already_filled(have.items, want.items)
+    wanted, present = want.properties or {}, have.properties or {}
+    left_out = [spec for name, spec in wanted.items() if name not in present]
+    return (
+        bool(present)
+        and list(present) == [name for name in wanted if name in present]
+        and all(spec.default is None for spec in left_out)
+        and all(already_filled(spec, wanted[name]) for name, spec in present.items())
+    )
+
+
 @dataclass(frozen=True)
 class Value:
     """Something the written code can name."""

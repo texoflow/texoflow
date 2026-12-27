@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from texoflow.export.parts.common import StepFailed, as_text, read_answer
-from texoflow.export.parts.openai_sdk import Model, chat, from_model, from_person
+from texoflow.export.parts.common import StepFailed, as_text, read_answer, warn_of_half
+from texoflow.export.parts.openai_sdk import Model, chat, chat_for_json, from_model, from_person
 from texoflow.security.untrusted import wrap
 
 
@@ -13,7 +13,11 @@ async def ask(
     model: Model, question: str, *, system: str | None = None, temperature: float = 0.0
 ) -> str:
     """One question to a model. Its answer is text."""
-    return await chat(model, [from_person(question)], system=system, temperature=temperature)
+    messages = [from_person(question)]
+    text, cut_off = await chat(model, messages, system=system, temperature=temperature)
+    if cut_off:
+        warn_of_half(model.name)
+    return text
 
 
 async def ask_for_json(
@@ -33,8 +37,10 @@ async def ask_for_json(
     messages = [from_person(question)]
     wrong: list[str] = []
     for _ in range(2):
-        text = await chat(model, messages, system=system, schema=schema, temperature=temperature)
-        value, wrong = read_answer(text, check or schema)
+        text, cut_off = await chat_for_json(
+            model, messages, schema, system=system, temperature=temperature
+        )
+        value, wrong = read_answer(text, check or schema, cut_off=cut_off)
         if not wrong:
             return value
         messages += [from_model(text), from_person(correction(wrong))]

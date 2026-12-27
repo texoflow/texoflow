@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import logging
 import os
 import re
 from collections.abc import Awaitable, Callable, Coroutine
@@ -164,6 +165,12 @@ async def answered(request: Awaitable[Any]) -> Any:
         raise StepFailed(f"The model did not answer ({kind}).", again=may_pass(error)) from error
 
 
+def warn_of_half(whose: str) -> None:
+    """Half a text is still of use, so the run goes on with it."""
+    message = "The answer of %s was cut off at its length limit. The run goes on with this part."
+    logging.getLogger(__name__).warning(message, whose)
+
+
 # ---------------------------------------------------------------- answers in a fixed form
 
 _FENCE = re.compile(r"^```[a-zA-Z]*[^\S\n]*\n(.*)\n```$", re.DOTALL)
@@ -180,9 +187,17 @@ _IS_KIND: dict[str, Callable[[Any], bool]] = {
 }
 
 
-def read_answer(text: str, schema: dict[str, Any]) -> tuple[Any, list[str]]:
+def read_answer(
+    text: str, schema: dict[str, Any], *, cut_off: bool = False
+) -> tuple[Any, list[str]]:
     """The JSON in a model's answer, and what is wrong with it (nothing, if it fits)."""
-    text = text.strip()
+    value, wrong = _read(text.strip(), schema)
+    if wrong and cut_off:
+        return None, ["it was cut off at the length limit: keep it shorter"]
+    return value, wrong
+
+
+def _read(text: str, schema: dict[str, Any]) -> tuple[Any, list[str]]:
     if fenced := _FENCE.match(text):
         text = fenced[1].strip()
     try:
@@ -204,12 +219,19 @@ def fitting(value: Any, schema: dict[str, Any], what: str) -> Any:
     return complete(value, schema)
 
 
+def with_defaults(value: Any, schema: dict[str, Any] | None) -> Any:
+    """What an agent is given, with the defaults for what was left out."""
+    if schema is None or problems(value, schema):
+        return value
+    return complete(value, schema, nulls=False)
+
+
 def problems(value: Any, schema: dict[str, Any], path: str = "the reply") -> list[str]:
     """Every way a value differs from a JSON schema, ten at most."""
     kind = schema.get("type")
-    if kind and not _IS_KIND[kind](value):
+    if isinstance(kind, str) and not _IS_KIND[kind](value):  # a list of kinds: see the enum
         return [f"{path} should be {kind}, got {_kind_of(value)}"]
-    if "enum" in schema and value not in schema["enum"]:
+    if "enum" in schema and not any(_same(value, option) for option in schema["enum"]):
         options = ", ".join(json.dumps(option) for option in schema["enum"])
         return [f"{path} should be one of {options}, got {json.dumps(value)[:60]}"]
     found: list[str] = []
@@ -231,6 +253,11 @@ def problems(value: Any, schema: dict[str, Any], path: str = "the reply") -> lis
     return found[:10]
 
 
+def _same(value: Any, option: Any) -> bool:
+    """Python takes ``True`` for 1. JSON does not."""
+    return bool(value == option) and isinstance(value, bool) is isinstance(option, bool)
+
+
 def _kind_of(value: Any) -> str:
     if value is None:
         return "null"
@@ -238,21 +265,25 @@ def _kind_of(value: Any) -> str:
     return next((name for kind, name in names.items() if _IS_KIND[kind](value)), "an object")
 
 
-def complete(value: Any, schema: dict[str, Any]) -> Any:
-    """A value that fits, with every field of its schema in it: a default, or ``None``."""
+def complete(value: Any, schema: dict[str, Any], *, nulls: bool = True) -> Any:
+    """A value that fits, with every field of its schema in it: a default, or ``None``.
+
+    Without ``nulls``, a field that was left out and has no default stays out.
+    """
     if isinstance(value, dict) and "properties" in schema:
         filled = {name: item for name, item in value.items() if name not in schema["properties"]}
         for name, inner in schema["properties"].items():
             optional = name not in schema.get("required", ())
             default = inner.get("default")
             if name in value and not (value[name] is None and optional):
-                filled[name] = complete(value[name], inner)
-            elif optional or default is not None:
-                filled[name] = complete(copy.deepcopy(default), inner)
+                filled[name] = complete(value[name], inner, nulls=nulls)
+            elif default is not None or (optional and (nulls or name in value)):
+                filled[name] = complete(copy.deepcopy(default), inner, nulls=nulls)
         return filled
     if isinstance(value, list) and "items" in schema:
         inner = schema["items"]
-        return [complete(inner.get("default") if v is None else v, inner) for v in value]
+        items = [inner.get("default") if item is None else item for item in value]
+        return [complete(item, inner, nulls=nulls) for item in items]
     if isinstance(value, float) and schema.get("type") == "integer":
         return int(value)  # 3.0 is a whole number in JSON
     return value

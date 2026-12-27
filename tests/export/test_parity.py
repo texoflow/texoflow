@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -195,6 +197,59 @@ def test_retries_time_limits_and_a_second_model(both: Both, town: Town) -> None:
     assert "large" in asked
 
 
+def test_fields_named_like_pythons_own_methods(both: Both, town: Town) -> None:
+    path = town.flow(
+        """
+        inputs:
+          o: {type: object}
+          p: {type: object, properties: {items: {type: string}}}
+          x: {type: string}
+        outputs:
+          open: {type: string, from: $open.text}
+          typed: {type: string, from: $typed.text}
+          loud: {type: string, from: $loud.text}
+          own: {type: string, from: $own.text}
+          own_loud: {type: string, from: $own_loud.text}
+          whole: {type: string, from: $whole.text}
+          method: {type: string, from: $method.text}
+        nodes:
+          open: {type: transform, input: {order: $inputs.o}, template: "{{ order.items }}"}
+          typed: {type: transform, input: {order: $inputs.p}, template: "{{ order.items }}"}
+          loud: {type: transform, input: {order: $inputs.p}, template: "{{ order.items|upper }}"}
+          own: {type: transform, input: {input: $inputs.x}, template: "{{ input }}"}
+          own_loud: {type: transform, input: {input: $inputs.x}, template: "{{ input|upper }}"}
+          whole: {type: transform, input: $inputs.o, template: "{{ input }}"}
+          method: {type: transform, input: {o: $inputs.o}, template: "{{ o.keys()|list|length }}"}
+        """
+    )
+    done = both(path, o={"items": "two", "input": "inner"}, p={"items": "three"}, x="hi")
+    assert done.outputs == {
+        "open": "two", "typed": "three", "loud": "THREE", "own": "hi", "own_loud": "HI",
+        "whole": "inner", "method": "2",
+    }  # fmt: skip
+
+
+def test_choices_of_several_kinds(both: Both, town: Town) -> None:
+    path = town.flow(
+        """
+        inputs: {text: {type: string}, k: {enum: [auto, 1, 2]}}
+        outputs: {all: {type: any, from: $sort}, k: {type: any, from: $inputs.k}}
+        nodes:
+          sort:
+            type: llm
+            model: fast
+            prompt: Sort it.
+            input: $inputs.text
+            output_schema: {size: {enum: [auto, 1, null]}}
+        """
+    )
+    # True is 1 for Python, but not one of the choices.
+    town.server.rules.append(lambda asked: answer({"size": len(asked.turns) == 1 or 1}))
+    done = both(path, text="x", k=1)
+    assert done.outputs["all"] == {"size": 1}
+    assert len(done.requests) == 2
+
+
 @pytest.mark.parametrize(("status", "tries"), [(400, 1), (401, 1), (404, 1), (429, 3), (500, 3)])
 def test_what_is_worth_another_try(status: int, tries: int, town: Town) -> None:
     """Both give up at the same point, and neither hides the failure."""
@@ -315,6 +370,119 @@ def test_tool_steps(both: Both, town: Town) -> None:
     )
     assert both(path, city="Lyon").outputs["loud"] == "LYON"
     assert both(path, city="Lyon", times=2).outputs["note"] == "none"
+
+
+def test_defaults_of_what_a_tool_is_given(both: Both, town: Town) -> None:
+    town.settings(
+        """
+        [tools.loud]
+        function = "town_tools:shout"
+        input_schema = { text = { type = "string" }, times = { type = "integer", default = 3 } }
+        [tools.quiet]
+        function = "town_tools:shout"
+        input_schema = { text = { type = "string", default = "q" } }
+        """
+    )
+    path = town.flow(
+        """
+        inputs: {n: {type: any}}
+        outputs: {a: {type: any, from: $a}, b: {type: any, from: $b}, c: {type: any, from: $c}}
+        nodes:
+          a: {type: tool, tool: loud, input: {text: x}}
+          b: {type: tool, tool: quiet}
+          c: {type: tool, tool: loud, input: {text: y, times: $inputs.n}}
+        """
+    )
+    assert both(path, n=2.0).outputs == {
+        "a": {"text": "XXX"}, "b": {"text": "Q"}, "c": {"text": "YY"},
+    }  # fmt: skip
+
+
+ASKER = """
+    name: Asker
+    description: Asks.
+    task: Ask.
+    model: fast
+    input_schema:
+      city: {type: string}
+      tone: {type: string, default: calm}
+      more:
+        type: object
+        required: false
+        properties: {days: {type: integer, default: 2}, by: {type: string, required: false}}
+"""
+
+
+def test_defaults_of_what_an_agent_is_given(both: Both, town: Town) -> None:
+    """Its input reaches the model with the defaults, in the order of the schema."""
+    town.agent("asker", ASKER)
+    town.agent("friend", AGENTS["friend"])
+    path = town.flow(
+        """
+        inputs: {o: {type: any}, c: {type: string}}
+        outputs: {a: {type: any, from: $a}, b: {type: any, from: $b}, r: {type: any, from: $r}}
+        nodes:
+          a: {type: agent, agent: asker, input: {more: {}, city: $inputs.c}}
+          b: {type: agent, agent: asker, input: $inputs.o}
+          r:
+            type: router
+            agents: [asker, friend]
+            input: $inputs.o
+            default: friend
+            rules: [{when: $inputs.c == "Rome", agent: asker}]
+        """
+    )
+    done = both(path, c="Rome", o={"tone": "loud", "city": "Pisa", "more": {"days": 3.0}})
+    asked = [town.server.protocol.asked(body["path"], body).turns[0][1] for body in done.requests]
+    assert {"city": "Rome", "tone": "calm", "more": {"days": 2}} in map(json.loads, asked)
+    assert (
+        asked.count('{\n  "city": "Pisa",\n  "tone": "loud",\n  "more": {\n    "days": 3\n  }\n}')
+        == 2
+    )
+    both(path, c="Bari", o={"tone": None, "city": "Pisa"})
+    both(path, c="Rome", o="only a text")
+
+
+def test_an_agent_whose_input_is_complete_needs_no_defaults(town: Town) -> None:
+    town.agent("asker", ASKER)
+    path = town.flow(
+        """
+        inputs: {c: {type: string}}
+        outputs: {a: {type: any, from: $a}}
+        nodes: {a: {type: agent, agent: asker, input: {city: $inputs.c, tone: loud}}}
+        """
+    )
+    assert "with_defaults" not in town.export(path).text
+
+
+def test_defaults_when_one_agent_asks_another(both: Both, town: Town) -> None:
+    town.agent("asker", ASKER)
+    town.agent(
+        "boss",
+        """
+        name: Boss
+        description: Leads.
+        task: Lead.
+        model: smart
+        delegates: [asker]
+        """,
+    )
+
+    def rule(asked: Asked) -> Answer | None:
+        if asked.tools and not asked.used:
+            return answer(calls=[("agent__asker", {"city": "Rome"})])
+        return None
+
+    town.server.rules.append(rule)
+    path = town.flow(
+        """
+        inputs: {t: {type: string}}
+        outputs: {a: {type: any, from: $a}}
+        nodes: {a: {type: agent, agent: boss, input: $inputs.t}}
+        """
+    )
+    done = both(path, t="Go")
+    assert "calm" in json.dumps(done.requests)
 
 
 def test_maps(both: Both, town: Town) -> None:
@@ -458,6 +626,52 @@ def test_approvals(both: Both, town: Town) -> None:
     )
     assert both(path, approve=True, text="x").outputs["answer"] is True
     assert both(path, approve=False, text="x").outputs["answer"] is False
+
+
+@pytest.mark.parametrize("sdk", ["openai"], indirect=True)
+def test_the_time_a_person_takes_does_not_count(both: Both, town: Town) -> None:
+    """The steps after the question have the time that was left, and not the whole limit anew."""
+    code = "import asyncio\nasync def lookup(city):\n    await asyncio.sleep({})\n    return {{}}\n"
+    path = town.flow(
+        """
+        outputs: {all: {type: any, from: $after}}
+        nodes:
+          before: {type: tool, tool: lookup, input: {city: x}}
+          ask: {type: human_approval, input: {c: 1}}
+          after: {type: tool, tool: lookup, input: {city: y}}
+        edges: [[before, ask], [ask, after]]
+        limits: {timeout_s: 1}
+        """
+    )
+
+    def yes(*_: object) -> bool:
+        time.sleep(1.2)  # longer than the limit
+        return True
+
+    (town.root / "town_tools.py").write_text(code.format(0), encoding="utf-8")
+    assert load(path, checkpoints=False).run({}, approve=yes).status == "completed"
+    module = imported(town.export(path))
+    assert asyncio.run(module.run(approver=yes)) == {"all": {}}
+
+    sys.modules.pop("town_tools")
+    (town.root / "town_tools.py").write_text(code.format(0.6), encoding="utf-8")
+    failed = load(path, checkpoints=False).run({}, approve=lambda _: True)
+    assert "longer than the flow's timeout" in str(failed.error)
+    with pytest.raises(TimeoutError):
+        asyncio.run(imported(town.export(path)).run(approver=lambda *_: True))
+
+
+def test_no_note_is_null(both: Both, town: Town) -> None:
+    path = town.flow(
+        """
+        outputs: {note: {type: any, from: $w.note}, all: {type: any, from: $w.all}}
+        nodes:
+          ask: {type: human_approval, input: {a: 1}}
+          w: {type: transform, set: {note: $ask.note, all: $ask}}
+        edges: [[ask, w]]
+        """
+    )
+    assert both(path, approve=True).outputs["note"] is None
 
 
 def test_an_output_step_behind_a_branch(both: Both, town: Town) -> None:

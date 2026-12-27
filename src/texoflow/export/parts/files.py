@@ -62,7 +62,8 @@ def write_file(allowed: list[list[str]], /, path: str, text: str) -> dict[str, A
     if len(text.encode("utf-8")) > 5_000_000:
         raise StepFailed("A file may have at most 5,000,000 bytes.")
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(text, encoding="utf-8")
+    # Line ends of Windows in the text stay as they are, instead of being written twice.
+    file.write_text(text, encoding="utf-8", newline="" if "\r" in text else None)
     return {"path": path, "written": len(text)}
 
 

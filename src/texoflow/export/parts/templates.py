@@ -13,11 +13,21 @@ from texoflow.export.parts.common import StepFailed
 from texoflow.security.untrusted import wrap_strings
 
 
+class Templates(SandboxedEnvironment):
+    """Jinja's sandbox, which keeps templates away from Python and from files."""
+
+    def getattr(self, obj: Any, attribute: str) -> Any:
+        """A field called "items" is that field, and not Python's method of this name."""
+        if isinstance(obj, dict) and attribute in obj:
+            return obj[attribute]
+        return super().getattr(obj, attribute)
+
+
 def render(template: str, given: Any) -> str:
-    """Fill in a template. Jinja's sandbox keeps it away from Python and from files."""
-    jinja = SandboxedEnvironment(undefined=StrictUndefined)
+    """Fill in a template with the fields of ``given``. ``input`` stands for all of it."""
+    jinja = Templates(undefined=StrictUndefined)
     jinja.filters["json"] = lambda value: json.dumps(value, ensure_ascii=False)
-    names = {**(given if isinstance(given, dict) else {}), "input": given}
+    names = {"input": given, **(given if isinstance(given, dict) else {})}
     try:
         return jinja.from_string(template).render(copy.deepcopy(names))
     except (TemplateError, ArithmeticError, LookupError, TypeError, ValueError) as error:

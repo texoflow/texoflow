@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from texoflow.export.parts.common import StepFailed, fitting, plain_json, problems
+from texoflow.export.parts.common import StepFailed, complete, fitting, plain_json, problems
 
 
 @dataclass(frozen=True)
@@ -39,6 +39,7 @@ async def call_tool(tool: Tool, given: Any, *, gives: dict[str, Any] | None = No
     """
     form = tool.check or tool.takes
     if form:
+        given = {} if given is None else given
         if wrong := problems(given, form):
             raise StepFailed(
                 f"Tool '{tool.name}' was given input that does not match its input_schema: "
@@ -46,6 +47,7 @@ async def call_tool(tool: Tool, given: Any, *, gives: dict[str, Any] | None = No
             )
         # Null for an optional field means "left out": the function's own default counts.
         needed = form.get("required", ())
+        given = complete(given, form, nulls=False)
         given = {name: v for name, v in given.items() if v is not None or name in needed}
     given = copy.deepcopy(given)
     named = given if isinstance(given, dict) else {}

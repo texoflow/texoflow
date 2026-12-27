@@ -6,7 +6,7 @@ from typing import Any
 
 from texoflow.export.parts.agents import Agent
 from texoflow.export.parts.common import StepFailed, as_text, read_answer
-from texoflow.export.parts.openai_sdk import Model, chat, from_model, from_person
+from texoflow.export.parts.openai_sdk import Model, chat_for_json, from_model, from_person
 from texoflow.export.parts.questions import correction
 from texoflow.security.untrusted import UNTRUSTED_NOTE, wrap
 
@@ -40,8 +40,8 @@ async def choose_agent(
     }
     messages = [from_person(question)]
     for _ in range(2):
-        text = await chat(model, messages, system=system, schema=schema)
-        choice, wrong = read_answer(text, schema)
+        text, cut_off = await chat_for_json(model, messages, schema, system=system)
+        choice, wrong = read_answer(text, schema, cut_off=cut_off)
         if not wrong:
             return str(choice["agent"])
         messages += [from_model(text), from_person(correction(wrong))]

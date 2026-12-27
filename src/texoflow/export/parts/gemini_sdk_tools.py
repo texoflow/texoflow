@@ -8,11 +8,12 @@ from typing import Any
 from texoflow.export.parts.gemini_sdk import (
     Model,
     from_model,
+    in_form,
     parts_of_answer,
     settings_for,
     text_in,
 )
-from texoflow.export.parts.tool_calls import Reply, ToolCall
+from texoflow.export.parts.tool_calls import Reply, ToolCall, half_call
 
 
 async def chat_with_tools(
@@ -36,8 +37,8 @@ async def chat_with_tools(
         ]
         settings["tools"] = [{"function_declarations": functions}]
     elif schema:
-        settings |= {"response_mime_type": "application/json", "response_json_schema": schema}
-    parts = await parts_of_answer(model, messages, settings)
+        settings = in_form(settings, schema)
+    parts, cut_off = await parts_of_answer(model, messages, settings)
     text = text_in(parts)
     calls: list[ToolCall] = []
     said: list[dict[str, Any]] = [{"text": text}] if text else []
@@ -48,7 +49,10 @@ async def chat_with_tools(
             again = {"id": call.id, "name": call.name, "args": call.arguments}
             # The signature stands for the model's thoughts, and has to come back unchanged.
             said.append({"function_call": again, "thought_signature": part.thought_signature})
-    return Reply(text, calls, {"role": "model", "parts": said} if calls else from_model(text))
+    if cut_off and calls:
+        raise half_call(calls[-1].name)
+    message = {"role": "model", "parts": said} if calls else from_model(text)
+    return Reply(text, calls, message, cut_off)
 
 
 def from_tools(results: list[tuple[ToolCall, str]]) -> list[dict[str, Any]]:

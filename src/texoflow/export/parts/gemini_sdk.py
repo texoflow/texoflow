@@ -12,7 +12,7 @@ from google import genai
 from google.genai import types
 from google.genai.client import AsyncClient
 
-from texoflow.export.parts.common import answered
+from texoflow.export.parts.common import StepFailed, answered
 
 
 @dataclass(frozen=True)
@@ -44,27 +44,56 @@ async def chat(
     messages: list[dict[str, Any]],
     *,
     system: str | None = None,
-    schema: dict[str, Any] | None = None,
     temperature: float = 0.0,
-) -> str:
-    """One call of the model. Its answer is text, which follows ``schema`` if there is one."""
+) -> tuple[str, bool]:
+    """One call of the model: its answer, and whether that was cut off at its length limit."""
     settings = settings_for(model, system, temperature)
-    if schema:
-        settings |= {"response_mime_type": "application/json", "response_json_schema": schema}
-    return text_in(await parts_of_answer(model, messages, settings))
+    parts, cut_off = await parts_of_answer(model, messages, settings)
+    return text_in(parts), cut_off
+
+
+async def chat_for_json(
+    model: Model,
+    messages: list[dict[str, Any]],
+    schema: dict[str, Any],
+    *,
+    system: str | None = None,
+    temperature: float = 0.0,
+) -> tuple[str, bool]:
+    """The same for an answer that has to follow ``schema``."""
+    settings = in_form(settings_for(model, system, temperature), schema)
+    parts, cut_off = await parts_of_answer(model, messages, settings)
+    return text_in(parts), cut_off
+
+
+def in_form(settings: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
+    """The settings for an answer that follows ``schema``."""
+    form = {"response_mime_type": "application/json", "response_json_schema": schema}
+    return settings | form
 
 
 async def parts_of_answer(
     model: Model, messages: list[dict[str, Any]], settings: dict[str, Any]
-) -> list[types.Part]:
-    """Call the model. Its answer comes in parts: thoughts, texts, functions to call."""
+) -> tuple[list[types.Part], bool]:
+    """The parts of the model's answer (thoughts, texts, functions to call), and if it was cut."""
     contents: Any = messages
     config = types.GenerateContentConfig(**settings)
     response = await answered(
         model.client.models.generate_content(model=model.name, contents=contents, config=config)
     )
-    first = response.candidates[0].content if response.candidates else None
-    return first.parts or [] if first else []
+    first = response.candidates[0] if response.candidates else None
+    parts = (first.content.parts or []) if first and first.content else []
+    reason: Any = first.finish_reason if first else None
+    cut_off = reason == types.FinishReason.MAX_TOKENS
+    if not text_in(parts).strip() and not any(part.function_call for part in parts):
+        if cut_off:
+            raise StepFailed("The model reached its length limit before it wrote anything.")
+        blocked = response.prompt_feedback.block_reason if response.prompt_feedback else None
+        why = str(getattr(reason or blocked, "value", reason or blocked))
+        if why not in {"None", "STOP", "FINISH_REASON_UNSPECIFIED", "BLOCKED_REASON_UNSPECIFIED"}:
+            slip = why.startswith("MALFORMED")  # and not a decision
+            raise StepFailed(f"The model gave no answer ({why}).", again=slip)
+    return parts, cut_off
 
 
 def settings_for(model: Model, system: str | None, temperature: float) -> dict[str, Any]:
@@ -98,9 +127,11 @@ def from_model(text: str) -> dict[str, Any]:
 __all__ = [
     "Model",
     "chat",
+    "chat_for_json",
     "connect",
     "from_model",
     "from_person",
+    "in_form",
     "parts_of_answer",
     "settings_for",
     "text_in",

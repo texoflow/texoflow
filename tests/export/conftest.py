@@ -227,6 +227,11 @@ class Town:
         path = self.root / "agents" / f"{agent_id}.agent.yaml"
         path.write_text(f"version: 1\nid: {agent_id}\n{body}\n", encoding="utf-8")
 
+    def settings(self, text: str) -> None:
+        """More lines for ``texo.toml``."""
+        with (self.root / "texo.toml").open("a", encoding="utf-8") as file:
+            file.write(textwrap.dedent(text))
+
     def flow(self, text: str, name: str = "town") -> Path:
         body = textwrap.dedent(text).strip()
         path = self.root / "workflows" / f"{name}.flow.yaml"
@@ -306,5 +311,22 @@ def both(town: Town) -> Both:
         assert town.server.take() == asked
         assert outputs == result.outputs
         return Twice(outputs, asked, exported.text, module)
+
+    return run
+
+
+@pytest.fixture
+def both_fail(town: Town) -> Callable[..., tuple[str, str]]:
+    """The same for a run that has to fail: the two messages, after the same requests."""
+
+    def run(path: Path, **inputs: Any) -> tuple[str, str]:
+        result = load(path, checkpoints=False).run(inputs)
+        assert result.status == "failed"
+        asked = town.server.take()
+        module = imported(town.export(path))
+        with pytest.raises(module.StepFailed) as failure:
+            asyncio.run(module.run(**inputs))
+        assert town.server.take() == asked
+        return str(result.error), str(failure.value)
 
     return run

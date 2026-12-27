@@ -32,7 +32,7 @@ from texoflow.export.code import (
     quoted,
 )
 from texoflow.export.material import Material, assignment, schemas
-from texoflow.export.values import Guard, Notes, Scope, Step, Value, certain
+from texoflow.export.values import Guard, Notes, Scope, Step, Value, already_filled, certain
 from texoflow.spec.agent import AgentBody
 from texoflow.spec.common import Permissions, Ref
 from texoflow.spec.fields import FieldSpec, object_of
@@ -335,7 +335,10 @@ class FlowWriter:
         ask = call("is_approved", Code("approver"), Text(message), value.expression)
         lines = []
         name = scope.steps[node.id].variable or node.id
-        if self.time_limit is not None:
+        now = "asyncio.get_running_loop().time()"
+        left = self.names.new("left") if self.time_limit is not None else None
+        if left:
+            lines.append(f"{indent}{left} = (limit.when() or 0) - {now}")
             lines.append(f"{indent}limit.reschedule(None)  # a person may take their time")
         if spec.on_reject == "stop":
             lines.append(lay_out(ask, indent=indent, before="if not await ", after=":"))
@@ -346,9 +349,8 @@ class FlowWriter:
             before = f"{name} = await " if self._needed(scope, node.id) else "await "
             lines.append(lay_out(ask, indent=indent, before=before))
             approved = Value(Code(name), _BOOLEAN)
-        if self.time_limit is not None:
-            now = "asyncio.get_running_loop().time()"
-            lines.append(f"{indent}limit.reschedule({now} + {self.time_limit:g})")
+        if left:
+            lines.append(f"{indent}limit.reschedule({now} + {left})")
         fields = {"approved": approved, "value": value}
         whole = mapping((key, item.expression) for key, item in fields.items())
         types = {key: item.type or FieldSpec() for key, item in fields.items()}
@@ -508,6 +510,10 @@ class FlowWriter:
         fields = value.fields
         if fields is None and value.type is not None and value.type.kind == "object":
             fields = {name: value.at((name,)) for name in value.type.properties or {}}
+        kind = value.type.kind if value.type is not None else "any"
+        roots = {"input": value, **(fields or {})}
+        if not fields and kind in {"any", "object"}:
+            roots = {}  # it may have fields of any name, "input" too
         out: list[str] = []
         places: dict[str, str] = {}
         for index, part in enumerate(parts):
@@ -515,8 +521,8 @@ class FlowWriter:
                 out.append(part.replace("{", "{{").replace("}", "}}"))
                 continue
             root, *path = part.split(".")
-            start = value if root == "input" else (fields or {}).get(root)
-            if start is None or any(hasattr(dict, name) for name in path):
+            start = roots.get(root)
+            if start is None:
                 return None
             found = start.at(tuple(path))
             if path and found.type is None:  # Jinja refuses what is missing; get() does not
@@ -542,11 +548,21 @@ class FlowWriter:
             "run_agent",
             Code("models"),
             constant,
-            scope.value(spec.input).expression,
+            self._given(scope.value(spec.input), node.agent, name),
             model=Code(model) if model else None,
             untrusted=Code("True") if node.untrusted_input else None,
         )
         return Work(expression, node.output_type)
+
+    def _given(self, value: Value, agent: AgentBody, name: str) -> Expression:
+        """An agent's input, with the defaults of its ``input_schema`` if any may be missing."""
+        if not agent.input_schema or already_filled(value.type, object_of(agent.input_schema)):
+            return value.expression
+        return call("with_defaults", value.expression, self._form(agent, name))
+
+    def _form(self, agent: AgentBody, name: str) -> Code:
+        form = schemas(agent.input_schema or {})
+        return self.material.constant(f"{name}_input", form.check or form.sent)
 
     def router(
         self, node: PlanNode, spec: RouterNode, scope: Scope, indent: str, *, alone: bool
@@ -561,13 +577,14 @@ class FlowWriter:
             ),
         )
         lines: list[str] = []
-        value = scope.value(spec.input).expression
+        given = scope.value(spec.input)
+        value = given.expression
         untrusted = Code("True") if node.untrusted_input else None
         chosen = self.names.new("chosen", f"{node.id}_choice")
         if node.model is not None and isinstance(value, Group):
-            given = self.names.new(f"{node.id}_input")
-            lines.append(assignment(given, value, base))
-            value = Code(given)
+            variable = self.names.new(f"{node.id}_input")
+            lines.append(assignment(variable, value, base))
+            value = Code(variable)
         for index, (rule, expr) in enumerate(zip(spec.rules, node.exprs, strict=True)):
             word = "elif" if index else "if"
             lines += [f"{base}{word} {scope.test(expr)}:"]
@@ -588,6 +605,14 @@ class FlowWriter:
             lines.append(lay_out(choose, indent=last, before=f"{chosen} = await "))
         else:
             lines.append(f"{last}{chosen} = {quoted(spec.default or '')}")
+        forms = {
+            key: self._form(agent, key)
+            for key, agent in node.agents.items()
+            if agent.input_schema and not already_filled(given.type, object_of(agent.input_schema))
+        }
+        if forms:  # each agent has its own defaults
+            inputs = self.material.constant(f"{node.id}_inputs", mapping(forms.items()))
+            value = call("with_defaults", value, Code(f"{inputs.text}.get({chosen})"))
         run = call(
             "run_agent",
             Code("models"),

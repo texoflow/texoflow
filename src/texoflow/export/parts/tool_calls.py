@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from texoflow.export.parts.common import StepFailed
+
 
 @dataclass(frozen=True)
 class ToolCall:
@@ -23,3 +25,11 @@ class Reply:
     calls: list[ToolCall]
     message: dict[str, Any]
     """The answer in the SDK's own form: the next call has to repeat it."""
+    cut_off: bool = False
+    """Whether the text ended at the model's length limit."""
+
+
+def half_call(name: str) -> StepFailed:
+    """The error for a call that ends in the middle. Running it could do real harm."""
+    message = f"The model's call of '{name}' was cut off at its length limit, so it was not run."
+    return StepFailed(message, again=True)

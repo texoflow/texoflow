@@ -106,6 +106,7 @@ def _response_to_json(response: ChatResponse) -> dict[str, Any]:
 
 
 def _response_from_json(data: dict[str, Any]) -> ChatResponse:
+    """One saved answer. What a file leaves out gets the usual value."""
     return ChatResponse(
         text=str(data.get("text", "")),
         tool_calls=tuple(

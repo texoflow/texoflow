@@ -49,6 +49,8 @@ FREE = Price(0.0, 0.0)
 
 @dataclass(frozen=True)
 class Priced:
+    """The price of a model, and whether it is really known."""
+
     price: Price
     known: bool
     """False when the model is not in any table and the highest price was used."""

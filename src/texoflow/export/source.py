@@ -60,6 +60,7 @@ def _names(nodes: Iterable[ast.AST | None]) -> frozenset[str]:
 
 
 def _at_once(node: ast.stmt) -> frozenset[str]:
+    """The names that must exist when Python reads this definition, not only when it is used."""
     if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
         return _names([*node.decorator_list, *node.args.defaults, *node.args.kw_defaults])
     if isinstance(node, ast.ClassDef):

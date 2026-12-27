@@ -15,13 +15,12 @@
   transition: background-color var(--quick) var(--ease);
 }
 
-.button:hover:not(:disabled) {
+.button:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--surface-hover);
 }
 
 .button:disabled,
-.button[aria-disabled="true"],
-.button[aria-disabled="true"]:hover {
+.button[aria-disabled="true"] {
   border-color: var(--line);
   background: var(--surface-quiet);
   color: var(--ink-muted);
@@ -34,7 +33,7 @@
   color: var(--on-action);
 }
 
-.button-primary:hover:not(:disabled) {
+.button-primary:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--action-strong);
 }
 
@@ -53,11 +52,11 @@
   fill: currentcolor;
 }
 
-.button-run:not(:disabled) .run-mark {
+.button-run:not(:disabled, [aria-disabled="true"]) .run-mark {
   color: var(--run-mark);
 }
 
-.button-run:hover:not(:disabled) {
+.button-run:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--run-strong);
 }
 

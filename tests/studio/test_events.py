@@ -109,7 +109,7 @@ async def test_a_page_that_stops_reading_is_disconnected(monkeypatch: pytest.Mon
     assert (await anext(stream)).startswith("retry:")
     for number in range(5):
         hub.publish({"n": number})
-    assert hub.listeners == 0
+    assert not hub._listeners
     assert [chunk async for chunk in stream] == []
 
 

@@ -25,6 +25,8 @@ _META = "template.toml"
 
 @dataclass(frozen=True)
 class Template:
+    """A bundled example project, as its ``template.toml`` describes it."""
+
     name: str
     title: str
     description: str
@@ -129,6 +131,8 @@ def project_toml(name: str) -> str:
 
 @dataclass
 class Written:
+    """What adding a template did."""
+
     created: list[str] = field(default_factory=list)
     kept: list[str] = field(default_factory=list)
     """Files that already existed and were left untouched."""

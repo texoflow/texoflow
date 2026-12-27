@@ -17,6 +17,8 @@ from texoflow.spec.fields import FieldSpec, object_of
 
 @dataclass(frozen=True)
 class Checked:
+    """A reply that was compared with the fields it should have."""
+
     value: Any = None
     problems: tuple[str, ...] = ()
     cut_off: bool = False
@@ -60,6 +62,7 @@ def repair_message(found: tuple[str, ...]) -> Message:
 
 
 def schema_failure(node: str | None, checked: Checked, who: str) -> RunError:
+    """The error for a reply that still does not fit after it was asked for again."""
     if checked.cut_off:
         return RunError(
             f"{who} reply was cut off at the model's length limit, so its JSON is not complete.",

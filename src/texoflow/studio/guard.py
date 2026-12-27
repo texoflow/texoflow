@@ -120,6 +120,7 @@ class Guard:
     # -------------------------------------------------------------- checks
 
     def _refusal(self, scope: Scope) -> tuple[str, str] | None:
+        """Why a request is refused, by where it comes from; None if it may go on."""
         host = _single(scope["headers"], b"host")
         if host is None or host.lower() not in self.hosts:
             return ("The Studio only answers on this computer's own address.", OPEN_LINK)
@@ -147,6 +148,7 @@ class Guard:
         return slash + rest
 
     def _spend_launch(self, path: str) -> bool:
+        """Whether this is the one-time link. It opens the Studio once, within its time."""
         if not self._launch or not path.startswith("/open/"):
             return False
         given = path.removeprefix("/open/")

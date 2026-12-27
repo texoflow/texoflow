@@ -97,7 +97,7 @@ export function InputForm({ spec, disabled, quiet, onRun, formRef }: InputFormPr
       {Object.keys(fields).length === 0 && <p className="muted">This workflow takes no inputs.</p>}
       <InputControls fields={fields} errors={errors} />
       <div className="form-actions">
-        <Button type="submit" kind={quiet ? "plain" : "run"} disabled={disabled}>
+        <Button type="submit" kind={quiet ? "plain" : "run"} waiting={disabled}>
           <Play size={ICON} className="run-mark" aria-hidden />
           Run
         </Button>

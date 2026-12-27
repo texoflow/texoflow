@@ -77,6 +77,10 @@ def _definition(
 def _follow(  # noqa: PLR0911 - one return per reason
     project: Project, tool: ToolConfig, module: str, name: str, seen: list[str]
 ) -> Definition | Refused:
+    """Go through the imports until the function itself is found, or a reason to refuse it.
+
+    ``seen`` collects the modules on the way.
+    """
     write_it = f"Write a function of your own in {_shown(module)} that does this."
     for _ in range(_MOST_STEPS):
         top = module.partition(".")[0]

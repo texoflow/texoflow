@@ -94,6 +94,9 @@ def ask(request):
 flow = load("workflows/publish.flow.yaml", approve=ask)
 ```
 
+`ask` may be `async`. If it is not, as here, nothing else in the run goes on while it waits, but the
+`timeout_s` of a step that works at the same time does.
+
 Only `True` approves. The time it takes does not count for the workflow's `timeout_s`, unless other steps work
 in the meantime.
 
@@ -109,7 +112,8 @@ flow = load(
 ```
 
 `flow.history()` lists the last runs. Refused attempts and warnings go to Python's `logging`, under the name
-`texoflow`.
+`texoflow`. A warning, for example that an answer was cut off, is also an event of the kind `warning`, with the
+text in `event.data["message"]`, and stays in `result.nodes["<step>"].meta["warnings"]`.
 
 ## An agent without a workflow
 

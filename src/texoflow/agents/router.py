@@ -23,6 +23,8 @@ from texoflow.spec.nodes import RouterRule
 
 @dataclass(frozen=True)
 class Choice:
+    """The agent that was picked, and how."""
+
     agent: str
     by: Literal["rule", "model", "default"]
     reason: str = ""
@@ -58,6 +60,7 @@ async def choose(
     node: str,
     untrusted: bool = False,
 ) -> Choice:
+    """Pick one agent: the first rule that holds, else the model's choice, else the default."""
     for rule, expr in zip(rules, exprs, strict=True):
         if evaluate_condition(expr, ExprScope(scope)):
             return Choice(rule.agent, "rule", f"rule: {rule.when}")
@@ -93,6 +96,7 @@ async def _ask_model(
     node: str,
     untrusted: bool,
 ) -> Choice | None:
+    """Let a model pick, with one second try. None if neither answer names one of the agents."""
     fields = _choice_fields(list(agents))
     system = _prompt(agents)
     text = as_text(value)

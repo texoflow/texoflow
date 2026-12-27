@@ -403,6 +403,7 @@ class FlowWriter:
     def _write(  # noqa: PLR0911 - one return per kind of step
         self, node: PlanNode, scope: Scope, indent: str, *, alone: bool, model: str | None
     ) -> Work:
+        """The code of one step that has something to wait for."""
         spec = node.spec
         if isinstance(spec, LlmNode):
             return self.question(node, spec, scope, model)

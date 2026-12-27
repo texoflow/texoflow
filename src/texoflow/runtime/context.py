@@ -297,6 +297,7 @@ class Providers:
         return Recorder(provider, self.record)
 
     def _build(self, name: str, config: ProviderConfig) -> Provider:
+        """A new connection to the provider that ``texo.toml`` describes."""
         if config.kind == "fake":
             return FakeProvider()
         adapter: type[Any]
@@ -1065,6 +1066,7 @@ def _wants_context(function: Callable[..., Any]) -> bool:
 
 
 def _check_tool_input(name: str, config: ToolConfig, arguments: Any, node: str | None) -> None:
+    """Refuse input that the tool did not declare, before any of its code runs."""
     if isinstance(arguments, Mapping) and CONTEXT_PARAMETER in arguments:
         raise RunError(
             f"Tool '{name}' was given an argument named '{CONTEXT_PARAMETER}', which is "

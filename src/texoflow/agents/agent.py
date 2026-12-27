@@ -187,6 +187,7 @@ class Agent:
         return target
 
     def _check_trifecta(self, project: Project) -> None:
+        """Refuse an agent that reads untrusted text, has private data and can send data out."""
         from texoflow.security.trifecta import agent_trifecta  # noqa: PLC0415 - avoids a cycle
 
         library = {k: d.model for k, d in project.agents().items()} if self.body.delegates else {}

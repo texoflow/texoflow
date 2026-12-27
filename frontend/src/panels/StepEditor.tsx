@@ -503,7 +503,7 @@ function AgentChoice(props: AgentChoiceProps) {
       />
       <span>
         <Button
-          disabled={saving}
+          waiting={saving}
           onClick={() => {
             setSaving(true);
             setProblem(null);

@@ -92,7 +92,7 @@ export function Wizard({ templates, flows, adding, onAdd, onOpen, onBack }: Wiza
             ) : (
               <Button
                 kind="primary"
-                disabled={adding}
+                waiting={adding}
                 onClick={() => {
                   onAdd(template);
                 }}

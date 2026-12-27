@@ -211,6 +211,7 @@ def _diagnostic(
 def _words(  # noqa: PLR0911 - one return per kind of problem
     err: ErrorDetails, path: list[str], inside: Any, model: type[BaseModel]
 ) -> tuple[str, str, str]:
+    """Message, fix and code for one error that pydantic found."""
     kind, where = err["type"], ".".join(path) or "The file"
     key = path[-1] if path else ""
     types = ", ".join(NODE_CLASSES)

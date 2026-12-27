@@ -141,6 +141,7 @@ def _chain(node: ast.expr) -> tuple[str, tuple[str, ...]] | None:
 
 
 def _check(tree: ast.Expression, source: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Allow only the few kinds of syntax that a condition needs. Returns the references in it."""
     nodes = list(ast.walk(tree))
     if len(nodes) > MAX_NODES:
         raise ExprError(
@@ -209,6 +210,7 @@ def parse_expr(source: str) -> Expr:
 
 
 def _get(base: Any, key: str, expr: Expr) -> Any:
+    """One step into a value. What is null stays null all the way down."""
     if base is None:
         return None
     if isinstance(base, Mapping):
@@ -242,6 +244,7 @@ def _number(value: Any) -> bool:
 def _compare(  # noqa: PLR0911 - one return per comparison operator
     op: ast.cmpop, left: Any, right: Any, expr: Expr
 ) -> bool:
+    """One comparison. Values that cannot be ordered are an error, not False."""
     if isinstance(op, ast.Eq):
         return bool(left == right)
     if isinstance(op, ast.NotEq):
@@ -289,6 +292,7 @@ def _compare(  # noqa: PLR0911 - one return per comparison operator
 def _eval(  # noqa: PLR0911, PLR0912 - one branch per allowed syntax element
     node: ast.AST, scope: Mapping[str, Any], expr: Expr
 ) -> Any:
+    """Work out one part of a condition that ``_check`` has allowed."""
     if isinstance(node, ast.Expression):
         return _eval(node.body, scope, expr)
     if isinstance(node, ast.Constant):

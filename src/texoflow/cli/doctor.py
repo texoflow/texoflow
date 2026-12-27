@@ -82,6 +82,8 @@ _SNIFF_BYTES = 8192
 
 @dataclass(frozen=True)
 class Leak:
+    """A place in a file that looks like a key. The key itself is not kept."""
+
     path: str
     line: int
     kind: str
@@ -157,6 +159,7 @@ def scan(folder: Path, root: Path | None = None) -> Scan:
 
 
 def doctor(path: Path | None) -> int:
+    """``texo doctor``: check the project, its keys and model servers, and look for leaks."""
     from texoflow.cli.commands import EXIT_OK, EXIT_PROBLEMS, flow_files  # noqa: PLC0415
 
     problems = 0
@@ -437,6 +440,7 @@ def _say_server(provider: str, address: str, server: Server, wanted: dict[str, b
 
 
 def _say_model(model: str, server: Server, *, used: bool) -> int:
+    """Say whether Ollama has this model. Returns 1 if one that is used is missing, else 0."""
     from texoflow.cli.servers import SHORT_CONTEXT, full_name  # noqa: PLC0415
 
     if server.pulled is None:
@@ -506,6 +510,7 @@ def _check_flows(project: Project, paths: list[Path], used: Used) -> int:
 
 
 def _check_gitignore(root: Path) -> None:
+    """Say so if the run history could end up in git."""
     ignore = root / ".gitignore"
     lines = (
         {line.strip() for line in ignore.read_text(encoding="utf-8", errors="replace").splitlines()}

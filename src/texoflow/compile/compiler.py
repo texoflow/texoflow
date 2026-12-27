@@ -174,6 +174,8 @@ def _fields_of(spec: FieldSpec | None) -> list[str]:
 
 
 class _Compiler:
+    """Checks one workflow and builds its plan. It collects problems and goes on where it can."""
+
     def __init__(self, flow: FlowSpec, project: Project, file: Path | None, tree: Any) -> None:
         self.flow = flow
         self.project = project
@@ -200,6 +202,7 @@ class _Compiler:
         node: str | None = None,
         severity: Severity = "error",
     ) -> None:
+        """Note a problem, with its line in the file. After too many, the check ends."""
         if len(self.diagnostics) >= MAX_DIAGNOSTICS:
             self.diagnostics.append(
                 Diagnostic(
@@ -228,6 +231,7 @@ class _Compiler:
     def graph(
         self, scope: _Scope, edges: list[Edge], nodes: Mapping[str, Node]
     ) -> tuple[str, ...] | None:
+        """Read the edges: who follows whom, and an order to run in. None if they form a circle."""
         succs: dict[str, list[str]] = {n: [] for n in scope.ids}
         scope.succs = succs
         scope.preds = {n: {} for n in scope.ids}
@@ -280,6 +284,7 @@ class _Compiler:
         return tuple(order)
 
     def _warn_isolated(self, scope: _Scope) -> None:
+        """Warn about steps that no edge touches, when there are others."""
         if len(scope.ids) < 2:
             return
         for name in scope.ids:
@@ -326,6 +331,7 @@ class _Compiler:
     """(base type, remaining field path), or None when an error was reported."""
 
     def _ref_base(self, ref: Ref, node: str, scope: _Scope, where: str) -> _Resolved:
+        """The type that a reference starts from, and the path left to follow in it."""
         loc = (*scope.loc, node)
         if ref.root == "inputs":
             return self._input_base(ref, node, loc, where)
@@ -345,6 +351,7 @@ class _Compiler:
         return self._node_base(ref, node, scope, where)
 
     def _input_base(self, ref: Ref, node: str, loc: tuple[str | int, ...], where: str) -> _Resolved:
+        """``$inputs`` or ``$inputs.<name>``."""
         if not ref.path:
             return object_of(dict(self.flow.inputs)), ()
         name = ref.path[0]
@@ -362,6 +369,7 @@ class _Compiler:
         return self.flow.inputs[name], ref.path[1:]
 
     def _loop_base(self, ref: Ref, node: str, scope: _Scope, where: str) -> _Resolved:
+        """``$loop.round``, ``$loop.input`` or ``$loop.last.<step>``, inside a loop only."""
         loc = (*scope.loc, node)
         if scope.loop_input is False:
             self.report(
@@ -389,6 +397,7 @@ class _Compiler:
         return None
 
     def _node_base(self, ref: Ref, node: str, scope: _Scope, where: str) -> _Resolved:
+        """``$<step>``: a step that runs before this one, here or around this loop or map."""
         loc = (*scope.loc, node)
         root = ref.root
         if root in scope.ids:
@@ -431,6 +440,7 @@ class _Compiler:
         name: str,
         context: tuple[str, _Scope, str],
     ) -> None:
+        """Report a field that is not there, with the ones that are."""
         node, scope, where = context
         prefix = path[: path.index(name)] if name in path else ()
         try:
@@ -475,6 +485,7 @@ class _Compiler:
         return FieldSpec(type="integer" if isinstance(value, int) else "number")
 
     def expression(self, source: str, node: str, scope: _Scope, where: str) -> Expr | None:
+        """Read a condition and check what it refers to. None if it cannot be read."""
         try:
             expr = parse_expr(source)
         except ExprError as exc:
@@ -528,6 +539,7 @@ class _Compiler:
     # --------------------------------------------------------------- models
 
     def model(self, name: str, node: str, scope: _Scope, field_name: str) -> ModelRef | None:
+        """The provider and model behind a name, or None after reporting what is missing."""
         ref = self.project.resolve_model(name)
         loc = (*scope.loc, node, field_name)
         if ref is None:
@@ -573,6 +585,7 @@ class _Compiler:
             self._check_template(text, node, scope, "prompt", spec.input)
 
     def text_or_file(self, text: str | None, node: str, scope: _Scope, field_name: str) -> None:
+        """Check a setting that holds a text or names a file: the file must be there and allowed."""
         if text is None or not names_text_file(text):
             return
         loc = (*scope.loc, node, field_name)
@@ -639,6 +652,7 @@ class _Compiler:
     # --------------------------------------------------------------- agents
 
     def check_library_agent(self, agent_id: str, node: str, scope: _Scope) -> AgentSpec | None:
+        """The agent with this id. Its own file is checked the first time it is used."""
         agent = self.library.get(agent_id)
         if agent is None and agent_id in self.broken_agents:
             return None  # what is wrong with its file is said already
@@ -662,6 +676,7 @@ class _Compiler:
         return agent
 
     def check_agent_body(self, agent: AgentBody, node: str, scope: _Scope, label: str) -> None:
+        """Check what an agent names: its model, instructions, tools and delegates."""
         ref = self.model(agent.model, node, scope, "agent")
         if ref is not None and (agent.tools or agent.delegates):
             self.check_takes_tools(ref, node, scope, label)
@@ -709,6 +724,7 @@ class _Compiler:
             )
 
     def _check_delegate_cycle(self, start: str, node: str, scope: _Scope) -> None:
+        """Report agents that would hand a request on in a circle, back to ``start``."""
         # Each agent is looked at once: walking every path would not end with many delegates.
         asked_by: dict[str, str] = {}
         waiting = deque([start])
@@ -734,6 +750,7 @@ class _Compiler:
                     waiting.append(nxt)
 
     def agent_node(self, name: str, spec: AgentNode, scope: _Scope, pn: PlanNode) -> None:
+        """The agent as this step uses it, with the step's own task, tools and limits."""
         if isinstance(spec.agent, str):
             base: AgentBody | None = self.check_library_agent(spec.agent, name, scope)
             label = f"agent '{spec.agent}'"
@@ -796,6 +813,7 @@ class _Compiler:
                 )
 
     def _tighter_limits(self, base: Limits, override: Limits, name: str, scope: _Scope) -> Limits:
+        """The agent's limits with those of the step, which may only be lower."""
         merged = base.model_dump()
         for key, value in override.model_dump(exclude_none=True).items():
             current = merged.get(key)
@@ -821,6 +839,7 @@ class _Compiler:
         scope: _Scope,
         label: str,
     ) -> None:
+        """Check what a step passes against the fields that a tool or agent takes."""
         for key, spec in schema.items():
             if key not in given:
                 if spec.required and spec.default is None:
@@ -873,6 +892,7 @@ class _Compiler:
         )
 
     def tool_node(self, name: str, spec: ToolNode, scope: _Scope, pn: PlanNode) -> None:
+        """The tool must be registered and take what it is given."""
         self.value_type(spec.input, name, scope, f"node '{name}' input")
         tool = self.project.config.tools.get(spec.tool)
         if tool is None:
@@ -924,6 +944,7 @@ class _Compiler:
     def approval_node(
         self, name: str, spec: HumanApprovalNode, scope: _Scope, pn: PlanNode
     ) -> None:
+        """An approval gives the value on with the answer. It cannot stand in a loop or a map."""
         if scope.loop_input is not False or scope.item is not False:
             self.report(
                 "approval_nested",
@@ -945,6 +966,7 @@ class _Compiler:
         pn.output_type = self.value_type(spec.input, name, scope, f"node '{name}' input")
 
     def merge_node(self, name: str, spec: MergeNode, scope: _Scope, pn: PlanNode) -> None:
+        """A merge gives the outputs of the steps before it, by name or as a list."""
         preds = pn.preds
         if not preds:
             self.report(
@@ -969,6 +991,7 @@ class _Compiler:
         pn.output_type = FieldSpec(type="object", properties={})
 
     def router(self, name: str, spec: RouterNode, scope: _Scope, pn: PlanNode) -> None:
+        """Rules and default must pick from the router's own agents."""
         agents: dict[str, AgentBody] = {}
         for agent_id in spec.agents:
             agent = self.check_library_agent(agent_id, name, scope)
@@ -1006,6 +1029,7 @@ class _Compiler:
         pn.output_type = _common_output([a.output_type() for a in agents.values()])
 
     def http(self, name: str, spec: HttpNode, scope: _Scope) -> None:
+        """Check the address and what is sent. The run checks again what may be reached."""
         loc = (*scope.loc, name, "url")
         if not spec.url.startswith(("https://", "http://")):
             self.report(
@@ -1076,6 +1100,7 @@ class _Compiler:
             )
 
     def branch_edges(self, name: str, spec: BranchNode, scope: _Scope) -> None:
+        """The cases of a branch and the edges that leave it must name the same steps."""
         targets = [c.goto for c in spec.cases] + ([spec.default] if spec.default else [])
         succs = set(scope.succs.get(name, ()))
         for target in targets:
@@ -1105,6 +1130,7 @@ class _Compiler:
             )
 
     def map_node(self, name: str, spec: MapNode, scope: _Scope, pn: PlanNode) -> None:
+        """Check the list, and compile the step that runs for each of its items (``$item``)."""
         over: FieldSpec | None = None
         try:
             ref = parse_ref(spec.over)
@@ -1145,6 +1171,7 @@ class _Compiler:
         pn.output_type = FieldSpec(type="array", items=step.output_type or FieldSpec())
 
     def loop(self, name: str, spec: LoopNode, scope: _Scope, pn: PlanNode) -> None:
+        """Compile the steps of one round, and the condition that ends the loop."""
         if "rounds" in spec.nodes:
             self.report(
                 "reserved_name",
@@ -1239,6 +1266,7 @@ class _Compiler:
     def compile_graph(
         self, scope: _Scope, nodes: Mapping[str, Node], edges: list[Edge], name: str
     ) -> Plan | None:
+        """The plan of a workflow or of the steps in a loop. None if its edges form a circle."""
         order = self.graph(scope, edges, nodes)
         if order is None:
             return None
@@ -1257,6 +1285,7 @@ class _Compiler:
             return CompileResult(None, self.diagnostics)
 
     def _run(self) -> CompileResult:
+        """All checks, in the order in which a person would look for problems."""
         flow = self.flow
         scope = _Scope(loc=("nodes",), ids=list(flow.nodes))
         plan = self.compile_graph(scope, flow.nodes, flow.edges, flow.name)
@@ -1296,6 +1325,7 @@ class _Compiler:
                 self.report("bad_default", error.message, fix, (part, name), None)
 
     def outputs(self, scope: _Scope, plan: Plan) -> dict[str, Any]:
+        """Where each output comes from: its own ``from:``, or a step of type ``output``."""
         sources: dict[str, Any] = {}
         setters: dict[str, str] = {}
         for node_id in plan.order:
@@ -1410,6 +1440,7 @@ _HANDLERS: dict[type, _Handler] = {
 
 
 def _ref_key(node: ast.expr) -> str:
+    """``$a.b.c`` for a reference in a condition, or an empty text for anything else."""
     parts: list[str] = []
     while True:
         if isinstance(node, ast.Attribute):

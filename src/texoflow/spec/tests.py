@@ -29,6 +29,8 @@ RECORDING_SUFFIX = ".recording.json"
 
 
 class Expect(SpecModel):
+    """What a test case must end with."""
+
     status: Literal["completed", "paused", "failed", "rejected"] = "completed"
     outputs: dict[Identifier, Any] = Field(default_factory=dict)
     """Each value must equal the output, or be ``{contains: text}`` for a substring."""
@@ -36,6 +38,8 @@ class Expect(SpecModel):
 
 
 class TestCase(SpecModel):
+    """One run with fixed inputs, and what is expected of it."""
+
     __test__ = False  # not a pytest class
 
     name: str = Field(min_length=1, max_length=200)
@@ -46,6 +50,8 @@ class TestCase(SpecModel):
 
 
 class FlowTests(SpecModel):
+    """A ``*.test.yaml`` file: the test cases of one workflow."""
+
     __test__ = False
 
     version: Version

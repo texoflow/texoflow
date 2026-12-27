@@ -68,6 +68,8 @@ class Outcome:
 
 @dataclass
 class GraphOutcome:
+    """How one pass over a graph ended."""
+
     results: dict[str, Any]
     pending: list[ApprovalRequest] = field(default_factory=list)
     rejected: str | None = None
@@ -83,6 +85,7 @@ def with_node(error: RunError, node: str) -> RunError:
 
 
 def _convert(error: Exception, node: str) -> RunError:
+    """Any failure as a RunError that names the step and holds no secret."""
     if isinstance(error, RunError):
         return with_node(error, node)
     if isinstance(error, ExprError):
@@ -131,6 +134,7 @@ class Executor:
         effort: Effort,
         started: list[str],
     ) -> Outcome:
+        """The attempts of one step: with its model, then with its fallback model."""
         spec = pn.spec
         attempts = spec.retry.attempts if spec.retry else 1
         backoff = spec.retry.backoff_s if spec.retry else 0.0
@@ -183,6 +187,7 @@ class Executor:
         raise error
 
     async def _once(self, call: NodeCall, started: list[str]) -> Any:
+        """One attempt, within the step's time limit."""
         handler = HANDLERS[call.pn.spec.type]
         timeout = call.pn.spec.timeout_s
         if timeout is None:
@@ -301,6 +306,10 @@ class _Scheduler:
             )
 
     async def run(self, done: dict[str, NodeRecord]) -> GraphOutcome:
+        """Run what can run until nothing is left, or until something ends the run.
+
+        Steps in ``done`` keep the results they had.
+        """
         for node_id, prior in done.items():
             if node_id in self.plan.nodes and prior.status in {"completed", "skipped"}:
                 self.status[node_id] = prior.status

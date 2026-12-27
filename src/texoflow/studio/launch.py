@@ -43,6 +43,12 @@ def private_parent(platform: str, environ: Mapping[str, str]) -> Path | None:
 
 
 class LaunchPage:
+    """A local page that sends the browser on to the Studio.
+
+    The link to the Studio is secret, and a command line can be read by other users. So the browser
+    is given this file, which only the user can read.
+    """
+
     def __init__(self, link: str, parent: Path) -> None:
         # A new folder with a random name, mode 0700 (on Windows, inside the user's profile).
         self.folder = Path(tempfile.mkdtemp(prefix="texo-studio-", dir=parent))

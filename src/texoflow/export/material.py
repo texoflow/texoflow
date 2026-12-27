@@ -216,6 +216,7 @@ class Material:
     def _tool_fields(
         self, agent: AgentBody, layers: tuple[Permissions, ...], *, delegated: bool
     ) -> dict[str, Expression | None]:
+        """What an agent with tools or delegates has besides the others; None is left out."""
         library = self.runtime.project.agents()
         tools = [self.tool(tool, layers) for tool in agent.tools]
         inside = tuple(("", tool) for tool in tools)

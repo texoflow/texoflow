@@ -255,6 +255,7 @@ def _bounded_range(*args: int) -> range:
 
 @cache
 def _sandbox() -> Callable[[], Any]:
+    """Makes environments for templates that cannot reach Python and whose work is measured."""
     from jinja2 import StrictUndefined, nodes  # noqa: PLC0415 - lazy (lightweight)
     from jinja2.sandbox import SandboxedEnvironment  # noqa: PLC0415
     from jinja2.utils import Namespace  # noqa: PLC0415

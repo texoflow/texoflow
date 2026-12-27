@@ -79,6 +79,7 @@ class GeminiProvider(OwnsClient):
         return f"GeminiProvider(name={self.name!r}, base_url={self.base_url!r})"
 
     def _contents(self, messages: tuple[Message, ...]) -> list[Any]:
+        """The conversation without system messages; results of tools are put together."""
         types = self._types
         contents: list[Any] = []
         for message in messages:
@@ -121,6 +122,7 @@ class GeminiProvider(OwnsClient):
         return contents
 
     def _config(self, request: ChatRequest) -> Any:
+        """What the request holds besides the conversation: instructions, schema and tools."""
         types = self._types
         system = "\n\n".join(m.content for m in request.messages if m.role == "system")
         config: dict[str, Any] = {

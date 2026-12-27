@@ -131,6 +131,7 @@ class DefaultSource:
         return value
 
     def _from_env(self, name: str) -> str | None:
+        """A key from ``TEXO_SECRET_<NAME>``, or the project's ``.env`` if allowed."""
         if not _ENV_SAFE_NAME.fullmatch(name):
             # 'open-ai', 'open.ai' and 'Open_AI' would all share TEXO_SECRET_OPEN_AI.
             raise RunError(
@@ -256,6 +257,7 @@ def _save_index(index: Mapping[str, list[str]]) -> None:
 
 
 def _check_bound_host(host: str) -> str:
+    """One exact host, to which a key may be bound."""
     try:
         checked = check_host(host)
     except ValueError as exc:

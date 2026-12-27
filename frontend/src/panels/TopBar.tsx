@@ -135,7 +135,7 @@ export function TopBar(props: TopBarProps) {
           </div>
         )}
         {flows.length > 0 && (
-          <IconButton label="New workflow" onClick={onNewFlow}>
+          <IconButton label="New workflow" data-new-workflow onClick={onNewFlow}>
             <Plus size={ICON} aria-hidden />
           </IconButton>
         )}
@@ -191,7 +191,7 @@ export function TopBar(props: TopBarProps) {
             kind={dirty && !quiet && !outdated && unfinished === 0 ? "primary" : "plain"}
             className="topbar-save"
             onClick={onSave}
-            disabled={!dirty || saving || outdated || unfinished > 0}
+            waiting={!dirty || saving || outdated || unfinished > 0}
             aria-keyshortcuts="Control+S"
             title={
               outdated
@@ -211,8 +211,8 @@ export function TopBar(props: TopBarProps) {
           <Button
             kind={onStop || quiet || unsaved || empty ? "plain" : "run"}
             className="topbar-run"
-            onClick={onStop ?? (running ? undefined : onRun)}
-            aria-disabled={running && !onStop}
+            onClick={onStop ?? onRun}
+            waiting={running && !onStop}
             disabled={!running && (unsaved || errors > 0 || diagnostics === null)}
             title={
               running

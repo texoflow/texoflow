@@ -47,6 +47,7 @@ class _OwnFinder(MetaPathFinder):
     def find_spec(
         self, fullname: str, path: Sequence[str] | None, target: ModuleType | None = None
     ) -> ModuleSpec | None:
+        """Where a module of a project comes from; None leaves everything else to Python."""
         files = [found for root in self.roots if (found := own_module_file(root, fullname))]
         if not files:
             return None

@@ -251,8 +251,8 @@ export function Export({ flow, project, titleOfStep, onStep, onClose }: ExportPr
               file && (
                 <Button
                   kind="primary"
-                  aria-disabled={writing || busy}
-                  onClick={writing || busy ? undefined : () => void write(file)}
+                  waiting={writing || busy}
+                  onClick={() => void write(file)}
                 >
                   {file.replaces ? "Replace file" : "Write file"}
                 </Button>

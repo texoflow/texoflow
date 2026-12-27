@@ -14,12 +14,16 @@ from texoflow.errors import TexoError
 
 @dataclass(frozen=True)
 class Option:
+    """One answer to choose."""
+
     value: str
     label: str
 
 
 @dataclass(frozen=True)
 class Question:
+    """One question of the wizard, with its answers."""
+
     id: str
     text: str
     options: tuple[Option, ...]
@@ -40,6 +44,8 @@ class Advice:
 
 @dataclass(frozen=True)
 class _Pattern:
+    """What to recommend for one goal."""
+
     label: str
     """The goal, as an answer to the first question."""
     pattern: str

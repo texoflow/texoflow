@@ -212,6 +212,7 @@ class _FileWriter:
         return ", ".join(parts)
 
     def _signature(self) -> list[str]:
+        """The first lines of ``run``: the inputs with their types and defaults, and a docstring."""
         spec = self.workflow.spec
         parameters = []
         for name, field in spec.inputs.items():
@@ -323,6 +324,7 @@ class _FileWriter:
         ]
 
     def _argument(self, name: str, field: FieldSpec) -> str:
+        """One input as an option of the command line."""
         variable = self.inputs[name]
         text = field.kind == "string"
         about = _for_argparse(field.description or "")

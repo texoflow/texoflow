@@ -24,10 +24,6 @@ class Hub:
         self._closed = False
 
     @property
-    def listeners(self) -> int:
-        return len(self._listeners)
-
-    @property
     def full(self) -> bool:
         return self._closed or len(self._listeners) >= MAX_LISTENERS
 

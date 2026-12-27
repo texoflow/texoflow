@@ -21,12 +21,21 @@ will say so here.
 - `texo doctor` asks the model servers on your computer whether they are running. For Ollama, it also says which models
   are not pulled, and warns when a loaded model has a context so short that longer prompts are cut. A server or model
   that is missing counts as a problem if a workflow or agent uses it.
+- A step that went on although something was not right, for example with an answer that was cut off, now says so in the
+  Studio, in `texo runs show` and to `on_event`. Before, there was only a line in the terminal.
+- `Agent(...)` in Python takes `permissions=`, as agent files do.
 - Guide: a page for [when something does not work](guide/troubleshooting.md), and checks in GitHub Actions.
 
 ### Changed
 
 - Workflows with many steps, or in projects with a long history, run faster. In a test with 2,000 saved runs, 20 model
   calls spent 4.4 seconds on the history before, and 0.08 now.
+- A cost limit of 0 means "spend no money": models that cost nothing, such as those on your own computer, may be used,
+  and others are refused before they are asked. Before, 0 stopped every model.
+- The `default:` of a workflow output is used when the step that it comes from was left out. It had no effect before. A
+  default that does not fit the output's type is a mistake now.
+- `texo lint` warns when the `max_bytes` of an `http` step is more than the result of a step can hold.
+- The Studio answers faster in projects with many files: it reads a file again only when its text has changed.
 - The next steps that `texo init` prints begin with `cd`, name the inputs a workflow needs, and mention `texo studio`.
 - `texo lint` reports an input that a tool does not take, such as a misspelled one, as a mistake. It warns when a step's
   address is on a host that `permissions.network` does not allow; a run would refuse it.
@@ -35,6 +44,12 @@ will say so here.
 
 ### Fixed
 
+- In the Studio, the keyboard focus stays in place, or moves on to what comes next, after buttons such as Run, Approve,
+  Continue and Cancel. It went back to the top of the page.
+- `texo run -i mode=1` gives the number 1 if the input can be one of `[auto, 1]`. It gave the text "1".
+- Part of an answer that a provider's safety filter let through is still used, but with a warning.
+- A model server that sends `null` as the arguments of a tool that takes none no longer ends the step.
+- A run with a step that takes more than 10 minutes no longer looks like one whose program has crashed.
 - A tool that had started in one step could keep a failed tool in another step from being tried again.
 - Removing or changing a step in the Studio could delete the comment above the next step in the file, and a new last step
   could end up below a comment that belongs to what follows. Comments stay with what they stand above.
@@ -43,6 +58,8 @@ will say so here.
 
 ### Security
 
+- A key that a step gave as its result before the run first used that key as a secret is masked in the run history too,
+  as soon as the run ends.
 - A project's own tools always run from their `.py` files, the text that you can read and that Texo Flow checks for
   changes. Python prefers a compiled file next to them, and a project from somebody else could bring one with other code.
 

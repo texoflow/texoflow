@@ -4,6 +4,7 @@ import { FlaskConical, LoaderCircle, NotebookPen, PenLine, Save } from "lucide-r
 import { useEffect, useId, useRef, useState } from "react";
 
 import { type ApiError, asApiError, get, post, put } from "../lib/api";
+import { useHandOver } from "../lib/focus";
 import { dollars, plural, seconds, textOf } from "../lib/format";
 import { readable } from "../lib/graph";
 import type { Schema } from "../lib/schema";
@@ -79,6 +80,7 @@ export function AgentEditor(props: AgentEditorProps) {
   };
   const [unfinished, report] = useUnfinished();
   const box = useRef<HTMLFormElement>(null);
+  useHandOver(box);
   const [problem, setProblem] = useState<ApiError | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -258,7 +260,7 @@ export function AgentEditor(props: AgentEditorProps) {
             />
           </div>
         )}
-        <Button type="submit" kind="primary" disabled={saving || outdated || idProblem !== undefined}>
+        <Button type="submit" kind="primary" waiting={saving || outdated || idProblem !== undefined}>
           {saving ? (
             <LoaderCircle size={ICON} aria-hidden />
           ) : (
@@ -319,7 +321,7 @@ function DraftFromDescription(props: {
       </Field>
       <span>
         <Button
-          disabled={working || wish.trim() === ""}
+          waiting={working || wish.trim() === ""}
           onClick={() => {
             setWorking(true);
             setProblem(null);
@@ -420,7 +422,7 @@ export function TryPanel({ agent, trials }: { agent: Agent; trials: Trials }) {
           <InputControls fields={fields} errors={errors} typed={typed} />
         )}
         <span>
-          <Button type="submit" disabled={working}>
+          <Button type="submit" waiting={working}>
             {working ? (
               <LoaderCircle size={ICON} aria-hidden />
             ) : (

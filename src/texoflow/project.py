@@ -13,6 +13,7 @@ import os
 import re
 import sys
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -92,6 +93,7 @@ class ProviderConfig(SpecModel):
 
     @model_validator(mode="after")
     def _safe_address(self) -> ProviderConfig:
+        """Keys must not travel unencrypted, stand in an address, or go to a look-alike host."""
         if self.kind != "fake" and self.base_url is None and self.api_key is None:
             raise ValueError(
                 f"a {self.kind} provider without base_url uses the vendor's cloud, which needs "
@@ -194,6 +196,7 @@ class ToolConfig(SpecModel):
     @field_validator("function")
     @classmethod
     def _import_path(cls, value: str) -> str:
+        """A tool is a public function of the project, never a part of Python or of Texo Flow."""
         if value in BUILTIN_TOOLS:
             return value
         if not _FUNCTION_RE.fullmatch(value):
@@ -229,6 +232,8 @@ class ToolConfig(SpecModel):
 
 
 class ProjectLimits(SpecModel):
+    """``[limits]``: what the workflows and agents of a project may cost."""
+
     max_cost_usd_per_run: float | None = Field(default=None, ge=0)
     max_cost_usd_per_day: float | None = Field(default=None, ge=0)
 
@@ -332,6 +337,8 @@ class Project:
     _agents: tuple[dict[str, Document[AgentSpec]], list[Diagnostic]] | None = field(
         default=None, repr=False
     )
+    read_agent: Callable[[Path], Document[AgentSpec]] = field(default=load_agent, repr=False)
+    """How agent files are read; the Studio keeps what it has read."""
 
     @classmethod
     def load(cls, root: Path) -> Project:
@@ -511,7 +518,7 @@ class Project:
                     )
                     continue
                 try:
-                    doc = load_agent(path)
+                    doc = self.read_agent(path)
                 except SpecError as exc:
                     problems.extend(exc.diagnostics)
                     continue

@@ -49,6 +49,7 @@ def _saved_name(project: Project, flow: str) -> str:
 
 
 def runs_list(flow: str | None, *, limit: int, as_json: bool) -> int:
+    """``texo runs list``: the latest runs."""
     project = find_project()
     store = _history(project)
     name = None if flow is None else _saved_name(project, flow)
@@ -71,6 +72,7 @@ def runs_list(flow: str | None, *, limit: int, as_json: bool) -> int:
 
 
 def runs_show(run_id: str, *, as_json: bool) -> int:
+    """``texo runs show``: one run with what each of its steps did."""
     project = find_project()
     store, run = _find(project, run_id)
     steps = list(store.nodes(run_id).values())
@@ -108,6 +110,7 @@ def runs_show(run_id: str, *, as_json: bool) -> int:
 
 
 def runs_rm(run_ids: Sequence[str], *, older_than: str | None, yes: bool) -> int:
+    """``texo runs rm``: delete some runs, or all that are older than an age."""
     if bool(run_ids) == (older_than is not None):
         raise TexoError(
             "It is not clear which runs to delete.",

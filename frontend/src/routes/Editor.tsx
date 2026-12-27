@@ -11,6 +11,7 @@ import { Canvas, type CanvasEditing, type Dropped } from "../canvas/Canvas";
 import { Sketch } from "../canvas/Sketch";
 import { Grid } from "../canvas/Grid";
 import { type ApiError, asApiError, get, post, put } from "../lib/api";
+import { useHandOver, whenLost } from "../lib/focus";
 import { plural } from "../lib/format";
 import {
   addStep,
@@ -257,19 +258,15 @@ export function Editor() {
   };
   /** What had the focus is gone: go to the step nearest to it, in the view that is open. */
   const goTo = (path: string | null) => {
-    window.setTimeout(() => {
+    whenLost(() => {
       const root = bench.current;
-      const lost = document.activeElement === document.body || document.activeElement === null;
-      if (!root || !lost) {
-        return;
-      }
       const spot =
         path === null
           ? null
-          : root.querySelector<HTMLElement>(
+          : root?.querySelector<HTMLElement>(
               `[data-step="${CSS.escape(path)}"], .react-flow__node[data-id="${CSS.escape(path)}"]`,
             );
-      (spot ?? root.querySelector<HTMLElement>("[data-add]") ?? heading.current)?.focus();
+      return spot ?? root?.querySelector<HTMLElement>("[data-add]") ?? heading.current;
     });
   };
   const select = (next: Selection) => {
@@ -616,6 +613,7 @@ export function Editor() {
             ? undefined
             : () => {
                 setCreating(false);
+                whenLost(() => document.querySelector<HTMLElement>("[data-new-workflow]"));
               }
         }
       />
@@ -993,7 +991,7 @@ function EditNotices(props: EditNoticesProps) {
           fix="Your version is still here. If the file comes back you can go on, or save yours as a new file."
         >
           <span className="actions">
-            <Button disabled={saving} onClick={props.onSave}>
+            <Button waiting={saving} onClick={props.onSave}>
               Save it again
             </Button>
           </span>
@@ -1074,6 +1072,8 @@ interface WelcomeProps {
 function Welcome({ state, adding, onAdd, onWizard, onCreate, onCancel }: WelcomeProps) {
   const [title, setTitle] = useState("");
   const blankForm = useRef<HTMLFormElement>(null);
+  const page = useRef<HTMLDivElement>(null);
+  useHandOver(page);
   const name = title.trim() === "" ? "" : idFrom(title, "workflow");
   const [problem, setProblem] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
@@ -1116,7 +1116,7 @@ function Welcome({ state, adding, onAdd, onWizard, onCreate, onCancel }: Welcome
           )}
         </Field>
         <span className="actions">
-          <Button type="submit" kind="primary" disabled={working || name === "" || wrong !== undefined}>
+          <Button type="submit" kind="primary" waiting={working || name === "" || wrong !== undefined}>
             <Plus size={ICON} aria-hidden />
             Create workflow
           </Button>
@@ -1157,7 +1157,7 @@ function Welcome({ state, adding, onAdd, onWizard, onCreate, onCancel }: Welcome
               <p className="muted">{template.description}</p>
             </div>
             <Button
-              disabled={adding}
+              waiting={adding}
               aria-label={`Add ${template.title}`}
               onClick={() => {
                 onAdd(template);
@@ -1173,7 +1173,7 @@ function Welcome({ state, adding, onAdd, onWizard, onCreate, onCancel }: Welcome
   );
   // Somebody new sees what a workflow can be before being asked to name one.
   return (
-    <div className="welcome welcome-wide">
+    <div className="welcome welcome-wide" ref={page}>
       <h2>{first ? "No workflows yet" : "New workflow"}</h2>
       {state.project.diagnostics.map((problem, index) => (
         <ProblemNotice key={index} problem={problem} />

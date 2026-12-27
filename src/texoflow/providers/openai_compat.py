@@ -43,6 +43,7 @@ DEFAULT_URL = DEFAULT_URLS["openai_compat"]
 
 
 def _message(message: Message) -> dict[str, Any]:
+    """One message as the Chat Completions API writes it."""
     if message.role == "tool":
         return {
             "role": "tool",
@@ -108,6 +109,7 @@ class OpenAICompatProvider(OwnsClient):
         return f"OpenAICompatProvider(name={self.name!r}, base_url={self.base_url!r})"
 
     def _arguments(self, request: ChatRequest) -> dict[str, Any]:
+        """The request as the SDK takes it."""
         kwargs: dict[str, Any] = {
             "model": request.model,
             "messages": [_message(m) for m in request.messages],
@@ -167,6 +169,7 @@ class OpenAICompatProvider(OwnsClient):
             raise
 
     def _read(self, response: Any, usage: Usage) -> ChatResponse:
+        """The answer, or an error if there is none that can be used."""
         if not response.choices:
             raise ProviderError(f"{self.name} returned no answer.", "Try again.", retryable=True)
         choice = response.choices[0]

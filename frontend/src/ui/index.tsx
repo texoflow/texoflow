@@ -19,14 +19,17 @@ import {
   Fragment,
   type InputHTMLAttributes,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
   type Ref,
   type SelectHTMLAttributes,
   useId,
+  useImperativeHandle,
   useRef,
 } from "react";
 
 import type { ApiError } from "../lib/api";
+import { useHandOver } from "../lib/focus";
 import { own } from "../lib/own";
 import type { StepStatus } from "../lib/types";
 
@@ -37,11 +40,34 @@ export const ICON = 16;
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   /** "run" is only for the button that starts a run. */
   kind?: "plain" | "primary" | "quiet" | "run";
+  /**
+   * It cannot be used right now, for one because it is at work. Unlike with `disabled`, it keeps
+   * the keyboard focus, so use this for what can change while the button is in use.
+   */
+  waiting?: boolean;
   ref?: Ref<HTMLButtonElement>;
 }
 
-export function Button({ kind = "plain", className = "", ...rest }: ButtonProps) {
-  return <button type="button" className={`button button-${kind} ${className}`} {...rest} />;
+export function Button(props: ButtonProps) {
+  const { kind = "plain", className = "", waiting = false, onClick, ref, ...rest } = props;
+  const button = useRef<HTMLButtonElement>(null);
+  useHandOver(button); // many buttons make themselves go away
+  useImperativeHandle(ref, () => button.current as HTMLButtonElement);
+  return (
+    <button
+      ref={button}
+      type="button"
+      className={`button button-${kind} ${className}`}
+      aria-disabled={waiting || undefined}
+      // Also stops a form from being sent, by this button or with Enter in a field.
+      onClick={waiting ? ignore : onClick}
+      {...rest}
+    />
+  );
+}
+
+function ignore(event: MouseEvent) {
+  event.preventDefault();
 }
 
 /** A button that shows only an icon. `label` names it for everyone who cannot see the icon. */

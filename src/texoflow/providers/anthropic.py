@@ -119,6 +119,7 @@ class AnthropicProvider(OwnsClient):
         return f"AnthropicProvider(name={self.name!r}, base_url={self.base_url!r})"
 
     def _arguments(self, request: ChatRequest) -> dict[str, Any]:
+        """The request as the SDK takes it. A schema it cannot enforce goes into the prompt."""
         system, messages = _messages(request.messages)
         kwargs: dict[str, Any] = {
             "model": request.model,

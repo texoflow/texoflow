@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from tests.studio.conftest import ORIGIN, TOKEN, Studio
+from texoflow.spec import yamlio
 from texoflow.studio.watch import watch
 
 BIG = 1234567890123456789
@@ -133,3 +134,46 @@ async def test_a_linked_folder_outside_the_project_is_not_watched(tmp_path: Path
         await task
     assert events
     assert not any(event["prompts"] for event in events)
+
+
+def test_a_file_is_parsed_once_and_again_when_its_text_changes(
+    studio: Studio, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parsed: list[str] = []
+    parse = yamlio.parse_yaml
+
+    def counted(text: str, file: Path | None = None) -> Any:
+        parsed.append(file.name if file else "")
+        return parse(text, file)
+
+    monkeypatch.setattr(yamlio, "parse_yaml", counted)
+    path = studio.root / "workflows" / "small.flow.yaml"
+    good = "version: 1\nname: small  # its name\nnodes:\n  a: {type: transform, set: {x: 1}}\n"
+    path.write_text(good, encoding="utf-8")
+    first = studio.get("/api/flows/small").json()
+    for _ in range(3):
+        assert studio.get("/api/flows/small").json() == first
+        assert studio.get("/api/project").status_code == 200
+    assert parsed.count("small.flow.yaml") == 1
+
+    path.write_text(good.replace("nodes:", "nodes: ["), encoding="utf-8")
+    broken = [studio.get("/api/flows/small").json() for _ in range(3)]
+    assert broken[0]["spec"] is None
+    assert broken[0]["diagnostics"]
+    assert broken[0] == broken[1] == broken[2]
+    assert parsed.count("small.flow.yaml") == 2
+
+    path.write_text(good.replace("x: 1", "x: 2"), encoding="utf-8")
+    assert studio.get("/api/flows/small").json()["spec"]["nodes"]["a"]["set"] == {"x": 2}
+
+
+def test_saving_does_not_change_what_was_kept(studio: Studio) -> None:
+    path = studio.root / "workflows" / "small.flow.yaml"
+    text = "version: 1\nname: small\nnodes:\n  # one\n  a: {type: transform, set: {x: 1}}\n"
+    path.write_text(text, encoding="utf-8")
+    flow = studio.get("/api/flows/small").json()
+    flow["spec"]["nodes"]["a"]["set"] = {"x": 5}
+    body = {"spec": flow["spec"], "revision": flow["revision"]}
+    assert studio.send("PUT", "/api/flows/small", body).status_code == 200
+    path.write_text(text, encoding="utf-8")  # the first version again, from before the save
+    assert studio.get("/api/flows/small").json()["spec"]["nodes"]["a"]["set"] == {"x": 1}

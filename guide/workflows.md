@@ -48,7 +48,8 @@ texo run feedback -i message="My kit came without needles."
 - **`inputs`** and **`outputs`** are typed. `trust: untrusted` says that somebody else wrote the text.
 - **`nodes`** are the steps. A step reads values from earlier ones with `$step.field`.
 - **`edges`** give the order. Steps that do not wait for each other run at the same time.
-- A step that is not reached is skipped, and an output that depends on it is empty.
+- A step that is not reached is skipped, and an output that depends on it has its `default:`, or is empty.
+- **`limits`** cap the run. `max_cost_usd: 0` allows only models that cost nothing, such as those on your own computer.
 
 `texo lint` finds mistakes before anything runs: a misspelled field, a value of the wrong type, a step
 that nothing leads to, a secret that is not allowed.

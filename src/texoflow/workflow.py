@@ -406,6 +406,7 @@ class Workflow:
         node: str | None,
         seal: str | None,
     ) -> dict[str, Decision]:
+        """The answer to a waiting approval, by step. Refused unless it is clear what it answers."""
         if approved is not None and not isinstance(approved, bool):
             raise RunError(
                 "approved must be True or False.", "Pass approved=True or approved=False."
@@ -457,6 +458,10 @@ class Workflow:
         done: dict[str, NodeRecord] | None = None,
         spent: float = 0.0,
     ) -> RunResult:
+        """Run the plan from where it stands, and save how it ended.
+
+        ``done`` holds the steps of an earlier part of the run and ``spent`` what they cost.
+        """
         runtime = self.runtime
         store = runtime.store
         started = time.perf_counter()
@@ -571,6 +576,7 @@ class Workflow:
         )
 
     def _outputs(self, scope: Scope) -> dict[str, Any]:
+        """The outputs of the workflow, from the results of its steps."""
         setters = {
             key: node_id
             for node_id in self.plan.order

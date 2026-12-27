@@ -213,6 +213,7 @@ class Scope:
         return scope._step(ref)
 
     def _step(self, ref: Ref) -> Value:
+        """What a step gave, or None where the step may have been left out."""
         step = self.steps[ref.root]
         self.use(ref.root)
         if self.ran(ref.root):
@@ -258,6 +259,7 @@ class Scope:
     def _expression(  # noqa: PLR0911 - one return per kind of condition
         self, node: ast.expr
     ) -> _Written:
+        """One part of a condition as Python."""
         chain = _chain(node)
         if chain is not None and chain[0] not in _LITERAL_NAMES:
             value = self.reference(Ref(chain[0], chain[1]))
@@ -290,6 +292,7 @@ class Scope:
         raise TypeError(f"{type(node).__name__} is not part of a condition.")  # pragma: no cover
 
     def _comparison(self, node: ast.Compare) -> _Written:
+        """A comparison as Python, written as a person would: ``is None``, ``not ok``."""
         operands = [self._expression(item) for item in (node.left, *node.comparators)]
         if len(node.ops) == 1 and isinstance(node.ops[0], ast.Eq | ast.NotEq):
             left, right = operands

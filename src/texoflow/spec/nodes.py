@@ -49,6 +49,8 @@ class AgentNode(NodeBase):
 
 
 class RouterRule(SpecModel):
+    """The agent to use when a condition holds."""
+
     when: str
     agent: Identifier
 
@@ -65,7 +67,7 @@ class RouterNode(NodeBase):
 
 
 class ParallelNode(NodeBase):
-    """Fan out: every node after this one starts at the same time."""
+    """Fan out: every step after this one starts at the same time."""
 
     type: Literal["parallel"]
     input: InputValue = None
@@ -79,7 +81,7 @@ class MergeNode(NodeBase):
 
 
 class LoopNode(NodeBase):
-    """Repeat a small sub-flow until ``until`` is true or ``max_rounds`` is reached."""
+    """Repeat a few steps until ``until`` is true or ``max_rounds`` is reached."""
 
     type: Literal["loop"]
     input: InputValue = None
@@ -134,6 +136,7 @@ class HttpNode(NodeBase):
     @field_validator("headers")
     @classmethod
     def _no_credentials(cls, value: dict[str, str] | None) -> dict[str, str] | None:
+        """Keys belong in ``auth:``, which never shows them."""
         for name, header in (value or {}).items():
             lowered = name.lower()
             sensitive = lowered in _CREDENTIAL_HEADERS or any(
@@ -151,12 +154,14 @@ _CREDENTIAL_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie
 
 
 class BranchCase(SpecModel):
+    """The step to go to when a condition holds."""
+
     when: str
     goto: Identifier
 
 
 class BranchNode(NodeBase):
-    """Choose the next node from safe expressions; the other targets are skipped."""
+    """Choose the next step from safe expressions; the other targets are skipped."""
 
     type: Literal["branch"]
     cases: list[BranchCase] = Field(min_length=1)
@@ -201,13 +206,13 @@ class HumanApprovalNode(NodeBase):
 
 
 class InputNode(NodeBase):
-    """The flow's typed inputs, as a node on the canvas (same values as ``$inputs``)."""
+    """The workflow's typed inputs, as a step on the canvas (same values as ``$inputs``)."""
 
     type: Literal["input"]
 
 
 class OutputNode(NodeBase):
-    """Set the flow's outputs."""
+    """Set the workflow's outputs."""
 
     type: Literal["output"]
     values: dict[Identifier, InputValue] = Field(min_length=1)

@@ -117,6 +117,7 @@ def bind(port: int | None = None) -> socket.socket:
 
 
 def _listen(port: int) -> socket.socket:
+    """A socket for this computer only, on a port that nobody else can take over."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         if sys.platform == "win32":

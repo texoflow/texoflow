@@ -48,6 +48,7 @@ class Steps:
     used: int = 0
 
     def take(self, node: str | None) -> None:
+        """Count one step here and for every agent above; BudgetError if one has none left."""
         counter: Steps | None = self
         while counter is not None:
             if counter.used >= counter.limit:
@@ -78,6 +79,7 @@ class AgentResult:
 
 
 def system_prompt(ctx: RunContext, agent: AgentBody, *, untrusted: bool = False) -> str:
+    """What the model is told about its role: the agent's task and instructions."""
     parts = []
     if agent.instructions:
         parts.append(ctx.runtime.text(agent.instructions).strip())
@@ -92,6 +94,8 @@ def system_prompt(ctx: RunContext, agent: AgentBody, *, untrusted: bool = False)
 
 
 class _Loop:
+    """One agent at work: it asks the model, runs the tools it wants, and asks again."""
+
     def __init__(
         self,
         ctx: RunContext,
@@ -118,6 +122,7 @@ class _Loop:
         self.library = ctx.runtime.project.agents() if agent.delegates else {}
 
     def tool_specs(self) -> tuple[ToolSpec, ...]:
+        """What the model may call: the agent's tools, and its delegates as tools of their own."""
         specs = []
         for name in self.agent.tools:
             config = self.ctx.runtime.tools.config(name)
@@ -186,6 +191,11 @@ class _Loop:
         return text
 
     async def delegate(self, call: ToolCall) -> str:
+        """Hand a request to another agent and return its answer as the model sees it.
+
+        The delegate works within the caller's money, steps and permissions. What is not allowed
+        comes back as an error that the model can read, and does not end the run.
+        """
         agent_id = call.name.removeprefix(DELEGATE_PREFIX)
         record: dict[str, Any] = {"agent": agent_id, "arguments": call.arguments, "ok": False}
         self.result.tool_calls.append(record)
@@ -230,6 +240,7 @@ class _Loop:
         return text
 
     async def run(self, value: Any) -> AgentResult:
+        """Ask the model until it gives a final answer, or a limit ends it."""
         self.result.untrusted = self.untrusted_input
         content = self.agent.task if value is None else as_text(value)
         if self.untrusted_input and value is not None:

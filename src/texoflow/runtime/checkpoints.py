@@ -95,6 +95,8 @@ class NodeRecord:
 
 @dataclass
 class RunRecord:
+    """One run as it is saved, without its steps."""
+
     run_id: str
     flow: str
     fingerprint: str
@@ -277,6 +279,7 @@ class SqliteStore:
                     _held.set(before)
 
     def _create(self) -> None:
+        """Make the folder and the file, for this user only, and keep them out of git."""
         folder = self.path.parent
         real = os.path.normcase(folder.parent.resolve() / folder.name)
         if os.path.normcase(folder.resolve()) != real or self.path.is_symlink():
@@ -499,6 +502,7 @@ def _ignores_all(ignore: Path) -> bool:
 
 
 def _run_from_row(row: tuple[Any, ...]) -> RunRecord:
+    """A row of the table ``runs``."""
     return RunRecord(
         run_id=row[0],
         flow=row[1],
@@ -541,6 +545,7 @@ class MemoryStore:
                 self._drop_oldest()
 
     def _drop_oldest(self) -> None:
+        """Forget one run that has ended. What it cost still counts for the day."""
         # In the order they were started. Failed and paused runs can still be resumed: they go
         # only when nothing else is left to drop.
         for statuses in ({"completed", "rejected"}, {"failed", "paused"}):

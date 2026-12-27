@@ -64,6 +64,7 @@ _TYPE_CHECKS: dict[str, Any] = {
 
 
 def _check(value: Any, spec: FieldSpec, path: str, found: list[str]) -> None:
+    """Add to ``found`` every way in which ``value`` does not fit."""
     if len(found) >= MAX_PROBLEMS:
         return
     if value is None and not spec.required:
@@ -97,6 +98,7 @@ def _check(value: Any, spec: FieldSpec, path: str, found: list[str]) -> None:
 
 
 def _describe(value: Any) -> str:
+    """What a value is, in the words of JSON. Never the value itself: it could be private."""
     if value is None:
         return "null"
     if isinstance(value, bool):

@@ -53,7 +53,7 @@ export function Library(props: LibraryProps) {
   return (
     <aside className="panel library" aria-label="Library">
       <div className="panel-head">
-        <h2>Library</h2>
+        <h2 tabIndex={-1}>Library</h2>
         <IconButton label="Hide library" data-toggles="library" onClick={props.onClose}>
           <PanelLeftClose size={ICON} aria-hidden />
         </IconButton>
@@ -252,7 +252,7 @@ function TemplateList({ templates, flows, onAddTemplate, onWizard, adding }: Lib
               ) : (
                 <span className="entry-add">
                   <Button
-                    disabled={adding}
+                    waiting={adding}
                     aria-label={`Add ${template.title}`}
                     onClick={() => {
                       onAddTemplate(template);

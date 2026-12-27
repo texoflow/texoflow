@@ -74,6 +74,7 @@ async def ask(server: str) -> Server:
 
 
 async def _ask_at(server: str, address: str) -> Server:
+    """What answers at one address of a server: nothing, some server, or Ollama with its models."""
     version = await _get(f"{server}/api/version", address)
     if version is None:
         return Server()

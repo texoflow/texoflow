@@ -714,6 +714,7 @@ def atomic_write(path: Path, text: str) -> None:
 
 
 def _write_and_rename(path: Path, text: str) -> None:
+    """Write next to the file, then take its place: nobody ever sees half a file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
     # Not tempfile: its files are for one user only, and this one takes the place of a file that
@@ -783,15 +784,18 @@ class Document(Generic[M]):
         self.path = target
 
 
-def _load(model: type[M], path: Path) -> Document[M]:
+def _load(model: type[M], path: Path, text: str | None = None) -> Document[M]:
     path = Path(path)
-    tree = parse_yaml(read_text(path), path)
+    tree = parse_yaml(read_text(path) if text is None else text, path)
     return Document(path=path, model=validate(model, tree, path), tree=tree)
 
 
-def load_flow(path: Path) -> Document[FlowSpec]:
-    """Load and validate a ``*.flow.yaml`` file (structure only; see ``texoflow.compile``)."""
-    return _load(FlowSpec, path)
+def load_flow(path: Path, text: str | None = None) -> Document[FlowSpec]:
+    """Load and validate a ``*.flow.yaml`` file (structure only; see ``texoflow.compile``).
+
+    ``text`` is what the file holds, if that was read already.
+    """
+    return _load(FlowSpec, path, text)
 
 
 def load_tests(path: Path) -> Document[FlowTests]:
@@ -799,9 +803,12 @@ def load_tests(path: Path) -> Document[FlowTests]:
     return _load(FlowTests, path)
 
 
-def load_agent(path: Path) -> Document[AgentSpec]:
-    """Load and validate an ``*.agent.yaml`` file. Its id must match the file name."""
-    doc = _load(AgentSpec, path)
+def load_agent(path: Path, text: str | None = None) -> Document[AgentSpec]:
+    """Load and validate an ``*.agent.yaml`` file. Its id must match the file name.
+
+    ``text`` is what the file holds, if that was read already.
+    """
+    doc = _load(AgentSpec, path, text)
     expected = Path(path).name.removesuffix(AGENT_SUFFIX)
     if doc.model.id != expected:
         line = doc.tree.lc.key("id")[0] + 1

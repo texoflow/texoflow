@@ -78,7 +78,7 @@ Each rule:
 
 ### parallel
 
-Fan out: every node after this one starts at the same time.
+Fan out: every step after this one starts at the same time.
 
 Output: Its `input`.
 
@@ -98,7 +98,7 @@ Output: The outputs of the steps before it.
 
 ### loop
 
-Repeat a small sub-flow until `until` is true or `max_rounds` is reached.
+Repeat a few steps until `until` is true or `max_rounds` is reached.
 
 Output: The outputs of the last round by step id, and `rounds`.
 
@@ -152,7 +152,7 @@ Output: `{status, headers, body}`.
 | `body` | value |  | Sent as JSON. |
 | `auth` | [auth](#http) |  | Sends a stored secret with the request. |
 | `response` | `json`, `text` | `json` | Read the answer as JSON or as text. |
-| `max_bytes` | whole number, 1 to 50,000,000 | `1000000` | The largest answer to accept. |
+| `max_bytes` | whole number, 1 to 50,000,000 | `1000000` | The largest answer to accept. A step's result holds 10,000,000 at most. |
 
 Each auth:
 
@@ -164,7 +164,7 @@ Each auth:
 
 ### branch
 
-Choose the next node from safe expressions; the other targets are skipped.
+Choose the next step from safe expressions; the other targets are skipped.
 
 Output: `{goto}`: the id of the step it chose.
 
@@ -219,13 +219,13 @@ Output: `{approved, value}`, and `note` if the person wrote one. Without one, `$
 
 ### input
 
-The flow's typed inputs, as a node on the canvas (same values as `$inputs`).
+The workflow's typed inputs, as a step on the canvas (same values as `$inputs`).
 
 Output: The workflow's inputs.
 
 ### output
 
-Set the flow's outputs.
+Set the workflow's outputs.
 
 Output: The values it sets.
 
@@ -268,7 +268,7 @@ Inputs, outputs and schemas describe their values with these. `{type: string}` i
 | `items` | [field](#fields) |  | For arrays: the type of each item. |
 | `properties` | [field](#fields) by name |  | For objects: the fields. |
 | `required` | true or false | `true` | Whether it must be there. |
-| `default` | value |  | The value when it is left out. |
+| `default` | value |  | The value when it is left out (for an output: when its step was). |
 | `trust` | `trusted`, `untrusted` |  | `untrusted` for content written by somebody else. |
 | `sensitivity` | `public`, `private` |  | `private` for data that must not leak. |
 
@@ -285,7 +285,7 @@ A smaller number is always stricter, and the strictest limit that applies wins.
 | Field | Type | Default | What it is |
 | --- | --- | --- | --- |
 | `max_steps` | whole number, 1 to 200 |  | Model calls. An agent has 8 unless it says otherwise. |
-| `max_cost_usd` | number, 0 or more |  | Spending in US dollars. |
+| `max_cost_usd` | number, 0 or more |  | Spending in US dollars. 0 allows only models that cost nothing. |
 | `timeout_s` | number, above 0 to 86,400 |  | Seconds. The time a person takes to answer an approval does not count. |
 | `max_delegations` | whole number, 0 to 50 |  | Hand-offs from one agent to another. |
 
@@ -401,8 +401,8 @@ What a case expects:
 
 | Field | Type | Default | What it is |
 | --- | --- | --- | --- |
-| `max_cost_usd_per_run` | number, 0 or more |  | Spending of one run, in US dollars. |
-| `max_cost_usd_per_day` | number, 0 or more |  | Spending since midnight, all runs together. |
+| `max_cost_usd_per_run` | number, 0 or more |  | Spending of one run, in US dollars; 0 as above. |
+| `max_cost_usd_per_day` | number, 0 or more |  | Spending since midnight, all runs together; 0 as above. |
 
 ### `[prices."<provider>:<model>"]`
 

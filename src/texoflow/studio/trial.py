@@ -48,6 +48,8 @@ Available tools:
 
 
 class Trials:
+    """ "Try it" and "Draft": single questions to a model, one at a time."""
+
     def __init__(self, workspace: Workspace, load_options: Mapping[str, Any] | None = None) -> None:
         self.workspace = workspace
         self._options = {k: v for k, v in (load_options or {}).items() if k in _AGENT_OPTIONS}

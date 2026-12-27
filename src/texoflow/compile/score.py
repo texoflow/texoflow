@@ -20,6 +20,8 @@ BOUNDED_WEIGHT = 0.5
 
 @dataclass(frozen=True)
 class Determinism:
+    """How many steps always do the same, how many ask a model once, and how many are agents."""
+
     fixed: int
     bounded: int
     agentic: int

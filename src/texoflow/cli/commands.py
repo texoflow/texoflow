@@ -139,6 +139,8 @@ def ask_in_terminal(request: ApprovalRequest) -> bool:
 
 
 def fixed_answer(approved: bool) -> Approver:
+    """Answers every approval the same way, for ``--approve`` and ``--reject``."""
+
     def answer(request: ApprovalRequest) -> bool:
         word = "approved" if approved else "rejected"
         out.status(
@@ -212,6 +214,7 @@ def _print_json(data: dict[str, Any]) -> None:
 
 
 def report(result: RunResult, flow: str, *, as_json: bool, hint: str | None = None) -> int:
+    """Show how a run ended. Returns the exit code."""
     if as_json:
         data = {
             "run_id": result.run_id,
@@ -252,6 +255,7 @@ def report(result: RunResult, flow: str, *, as_json: bool, hint: str | None = No
 
 
 def init(folder: Path, template_name: str | None) -> int:
+    """``texo init``: a new project, with a template if one was named."""
     from texoflow.cli.scaffold import init_project, needed_inputs, template  # noqa: PLC0415
 
     written = init_project(folder, template_name)
@@ -351,6 +355,7 @@ def run(
     replay: Path | None,
     as_json: bool,
 ) -> int:
+    """``texo run``: start a run, or go on with an earlier one (``--resume``)."""
     from texoflow.providers.fake import Replayer  # noqa: PLC0415
     from texoflow.workflow import load  # noqa: PLC0415
 
@@ -385,6 +390,7 @@ def run(
 
 
 def demo(template_name: str, *, inputs: Sequence[str], approve: bool | None, as_json: bool) -> int:
+    """``texo demo``: a run with recorded answers, which needs no key and no project."""
     from texoflow.cli.scaffold import init_project, template  # noqa: PLC0415
     from texoflow.providers.fake import Replayer  # noqa: PLC0415
     from texoflow.workflow import load  # noqa: PLC0415
@@ -417,6 +423,7 @@ def demo(template_name: str, *, inputs: Sequence[str], approve: bool | None, as_
 
 
 def lint(names: Sequence[str], *, as_json: bool = False) -> int:
+    """``texo lint``: say what is wrong with the workflows, without running them."""
     project = find_project()
     paths = [resolve_flow(n, project) for n in names] if names else flow_files(project)
     # By their text, file included: every workflow reports the mistakes of the agents they share.
@@ -444,6 +451,7 @@ def lint_failed(error: TexoError) -> None:
 
 
 def _problems(project: Project, paths: Sequence[Path]) -> Iterator[Diagnostic]:
+    """Every problem in the project's agents and in these workflows."""
     from texoflow.compile import compile_document  # noqa: PLC0415
     from texoflow.spec.yamlio import load_flow  # noqa: PLC0415
 
@@ -493,6 +501,7 @@ def _print_problems(found: Sequence[Diagnostic], *, workflows: int) -> None:
 
 
 def schema(kind: str) -> int:
+    """``texo schema``: the JSON Schema of one kind of file."""
     from texoflow.spec.schema import json_schema  # noqa: PLC0415
 
     kinds: tuple[SchemaKind, ...] = ("flow", "agent", "test", "project")
@@ -511,6 +520,7 @@ def schema(kind: str) -> int:
 
 
 def test(names: Sequence[str]) -> int:
+    """``texo test``: run the test files against recorded answers."""
     from texoflow.spec.tests import RECORDING_SUFFIX, TEST_SUFFIX  # noqa: PLC0415
     from texoflow.spec.yamlio import load_tests  # noqa: PLC0415
 
@@ -616,6 +626,7 @@ def _no_network() -> Any:
 def _run_case(
     project: Project, flow_name: str, answers: Path | _Unrecorded, case: Any
 ) -> list[str]:
+    """What is wrong with one test case; empty if it passed."""
     from texoflow.providers.fake import Replayer  # noqa: PLC0415
     from texoflow.spec.tests import matches  # noqa: PLC0415
     from texoflow.workflow import load  # noqa: PLC0415
@@ -656,6 +667,7 @@ def _run_case(
 
 
 def studio(*, port: int | None, browser: bool) -> int:
+    """``texo studio``: serve the Studio and open it in the browser."""
     import webbrowser  # noqa: PLC0415
 
     project = find_project()
@@ -689,6 +701,7 @@ def studio(*, port: int | None, browser: bool) -> int:
 
 
 def agents_list() -> int:
+    """``texo agents list``: the agents of the project."""
     project = find_project()
     rows = [
         [
@@ -708,6 +721,7 @@ def agents_list() -> int:
 
 
 def agents_new(agent_id: str, *, description: str, task: str, model: str) -> int:
+    """``texo agents new``: write the file of a new agent."""
     from texoflow.agents.agent import Agent  # noqa: PLC0415
     from texoflow.spec.common import check_identifier  # noqa: PLC0415
 
@@ -745,6 +759,7 @@ def agents_new(agent_id: str, *, description: str, task: str, model: str) -> int
 
 
 def agents_try(agent_id: str, text: str, *, replay: Path | None, record: Path | None) -> int:
+    """``texo agents try``: give one input to an agent and show its answer."""
     from texoflow.agents.agent import Agent  # noqa: PLC0415
     from texoflow.providers.fake import Replayer  # noqa: PLC0415
 

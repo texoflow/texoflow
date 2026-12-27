@@ -6,7 +6,7 @@ import { type ReactNode, type Ref, useId, useLayoutEffect, useRef, useState } fr
 import { dollars, exact, plural, seconds, shown, textOf, visible } from "../lib/format";
 import { type Agents, inOrder, readable, stepStatus, titleOf } from "../lib/graph";
 import { own } from "../lib/own";
-import type { FlowSpec, Json, Pending, Run, RunStatus } from "../lib/types";
+import type { FlowSpec, Json, Pending, Run, RunNode, RunStatus } from "../lib/types";
 import type { RunState } from "../lib/useRun";
 import { StepMark } from "../nodes/StepCard";
 import { Button, ICON, IconButton, Notice, Problem, Status } from "../ui";
@@ -42,7 +42,7 @@ export function RunDrawer(props: RunDrawerProps) {
   return (
     <section className="panel" aria-label="Run">
       <div className="drawer-head">
-        <h2>Run</h2>
+        <h2 tabIndex={-1}>Run</h2>
         <div className="drawer-facts">
           {run ? (
             <>
@@ -125,7 +125,7 @@ function Continue({ run, state }: { run: Run; state: RunState }) {
       </p>
       <span>
         <Button
-          disabled={state.busy}
+          waiting={state.busy}
           aria-describedby={hint}
           onClick={() => void state.resume(run.run_id)}
         >
@@ -176,13 +176,21 @@ function Steps({ spec, agents, run, step, onStep }: StepsProps) {
                     .filter(Boolean)
                     .join(", ")}
               </span>
-              <Status value={status} />
+              <Status
+                value={status === "completed" && warningsOf(result).length > 0 ? "warning" : status}
+              />
             </button>
           </li>
         );
       })}
     </ol>
   );
+}
+
+/** What a step had to say although it went on, such as an answer that was cut off. */
+function warningsOf(result: RunNode | undefined): string[] {
+  const found = result?.meta.warnings;
+  return Array.isArray(found) ? found.filter((text) => typeof text === "string") : [];
 }
 
 function nameOf(id: string, spec: FlowSpec, agents: Agents): string {
@@ -214,6 +222,9 @@ function Result({ spec, agents, state, step, onStep }: ResultProps) {
     return (
       <>
         <h3>{nameOf(result.node_id, spec, agents)}</h3>
+        {warningsOf(result).map((warning) => (
+          <Notice key={warning} kind="warning" title={warning} />
+        ))}
         {result.error ? <Failure text={result.error} /> : <Output value={result.output} />}
       </>
     );
@@ -331,12 +342,12 @@ function Approval({ runId, waiting, state }: ApprovalProps) {
       <div className="actions">
         <Button
           kind="primary"
-          disabled={state.busy}
+          waiting={state.busy}
           onClick={() => void state.answer(runId, waiting, true)}
         >
           Approve
         </Button>
-        <Button disabled={state.busy} onClick={() => void state.answer(runId, waiting, false)}>
+        <Button waiting={state.busy} onClick={() => void state.answer(runId, waiting, false)}>
           Reject
         </Button>
       </div>
@@ -362,7 +373,10 @@ function announcement(run: Run, spec: FlowSpec, agents: Agents): string {
       const total = Object.keys(spec.nodes).length;
       return done === 0 ? "Running." : `Step ${String(done)} of ${String(total)} finished.`;
     }
-    default:
-      return `${RUN_WORDS[run.status]}.`;
+    default: {
+      const warned = Object.values(run.nodes).filter((node) => warningsOf(node).length > 0).length;
+      const warnings = warned > 0 ? ` With a warning at ${plural(warned, "step")}.` : "";
+      return `${RUN_WORDS[run.status]}.${warnings}`;
+    }
   }
 }

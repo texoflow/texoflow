@@ -240,7 +240,7 @@ export interface RunEntry extends RunSummary {
   stale: boolean;
 }
 
-interface RunNode {
+export interface RunNode {
   node_id: string;
   status: "completed" | "skipped" | "failed" | "pending";
   output: Json;

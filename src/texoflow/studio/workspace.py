@@ -35,8 +35,6 @@ from texoflow.spec.yamlio import (
     MAX_FILE_BYTES,
     Document,
     atomic_write,
-    load_agent,
-    load_flow,
     load_layout,
     model_data,
     new_document,
@@ -47,6 +45,7 @@ from texoflow.spec.yamlio import (
     validate,
     when_free,
 )
+from texoflow.studio.kept import KeptFiles
 
 
 @dataclass(frozen=True)
@@ -72,14 +71,22 @@ class NotFoundError(TexoError):
 
 
 class Workspace:
-    """One project folder, read fresh for every request: people edit these files by hand too."""
+    """One project folder. Every request looks at the files again: people edit them by hand too."""
 
     def __init__(self, root: Path) -> None:
         self.root = Path(root).resolve()
         self._writing = threading.Lock()  # handlers run in worker threads
+        self._kept = KeptFiles()
 
     def project(self) -> Project:
+        """The project, with nothing of it shared: for runs."""
         return Project.load(self.root)
+
+    def _project_to_check(self) -> Project:
+        """The project for finding problems, which changes nothing in it."""
+        project = self.project()
+        project.read_agent = self._kept.agent
+        return project
 
     # ------------------------------------------------------------ overview
 
@@ -122,10 +129,11 @@ class Workspace:
     # --------------------------------------------------------------- flows
 
     def flows(self) -> list[dict[str, Any]]:
+        """Every workflow file, with the problem of one that cannot be read."""
         found = []
         for name, path in self._files(_FLOW).items():
             try:
-                spec = load_flow(path).model
+                spec = self._kept.flow(path).model
             except SpecError as exc:
                 found.append(
                     {
@@ -169,10 +177,10 @@ class Workspace:
         except SpecError as exc:
             problems += [_as_warning(d) for d in exc.diagnostics]
         try:
-            doc = load_flow(path)
+            doc = self._kept.flow(path)
             shown["spec"] = model_data(doc.model)
             shown["determinism"] = determinism(doc.model).as_json()
-            problems += compile_document(doc, self.project()).diagnostics
+            problems += compile_document(doc, self._project_to_check()).diagnostics
         except SpecError as exc:
             problems += exc.diagnostics
         shown["diagnostics"] = self._diagnostics(problems)
@@ -197,7 +205,7 @@ class Workspace:
             spec = validate(FlowSpec, dict(data), path)
         except SpecError as exc:
             return {"diagnostics": self._diagnostics(exc.diagnostics), "determinism": None}
-        problems = compile_flow(spec, self.project()).diagnostics
+        problems = compile_flow(spec, self._project_to_check()).diagnostics
         return {
             "diagnostics": self._diagnostics(problems),
             "determinism": determinism(spec).as_json(),
@@ -239,6 +247,7 @@ class Workspace:
         return self.agent(agent_id)
 
     def _agent(self, agent_id: str, path: Path, uses: dict[str, list[str]]) -> dict[str, Any]:
+        """An agent file as the page shows it."""
         shown: dict[str, Any] = {
             "id": agent_id,
             "file": f"agents/{path.name}",
@@ -248,7 +257,7 @@ class Workspace:
             "diagnostics": [],
         }
         try:
-            shown["spec"] = model_data(load_agent(path).model)
+            shown["spec"] = model_data(self._kept.agent(path).model)
         except SpecError as exc:
             shown["diagnostics"] = self._diagnostics(exc.diagnostics)
         return shown
@@ -258,7 +267,7 @@ class Workspace:
         uses: dict[str, list[str]] = {}
         for name, path in self._files(_FLOW).items():
             try:
-                spec = load_flow(path).model
+                spec = self._kept.flow(path).model
             except SpecError:
                 continue
             for agent_id in sorted(set(_agents_in(spec.nodes))):
@@ -304,6 +313,7 @@ class Workspace:
             )
 
     def _write(self, kind: _Kind, name: str, data: Mapping[str, Any], revision: str | None) -> None:
+        """Save a file unless it changed since the page loaded it. Comments in it stay."""
         with self._writing:
             doc: Document[Any]
             if revision is None:
@@ -325,6 +335,7 @@ class Workspace:
             atomic_write(path, text)
 
     def _new_path(self, kind: _Kind, name: str) -> Path:
+        """The path of a new file, if its name is allowed and not taken."""
         try:
             check_identifier(name, f"{kind.what} name")
         except ValueError as exc:
@@ -436,6 +447,7 @@ def _as_warning(d: Diagnostic) -> Diagnostic:
 
 
 def _agents_in(nodes: Mapping[str, Any]) -> Iterator[str]:
+    """The ids of the library agents that these steps use, also inside loops and maps."""
     for node in nodes.values():
         if isinstance(node, AgentNode):
             if isinstance(node.agent, AgentBody):

@@ -119,6 +119,8 @@ def _names(origins: Iterable[str]) -> str:
 
 @dataclass(frozen=True)
 class _Caps:
+    """What a tool or an agent can do that matters here, with the names of what does it."""
+
     untrusted: frozenset[str] = frozenset()
     private: frozenset[str] = frozenset()
     outbound: frozenset[str] = frozenset()
@@ -138,6 +140,8 @@ class _Scope:
 
 
 class _Checker:
+    """Follows labels through a workflow, step by step, and notes where all three come together."""
+
     def __init__(
         self,
         inputs: Mapping[str, FieldSpec],
@@ -166,6 +170,7 @@ class _Checker:
         return _source(*_schema_labels(self.inputs, "input", path))
 
     def tool_caps(self, names: Iterable[str]) -> _Caps:
+        """What these tools can do, by their labels in ``texo.toml``."""
         untrusted: set[str] = set()
         private: set[str] = set()
         outbound: set[str] = set()
@@ -275,6 +280,7 @@ class _Checker:
     def node(  # noqa: PLR0911 - one branch per node kind reads best
         self, pn: PlanNode, incoming: Taint, path: tuple[str | int, ...]
     ) -> Taint:
+        """What the output of a step carries, given what comes into it."""
         spec = pn.spec
         if isinstance(spec, AgentNode | RouterNode | LlmNode):
             agents = [pn.agent] if pn.agent is not None else list(pn.agents.values())
@@ -322,6 +328,7 @@ class _Checker:
     def agent(
         self, node: str, agents: list[AgentBody], incoming: Taint, path: tuple[str | int, ...]
     ) -> Taint:
+        """A step that runs one of these agents. An agent can be all three in one."""
         caps = _Caps()
         for agent in agents:
             more = self.agent_caps(agent)
@@ -360,6 +367,7 @@ class _Checker:
     def sink(
         self, node: str, kind: str, incoming: Taint, extra_private: set[str], path: Any
     ) -> None:
+        """A step that sends data out: may what a model wrote decide where private data goes?"""
         steered = incoming.get(STEERED, frozenset())
         private = incoming.get(PRIVATE, frozenset()) | extra_private
         if steered and private:
@@ -378,6 +386,7 @@ class _Checker:
             )
 
     def tool(self, node: str, spec: ToolNode, incoming: Taint, path: Any) -> Taint:
+        """A tool step. One that sends data out is checked as a way out."""
         caps = self.tool_caps([spec.tool])
         if caps.outbound:
             private = incoming.get(PRIVATE, frozenset()) | caps.private

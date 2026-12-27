@@ -149,6 +149,7 @@ def _wrong_providers(workflow: Workflow, target: Target) -> list[Diagnostic]:
 
 
 def _tools_without_tool_models(workflow: Workflow, target: Target) -> list[Diagnostic]:
+    """Agents with tools whose model takes none through this SDK."""
     providers = workflow.project.config.providers
     found: dict[str, Diagnostic] = {}
     for step, agent in every_agent(workflow):
@@ -289,6 +290,7 @@ def _keys_used(workflow: Workflow, target: Target) -> bool:
 
 
 def _spare_models(workflow: Workflow, target: Target) -> list[Loss]:
+    """The second models that a file for one SDK cannot ask."""
     providers = workflow.project.config.providers
     gone = [
         f"{ref.alias or ref.model} in '{step}'"

@@ -188,6 +188,7 @@ class RedactingFilter(logging.Filter):
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
+        """Rewrite a record as one line without secrets. It is always kept."""
         try:
             message = record.getMessage()
         except Exception:  # noqa: BLE001 - a malformed record is kept, but masked too

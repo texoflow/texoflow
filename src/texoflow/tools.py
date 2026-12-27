@@ -142,6 +142,7 @@ class ToolContext:
         return self._on_loop(self.fetch(url, **options))
 
     def _on_loop(self, work: Coroutine[Any, Any, T]) -> T:
+        """Do async work for a plain tool function, which waits for it in its own thread."""
         try:
             running = asyncio.get_running_loop()
         except RuntimeError:

@@ -86,6 +86,8 @@ class ExportBody(SpecModel):
 
 
 class RunBody(SpecModel):
+    """The workflow to run, and its inputs."""
+
     flow: str
     inputs: dict[str, Any] = Field(default_factory=dict)
 
@@ -101,6 +103,8 @@ class ResumeBody(SpecModel):
 
 
 class Api:
+    """The answers to the page's requests: files, runs, trials and events."""
+
     def __init__(self, workspace: Workspace, runs: Runs, hub: Hub, trials: Trials) -> None:
         self.workspace = workspace
         self.runs = runs

@@ -34,6 +34,8 @@ will say so here.
 ### Fixed
 
 - A tool that had started in one step could keep a failed tool in another step from being tried again.
+- Removing or changing a step in the Studio could delete the comment above the next step in the file, and a new last step
+  could end up below a comment that belongs to what follows. Comments stay with what they stand above.
 - An address with a port above 65535 gives an error that says so.
 - A step that a branch left out reads as empty through a `merge` step too, as `$merge.step.text`. It ended the run before.
 

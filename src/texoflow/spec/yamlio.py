@@ -29,7 +29,7 @@ from pydantic import BaseModel, ValidationError
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.constructor import RoundTripConstructor
-from ruamel.yaml.error import MarkedYAMLError, YAMLError
+from ruamel.yaml.error import CommentMark, MarkedYAMLError, YAMLError
 from ruamel.yaml.events import (
     AliasEvent,
     CollectionEndEvent,
@@ -39,7 +39,12 @@ from ruamel.yaml.events import (
     ScalarEvent,
 )
 from ruamel.yaml.nodes import ScalarNode
-from ruamel.yaml.scalarstring import DoubleQuotedScalarString
+from ruamel.yaml.scalarstring import (
+    DoubleQuotedScalarString,
+    FoldedScalarString,
+    LiteralScalarString,
+)
+from ruamel.yaml.tokens import CommentToken
 
 from texoflow.errors import Diagnostic, SpecError
 from texoflow.spec.agent import AgentSpec
@@ -503,21 +508,98 @@ def to_tree(value: Any) -> Any:
 
 def merge_into(tree: CommentedMap, data: Mapping[str, Any]) -> None:
     """Update ``tree`` in place to equal ``data``, keeping comments and style where unchanged."""
-    for key in [k for k in tree if k not in data]:
-        del tree[key]
+    _merge_map(tree, data)
+
+
+def _merge_map(tree: CommentedMap, data: Mapping[str, Any]) -> list[str]:
+    """Returns the comment lines at its end that belong to what comes after ``tree``."""
+    keys, left = list(tree), []
+    for key, following in zip(keys, [*keys[1:], None], strict=True):
+        if key not in data:
+            below = _cut_below(tree, key, tree.lc.col)
+            del tree[key]
+        elif _same(to_plain(tree[key]), data[key]):
+            continue
+        else:
+            below = _update(tree, key, data[key])
+        if following is None:
+            left = below
+        else:
+            _put_above(tree, following, below)
+    if keys and keys[-1] in tree and data.keys() - set(keys):  # more is added after the last one
+        left += _cut_below(tree, keys[-1], (tree.lc.col or 0) - 1)
     for key, new in data.items():
         if key not in tree:
             tree[key] = to_tree(new)
-            continue
-        old = tree[key]
-        if _same(to_plain(old), new):
-            continue
-        if isinstance(old, CommentedMap) and isinstance(new, Mapping):
-            merge_into(old, new)
-        elif isinstance(old, CommentedSeq) and isinstance(new, list):
-            _merge_list(old, new)
-        else:
-            tree[key] = to_tree(new)
+    return left
+
+
+def _update(tree: CommentedMap | CommentedSeq, key: Any, new: Any) -> list[str]:
+    """Change one value. Returns the comment lines below it that belong to what comes after."""
+    old = tree[key]
+    if isinstance(old, CommentedMap) and isinstance(new, Mapping):
+        return _merge_map(old, new)
+    if isinstance(old, CommentedSeq) and isinstance(new, list):
+        return _merge_list(old, new)
+    below = [] if _keeps_comments(old) else _cut_below(tree, key, tree.lc.col)
+    tree[key] = to_tree(new)
+    return below
+
+
+def _keeps_comments(old: Any) -> bool:
+    """Whether the comments around a value are kept by the list or mapping that it is in."""
+    return not isinstance(
+        old, (CommentedMap, CommentedSeq, LiteralScalarString, FoldedScalarString)
+    )
+
+
+def _cut_below(tree: CommentedMap | CommentedSeq, key: Any, column: int | None) -> list[str]:
+    """Take away the comment lines below a value that start at ``column`` or further left.
+
+    The parser keeps them with the last value above them, however deep that is. They are about
+    what comes next, and would be lost with the value.
+    """
+    value = tree[key]
+    if isinstance(value, (CommentedMap, CommentedSeq)) and value and not value.fa.flow_style():
+        last = list(value)[-1] if isinstance(value, CommentedMap) else len(value) - 1
+        return _cut_below(value, last, column)
+    place = 2 if isinstance(tree, CommentedMap) else 0
+    slots = tree.ca.items.get(key)
+    token = slots[place] if slots else None
+    if token is None:
+        return []
+    # After a block of text, the comment starts on a line of its own; else beside the value.
+    block = isinstance(value, (LiteralScalarString, FoldedScalarString))
+    beside, _, text = ("", "", token.value) if block else token.value.partition("\n")
+    if block and not text.startswith("\n"):
+        text = " " * token.start_mark.column + text
+    lines: list[str] = text.split("\n")[:-1]
+    start = next(
+        (
+            at
+            for at, line in enumerate(lines)
+            if line.strip() and len(line) - len(line.lstrip()) <= (column or 0)
+        ),
+        len(lines),
+    )
+    while start and start < len(lines) and not lines[start - 1].strip():
+        start -= 1  # with the empty lines above it
+    if start < len(lines):
+        kept = "".join(f"{line}\n" for line in lines[:start])
+        kept = kept.lstrip(" ") if block else f"{beside}\n{kept}"
+        slots[place] = CommentToken(kept, token.start_mark, None) if kept.strip() else None
+    return lines[start:]
+
+
+def _put_above(tree: CommentedMap | CommentedSeq, key: Any, lines: list[str]) -> None:
+    if not lines:
+        return
+    slots = tree.ca.items.setdefault(key, [None, None, None, None])
+    tokens = [
+        CommentToken(f"{line.strip()}\n", CommentMark(len(line) - len(line.lstrip())), None)
+        for line in lines
+    ]
+    slots[1] = [*tokens, *(slots[1] or [])]
 
 
 def _same(old: Any, new: Any) -> bool:
@@ -529,8 +611,19 @@ def _same(old: Any, new: Any) -> bool:
     return bool(old == new) and isinstance(old, bool) == isinstance(new, bool)
 
 
-def _merge_list(tree: CommentedSeq, data: list[Any]) -> None:
-    """Update a list in place. Items that stay keep their comments, wherever they move to."""
+def _merge_list(tree: CommentedSeq, data: list[Any]) -> list[str]:
+    """Update a list in place. Items that stay keep their comments, wherever they move to.
+
+    Returns the comment lines at its end that belong to what comes after ``tree``.
+    """
+    left: list[str] = []
+
+    def move(lines: list[str], index: int) -> None:
+        if index < len(tree):
+            _put_above(tree, index, lines)
+        else:
+            left.extend(lines)
+
     before = [json.dumps(to_plain(item), sort_keys=True) for item in tree]
     after = [json.dumps(item, sort_keys=True) for item in data]
     changes = difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes()
@@ -538,16 +631,18 @@ def _merge_list(tree: CommentedSeq, data: list[Any]) -> None:
         [change for change in changes if change[0] != "equal"]
     ):
         both = min(end - start, new_end - new_start)
-        for index in reversed(range(start + both, end)):
-            del tree[index]
+        if start + both < end:
+            below = _cut_below(tree, end - 1, tree.lc.col)
+            for index in reversed(range(start + both, end)):
+                del tree[index]
+            move(below, start + both)
+        elif new_start + both < new_end and tree and end == len(tree):
+            left += _cut_below(tree, end - 1, (tree.lc.col or 0) - 1)
         for offset, item in enumerate(data[new_start + both : new_end]):
             tree.insert(start + both + offset, to_tree(item))
-        for offset in range(both):
-            old, new = tree[start + offset], data[new_start + offset]
-            if isinstance(old, CommentedMap) and isinstance(new, Mapping):
-                merge_into(old, new)
-            else:
-                tree[start + offset] = to_tree(new)
+        for offset in reversed(range(both)):
+            move(_update(tree, start + offset, data[new_start + offset]), start + offset + 1)
+    return left
 
 
 def dump_tree(tree: Any) -> str:

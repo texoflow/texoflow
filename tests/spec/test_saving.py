@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import random
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -114,6 +115,80 @@ def test_an_agent_saved_unchanged_gets_no_defaults(tmp_path: Path) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
     Agent.load(path).save()
     assert path.read_text(encoding="utf-8") == text
+
+
+ENDS = {
+    "plain": "    k: 1\n",
+    "beside": "    k: 1  # own\n",
+    "flow": "    k: [1]  # own\n",
+    "literal": "    k: |\n      text\n      more\n",
+    "folded": "    k: >-\n      text\n",
+    "list": "    k:\n    - 1\n    - 2\n",
+    "deep": "    k:\n      - a: 1\n        b: 2\n",
+    "empty": "    k:\n",
+    "inside": "    k: 1\n    # own\n",
+}
+
+
+def comments(text: str) -> list[str]:
+    return [f"#{line.partition('#')[2]}" for line in text.splitlines() if "#" in line]
+
+
+@pytest.mark.parametrize("gap", ["", "\n"], ids=["close", "apart"])
+@pytest.mark.parametrize("end", ENDS)
+def test_a_comment_stays_with_the_step_below_it(end: str, gap: str) -> None:
+    """The parser keeps it with the last value of the step above, which may go or change."""
+    one, two = ENDS[end].replace("own", "in a"), ENDS[end].replace("own", "in b")
+    text = (
+        f"nodes:\n  # a\n  a:\n{one}{gap}  # b\n  # b too\n  b:\n{two}{gap}"
+        "# the edges\nedges: [1]\n"
+    )
+
+    def after(change: Callable[[dict[str, Any]], object]) -> str:
+        tree = parse_yaml(text)
+        data = to_plain(tree)
+        change(data["nodes"])
+        merge_into(tree, data)
+        saved = dump_tree(tree)
+        assert to_plain(parse_yaml(saved)) == data
+        assert "# the edges\nedges: [1]\n" in saved
+        return saved
+
+    in_a, in_b = comments(one), comments(two)
+    without_a = after(lambda steps: steps.pop("a"))
+    assert comments(without_a) == ["# a", "# b", "# b too", *in_b, "# the edges"]
+    assert "  # b\n  # b too\n  b:\n" in without_a
+    # The comment above a step that goes may stay: rather one too many than one too few.
+    without_b = comments(after(lambda steps: steps.pop("b")))
+    assert [c for c in without_b if not c.startswith("# b")] == ["# a", *in_a, "# the edges"]
+    every = ["# a", *in_a, "# b", "# b too", *in_b, "# the edges"]
+    assert comments(after(lambda steps: steps.update(c={"k": 1}))) == every
+    changed = after(lambda steps: steps["a"].update(k={"x": "new"}))
+    assert [c for c in comments(changed) if c != "# in a"] == [c for c in every if c != "# in a"]
+
+
+def test_a_comment_stays_with_the_item_below_it() -> None:
+    text = (
+        "cases:\n  # one\n  - when: a\n    goto: x\n  # two\n  - when: b\n    goto: y\n"
+        "  # three\n  - when: c\n    goto: z\n# after\nlast: 1\n"
+    )
+
+    def after(change: Callable[[list[Any]], object]) -> str:
+        tree = parse_yaml(text)
+        data = to_plain(tree)
+        change(data["cases"])
+        merge_into(tree, data)
+        saved = dump_tree(tree)
+        assert to_plain(parse_yaml(saved)) == data
+        assert "# after\nlast: 1\n" in saved
+        return saved
+
+    assert "  # two\n  - when: b\n" in after(lambda cases: cases.pop(0))
+    assert "  # three\n  - when: c\n" in after(lambda cases: cases.pop(1))
+    assert "  # three\n  - when: c\n" in after(lambda cases: cases.__delitem__(slice(0, 2)))
+    assert "    goto: z\n  - {when: d}\n" in after(lambda cases: cases.append({"when": "d"}))
+    assert "  # two\n  - when: b\n" in after(lambda cases: cases.__setitem__(0, "other"))
+    assert after(lambda cases: cases.clear()).count("#") == 1
 
 
 def test_a_merge_that_goes_wrong_costs_comments_and_not_content(

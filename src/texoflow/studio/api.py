@@ -179,7 +179,9 @@ class Api:
         kind = request.path_params["kind"]
         if kind not in get_args(SchemaKind):
             raise NotFoundError(
-                "There is no such format.", "Use flow, agent or layout.", code="not_found"
+                "There is no such format.",
+                f"Use one of these: {', '.join(get_args(SchemaKind))}.",
+                code="not_found",
             )
         return _Json(json_schema(kind))
 

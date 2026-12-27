@@ -75,6 +75,8 @@ used for another one. Nothing approves itself: without an answer, the run stays 
 - A key that looks like another company's is not sent to a model provider, whatever its name says.
 - A model provider's key is never given to a tool or an `http` step.
 - Values are masked in errors, logs, saved runs and results.
+- `texo doctor` asks the model servers on your own computer whether they are ready. It sends them no key, and
+  asks no other computer.
 
 ## The Studio
 

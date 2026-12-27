@@ -79,6 +79,17 @@ error: node 'classify': ollama could not be reached.
 `node 'classify'` is the step named `classify`. In messages, in the files and in the output of `--json`, a
 step is called a node. For other messages, see [When something does not work](troubleshooting.md).
 
+If something does not work, ask:
+
+```bash
+texo doctor
+```
+
+It says whether Ollama is running, whether the models in `texo.toml` are pulled, and how much text a loaded
+model can see. Ollama often gives a model a context of 4,096 tokens, which is a few pages, and cuts longer
+prompts without an error. To raise it, set `OLLAMA_CONTEXT_LENGTH`, for example to 16384, and start Ollama
+again. The model then needs more memory.
+
 ## Use a hosted model
 
 Three places have to agree: the stored key, `texo.toml` and the workflow. This example is for OpenAI.

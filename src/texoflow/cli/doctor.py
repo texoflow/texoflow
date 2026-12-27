@@ -2,6 +2,8 @@
 
 A found key is reported by file, line and kind only; the key itself is never printed. ``.env``
 files are not opened (Texo Flow keeps keys in the OS keychain), but their presence is noted.
+Model servers on this computer are asked whether they are ready (``servers.py``); nothing else is
+contacted.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from texoflow.cli import output as out
-from texoflow.cli.commands import plural
+from texoflow.cli.commands import _argument, plural
 from texoflow.cli.output import escape
 from texoflow.errors import SpecError, TexoError
 from texoflow.project import CONFIG_NAME, Project, ProviderConfig
@@ -28,6 +30,8 @@ from texoflow.security.secrets import env_allowed
 from texoflow.spec.yamlio import FLOW_SUFFIX
 
 if TYPE_CHECKING:
+    from texoflow.cli.servers import Server
+    from texoflow.compile import Plan
     from texoflow.security.secrets import DefaultSource
 
 _PACKAGES = {
@@ -173,8 +177,10 @@ def doctor(path: Path | None) -> int:
     if project is not None:
         _check_packages(project)
         secrets: dict[str, str] = {}
-        broken = _check_flows(project, flow_files(project), secrets)
+        models = _agent_models(project)
+        broken = _check_flows(project, flow_files(project), secrets, models)
         problems += _check_keys(project, secrets) + broken
+        problems += _check_servers(project, models)
         _check_gitignore(project.root)
     # A folder that was named is what gets read; without one it is the whole project.
     folder = start if path is not None else root
@@ -341,8 +347,105 @@ def _check_keys(project: Project, others: dict[str, str]) -> int:
     return missing
 
 
-def _check_flows(project: Project, paths: list[Path], secrets: dict[str, str]) -> int:
-    """Check every workflow, and note the secrets they ask for in ``secrets``."""
+def _agent_models(project: Project) -> set[tuple[str, str]]:
+    """The models of the project's agents, each as (provider, model)."""
+    try:
+        agents = project.agents()
+    except SpecError:  # said by the check of the workflows
+        return set()
+    refs = (project.resolve_model(d.model.model) for d in agents.values())
+    return {(ref.provider, ref.model) for ref in refs if ref is not None}
+
+
+def _plan_models(plan: Plan) -> Iterator[tuple[str, str]]:
+    """The models that a workflow's steps use, also inside a loop or a map."""
+    for step in plan.nodes.values():
+        for ref in (step.model, step.fallback):
+            if ref is not None:
+                yield ref.provider, ref.model
+        if step.body is not None:
+            yield from _plan_models(step.body)
+
+
+def _check_servers(project: Project, used: set[tuple[str, str]]) -> int:
+    """Ask the model servers on this computer whether they are ready for ``used``."""
+    from texoflow.cli.servers import ask_all, origin  # noqa: PLC0415
+
+    here = {
+        name: origin(config.base_url)
+        for name, config in sorted(project.config.providers.items())
+        if config.kind == "openai_compat" and config.base_url and is_local(config.base_url)
+    }
+    answers = ask_all(here.values())
+    named = {(p, m) for p, _, m in (t.partition(":") for t in project.config.models.values())}
+    problems = 0
+    for name, address in here.items():
+        wanted = {m: (name, m) in used for p, m in sorted(named | used) if p == name}
+        problems += _say_server(name, address.partition("//")[2], answers[address], wanted)
+    return problems
+
+
+def _say_server(provider: str, address: str, server: Server, wanted: dict[str, bool]) -> int:
+    """Say what was found. ``wanted``: the provider's models, and whether something uses them."""
+    who, place = f"provider '{escape(provider)}'", escape(redact(address))
+    if not server.running:
+        if any(wanted.values()):
+            out.status(
+                "problem",
+                "error",
+                f"{who}: no model server answers at {place}, and this project uses its models. "
+                "Fix: start it (for Ollama: start the Ollama app or run 'ollama serve'), or "
+                f"correct base_url in {CONFIG_NAME}",
+            )
+            return 1
+        out.status(
+            "note",
+            "muted",
+            f"{who}: no model server answers at {place}. No workflow or agent uses its models",
+        )
+        return 0
+    what = "Ollama is running" if server.is_ollama else "a server answers"
+    out.status("ok", "ok", f"{who}: {what} at {place}")
+    if server.is_ollama and server.pulled is None:
+        out.status("note", "warning", "Ollama did not say which models it has")
+    return sum(_say_model(model, server, used=used) for model, used in wanted.items())
+
+
+def _say_model(model: str, server: Server, *, used: bool) -> int:
+    from texoflow.cli.servers import SHORT_CONTEXT, full_name  # noqa: PLC0415
+
+    if server.pulled is None:
+        return 0
+    name, key = escape(redact(model)), full_name(model)
+    if key not in server.pulled:
+        command = escape(_argument(redact(model), "<model>"))
+        out.status(
+            "missing" if used else "note",
+            "error" if used else "muted",
+            f"{name} is not pulled. Fix: ollama pull {command}"
+            + ("" if used else " (no workflow or agent uses it yet)"),
+        )
+        return int(used)
+    size = server.contexts.get(key)
+    if size is None:
+        out.status("ok", "ok", f"{name} is pulled")
+    elif size > SHORT_CONTEXT:
+        out.status("ok", "ok", f"{name} is loaded, with a context of {size:,} tokens")
+    else:
+        out.status(
+            "note",
+            "warning",
+            f"{name} is loaded with a context of only {size:,} tokens. Ollama cuts longer prompts "
+            "without an error. To raise it, set OLLAMA_CONTEXT_LENGTH, for example to 16384, and "
+            "start Ollama again",
+        )
+    return 0
+
+
+def _check_flows(
+    project: Project, paths: list[Path], secrets: dict[str, str], models: set[tuple[str, str]]
+) -> int:
+    """Check every workflow, and note what they ask for in ``secrets`` and ``models``."""
     from texoflow.compile import compile_document  # noqa: PLC0415
     from texoflow.spec.yamlio import load_flow  # noqa: PLC0415
 
@@ -352,6 +455,7 @@ def _check_flows(project: Project, paths: list[Path], secrets: dict[str, str]) -
             result = compile_document(load_flow(path), project)
             broken += bool(result.errors)
             if result.plan is not None:
+                models.update(_plan_models(result.plan))
                 name = path.name.removesuffix(FLOW_SUFFIX)
                 for secret in result.plan.secrets:
                     secrets.setdefault(secret, f"workflow '{name}'")

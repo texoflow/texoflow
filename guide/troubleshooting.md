@@ -8,8 +8,8 @@ texo lint
 texo doctor
 ```
 
-`texo lint` checks the workflows. `texo doctor` checks the setup: packages, stored keys, and keys left in the
-project's files.
+`texo lint` checks the workflows. `texo doctor` checks the setup: packages, stored keys, the model servers on
+your computer, and keys left in the project's files.
 
 ## The command `texo` is not found
 
@@ -51,7 +51,8 @@ failed run printed last. It goes on after the last finished step.
 
 There is no message for this one. A model reads only a certain length at once, its context. On a computer with
 less than 24 GiB of graphics memory, Ollama starts with 4096 tokens, which is about 3000 English words. It
-leaves out what does not fit, and does not tell Texo Flow.
+leaves out what does not fit, and does not tell Texo Flow. `texo doctor` warns about it while the model is
+loaded.
 
 Quit Ollama and start it with a longer context:
 

@@ -11,7 +11,7 @@ import re
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -19,6 +19,7 @@ from texoflow.cli import output as out
 from texoflow.cli.output import escape, framed
 from texoflow.errors import SpecError, TexoError
 from texoflow.project import Project
+from texoflow.security.redact import redact
 from texoflow.spec.yamlio import AGENT_SUFFIX, FLOW_SUFFIX
 
 if TYPE_CHECKING:
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
     from texoflow.providers.base import ChatRequest, ChatResponse
     from texoflow.runtime.context import ApprovalRequest
     from texoflow.spec.fields import FieldSpec
+    from texoflow.spec.schema import SchemaKind
     from texoflow.workflow import RunResult
 
 EXIT_OK, EXIT_PROBLEMS, EXIT_PAUSED = 0, 1, 3
@@ -402,28 +404,17 @@ def demo(template_name: str, *, inputs: Sequence[str], approve: bool | None, as_
 # ---------------------------------------------------------------------- lint
 
 
-def lint(names: Sequence[str]) -> int:
-    from texoflow.compile import compile_document  # noqa: PLC0415
-    from texoflow.spec.yamlio import load_flow  # noqa: PLC0415
-
+def lint(names: Sequence[str], *, as_json: bool = False) -> int:
     project = find_project()
     paths = [resolve_flow(n, project) for n in names] if names else flow_files(project)
     # By their text, file included: every workflow reports the mistakes of the agents they share.
-    found: dict[str, Diagnostic] = {}
-    try:
-        project.agents()
-    except SpecError as exc:
-        found.update((d.render(), d) for d in exc.diagnostics)
-    for path in paths:
-        try:
-            diagnostics = compile_document(load_flow(path), project).diagnostics
-        except SpecError as exc:
-            diagnostics = exc.diagnostics
-        found.update((d.render(), d) for d in diagnostics)
-    for d in found.values():
+    found = list({d.render(): d for d in _problems(project, paths)}.values())
+    errors, warnings = _count(found)
+    if as_json:
+        _print_problems(found, workflows=len(paths))
+        return EXIT_PROBLEMS if errors else EXIT_OK
+    for d in found:
         out.diagnostic(d)
-    errors = sum(d.severity == "error" for d in found.values())
-    warnings = sum(d.severity == "warning" for d in found.values())
     summary = ", ".join(
         [plural(len(paths), "workflow"), plural(errors, "error"), plural(warnings, "warning")]
     )
@@ -431,6 +422,76 @@ def lint(names: Sequence[str]) -> int:
         out.status("failed", "error", summary)
         return EXIT_PROBLEMS
     out.status("ok", "ok", summary if paths else "no workflows yet (texo init --template hello)")
+    return EXIT_OK
+
+
+def lint_failed(error: TexoError) -> None:
+    """``texo lint --json`` when it could not check at all: what is wrong, in the same form."""
+    found = error.diagnostics if isinstance(error, SpecError) else [error.diagnostic]
+    _print_problems(found, workflows=0)
+
+
+def _problems(project: Project, paths: Sequence[Path]) -> Iterator[Diagnostic]:
+    from texoflow.compile import compile_document  # noqa: PLC0415
+    from texoflow.spec.yamlio import load_flow  # noqa: PLC0415
+
+    try:
+        project.agents()
+    except SpecError as exc:
+        yield from exc.diagnostics
+    for path in paths:
+        try:
+            yield from compile_document(load_flow(path), project).diagnostics
+        except SpecError as exc:
+            yield from exc.diagnostics
+
+
+def _count(found: Sequence[Diagnostic]) -> tuple[int, int]:
+    errors = sum(d.severity == "error" for d in found)
+    return errors, len(found) - errors
+
+
+def _print_problems(found: Sequence[Diagnostic], *, workflows: int) -> None:
+    """What ``texo lint --json`` prints, whatever happened. Programs read it: keep the names."""
+    errors, warnings = _count(found)
+    problems = [
+        {
+            "file": None if d.file is None else redact(d.file.absolute().as_posix()),
+            "line": d.line,
+            "node": d.node,
+            "severity": d.severity,
+            "code": d.code,
+            "message": d.message,
+            "fix": d.fix,
+        }
+        for d in found
+    ]
+    _print_json(
+        {
+            "ok": not errors,
+            "workflows": workflows,
+            "errors": errors,
+            "warnings": warnings,
+            "diagnostics": problems,
+        }
+    )
+
+
+# ---------------------------------------------------------------------- schema
+
+
+def schema(kind: str) -> int:
+    from texoflow.spec.schema import json_schema  # noqa: PLC0415
+
+    kinds: tuple[SchemaKind, ...] = ("flow", "agent", "test", "project")
+    found = next((k for k in kinds if k == kind), None)
+    if found is None:
+        raise TexoError(
+            f"There is no schema for '{kind}'.",
+            "Use flow, agent, test, or project (which is texo.toml).",
+            code="no_schema",
+        )
+    _print_json(json_schema(found))
     return EXIT_OK
 
 
@@ -709,10 +770,12 @@ __all__ = [
     "demo",
     "init",
     "lint",
+    "lint_failed",
     "list_templates",
     "parse_inputs",
     "resolve_flow",
     "run",
+    "schema",
     "studio",
     "test",
 ]

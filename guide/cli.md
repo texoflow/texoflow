@@ -68,12 +68,25 @@ texo run [flow] [options]
 Check workflows for errors and security risks before running them.
 
 ```
-texo lint [flows...]
+texo lint [flows...] [options]
 ```
 
 | | |
 | --- | --- |
 | `flows` | Workflows to check (default: all). |
+| `--json` | Print what was found as JSON, for programs. |
+
+## texo schema
+
+Print the JSON Schema of a kind of file, for editors and coding agents.
+
+```
+texo schema [kind]
+```
+
+| | |
+| --- | --- |
+| `kind` | The kind of file: flow, agent, test or project. |
 
 ## texo test
 
@@ -105,7 +118,7 @@ texo export <flow> [options]
 
 ## texo doctor
 
-Check your setup and scan the project for leaked API keys.
+Check your setup and local model servers, and scan the project for leaked API keys.
 
 ```
 texo doctor [path]

@@ -23,9 +23,8 @@ MAKERS = {  # what makes an error -> where its fix stands among the arguments
     **dict.fromkeys(("ConflictError", "NotFoundError", "ExprError", "Diagnostic", "denied"), 1),
     "report": 2,  # the compiler's: (code, message, fix, ...)
 }
-COMMAND = re.compile(
-    r"texo ((?:init|studio|run|lint|test|export|doctor|templates|agents|secrets)\b[^'\"`),\[\n]*)"
-)
+COMMANDS = "init|studio|run|lint|schema|test|export|doctor|templates|agents|secrets"
+COMMAND = re.compile(rf"texo ((?:{COMMANDS})\b[^'\"`),\[\n]*)")
 
 
 def trees() -> Iterator[tuple[str, ast.Module]]:

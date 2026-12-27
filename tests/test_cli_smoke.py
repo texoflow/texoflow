@@ -8,7 +8,10 @@ from texoflow.cli import app, main
 
 runner = CliRunner()
 
-COMMANDS = ["init", "studio", "run", "lint", "test", "doctor", "templates", "agents", "secrets"]
+COMMANDS = [
+    *("init", "studio", "run", "lint", "schema", "test"),
+    *("doctor", "templates", "agents", "secrets"),
+]
 
 
 def test_version_matches_package() -> None:

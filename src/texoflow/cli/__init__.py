@@ -70,12 +70,20 @@ def _place(error: Exception) -> str:
     return f" at {Path(frames[-1].filename).relative_to(package).as_posix()}:{frames[-1].lineno}"
 
 
-def _call(command: Callable[..., int], *args: Any, **kwargs: Any) -> None:
-    """Run one command; errors print as 'what went wrong' then 'Fix:' and exit with 1."""
+def _call(
+    command: Callable[..., int],
+    *args: Any,
+    say: Callable[[TexoError], None] | None = None,
+    **kwargs: Any,
+) -> None:
+    """Run one command; errors print as 'what went wrong' then 'Fix:' and exit with 1.
+
+    ``say`` prints them in another way, for a command that always answers in JSON.
+    """
     try:
         code = command(*args, **kwargs)
     except TexoError as error:
-        _fail(error)
+        _fail(error, say)
     except (KeyboardInterrupt, typer.Exit, typer.Abort):
         raise
     except Exception as exc:  # noqa: BLE001 - never show a traceback: its text could hold a key
@@ -89,7 +97,8 @@ def _call(command: Callable[..., int], *args: Any, **kwargs: Any) -> None:
                 "Please report it at https://github.com/texoflow/texoflow/issues "
                 "with the command you ran.",
                 code="internal",
-            )
+            ),
+            say,
         )
     raise typer.Exit(code=code)
 
@@ -203,11 +212,25 @@ def run(  # noqa: PLR0917 - Typer maps each parameter to one command-line option
 @app.command()
 def lint(
     flows: list[str] = typer.Argument(None, help="Workflows to check (default: all)."),
+    as_json: bool = typer.Option(
+        False, "--json", help="Print what was found as JSON, for programs."
+    ),
 ) -> None:
     """Check workflows for errors and security risks before running them."""
     from texoflow.cli import commands  # noqa: PLC0415
 
-    _call(commands.lint, flows or [])
+    say = commands.lint_failed if as_json else None
+    _call(commands.lint, flows or [], as_json=as_json, say=say)
+
+
+@app.command()
+def schema(
+    kind: str = typer.Argument("flow", help="The kind of file: flow, agent, test or project."),
+) -> None:
+    """Print the JSON Schema of a kind of file, for editors and coding agents."""
+    from texoflow.cli import commands  # noqa: PLC0415
+
+    _call(commands.schema, kind)
 
 
 @app.command(name="test")
@@ -249,7 +272,7 @@ def export(
 def doctor(
     path: Path = typer.Argument(None, help="Folder to check (default: here)."),
 ) -> None:
-    """Check your setup and scan the project for leaked API keys."""
+    """Check your setup and local model servers, and scan the project for leaked API keys."""
     from texoflow.cli.doctor import doctor as run_doctor  # noqa: PLC0415
 
     _call(run_doctor, path)
@@ -371,10 +394,12 @@ def secrets_rm(name: str = typer.Argument(help="The secret's name.")) -> None:
     typer.echo(f"Removed '{name}'." if removed else f"No secret named '{name}' is stored.")
 
 
-def _fail(error: TexoError) -> NoReturn:
+def _fail(error: TexoError, say: Callable[[TexoError], None] | None = None) -> NoReturn:
     from texoflow.cli.output import diagnostic  # noqa: PLC0415
 
-    if isinstance(error, SpecError):
+    if say is not None:
+        say(error)
+    elif isinstance(error, SpecError):
         for d in error.diagnostics:
             diagnostic(d, stderr=True)
     else:

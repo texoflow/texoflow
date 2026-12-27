@@ -298,3 +298,55 @@ jobs:
 `uvx` downloads Texo Flow for one command. The actions are named by commit, because a tag can be moved to other
 code later. If `texo.toml` is not at the top of the repository, add `working-directory: <its folder>` to the two
 last steps. If your tools import other packages, name them too: `uvx --from texoflow --with pandas texo test`.
+
+## Help in your editor
+
+`texo schema` prints the rules of the file format as a JSON Schema. With it, an editor completes field names
+and marks mistakes while you type, and a coding agent knows what it may write. Save it in your project:
+
+```bash
+texo schema flow > flow.schema.json
+```
+
+In VS Code, install the YAML extension by Red Hat, and make this the first line of each workflow. The path
+starts at the workflow's folder:
+
+```yaml
+# yaml-language-server: $schema=../flow.schema.json
+version: 1
+name: feedback
+```
+
+`texo schema agent` and `texo schema test` are for agents and tests, `texo schema project` is for
+`texo.toml`. Print the file again after you update Texo Flow. Windows PowerShell 5.1 writes `>` in a form
+that many programs cannot read. Use `texo schema flow | Set-Content -Encoding ascii flow.schema.json` there.
+
+A schema knows the form of a file only. `texo lint` also checks whether the steps fit together. For a program,
+such as an editor, a CI job or a coding agent, let it answer in JSON:
+
+```bash
+texo lint --json
+```
+
+```json
+{
+  "ok": false,
+  "workflows": 1,
+  "errors": 1,
+  "warnings": 0,
+  "diagnostics": [
+    {
+      "file": "/home/ada/shop/workflows/feedback.flow.yaml",
+      "line": 25,
+      "node": "draft",
+      "severity": "error",
+      "code": "unknown_model",
+      "message": "Model 'smrt' is not defined.",
+      "fix": "Add it under [models] in texo.toml, e.g. smrt = \"ollama:llama3.2\". Did you mean 'smart'?"
+    }
+  ]
+}
+```
+
+`file`, `line` and `node` are `null` where they are not known. The answer is JSON also when the project
+cannot be loaded, and the exit code is the same as without `--json`.

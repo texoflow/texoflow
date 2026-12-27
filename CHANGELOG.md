@@ -16,8 +16,8 @@ will say so here.
   and mark mistakes. The guide shows how to use it in VS Code.
 - `texo lint --json` prints what it found for programs: file, line, step, code, message and fix. It is JSON also when the
   project cannot be loaded.
-- `texo runs list`, `texo runs show` and `texo runs rm` show the saved runs of a project, what each step did, and delete
-  runs that are no longer needed, one by one or by age (`--older-than 30d`).
+- `texo runs` lists the saved runs of a project, shows what each step of a run did, and deletes runs that are no longer
+  needed, by id or by age (`texo runs rm --older-than 30d`).
 - `texo doctor` asks the model servers on your computer whether they are running. For Ollama, it also says which models
   are not pulled, and warns when a loaded model has a context so short that longer prompts are cut. A server or model
   that is missing counts as a problem if a workflow or agent uses it.
@@ -25,6 +25,8 @@ will say so here.
 
 ### Changed
 
+- Workflows with many steps, or in projects with a long history, run faster. In a test with 2,000 saved runs, 20 model
+  calls spent 4.4 seconds on the history before, and 0.08 now.
 - The next steps that `texo init` prints begin with `cd`, name the inputs a workflow needs, and mention `texo studio`.
 - `texo lint` reports an input that a tool does not take, such as a misspelled one, as a mistake. It warns when a step's
   address is on a host that `permissions.network` does not allow; a run would refuse it.

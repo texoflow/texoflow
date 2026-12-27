@@ -222,9 +222,22 @@ nodes:
   goes on after the last one, so no finished step is paid for twice.
 - A run cannot be resumed after its workflow, agents, prompts, tools or `texo.toml` changed. Start a new one.
 
-`.texo/` holds the inputs and results of your runs. It is kept out of Git. Delete it to forget them.
-
 For what a message means, see [When something does not work](troubleshooting.md).
+
+## Past runs
+
+```sh
+texo runs list                    # the latest 20, or: texo runs list sturdy
+texo runs show <run>              # its inputs, what each step did, its outputs
+texo runs rm <run>                # delete one
+texo runs rm --older-than 30d     # delete all that ended over 30 days ago; it asks first
+```
+
+`list` and `show` take `--json`. With it, `show` prints the results in full.
+
+The runs are in `.texo/` in your project, with their inputs and results. The folder is kept out of Git. Delete it
+to forget all of them. What a deleted run cost still counts for `max_cost_usd_per_day`, unless you delete the
+whole folder.
 
 ## Prompts
 

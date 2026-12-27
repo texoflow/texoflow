@@ -152,6 +152,47 @@ List starter workflows.
 texo templates
 ```
 
+## texo runs list
+
+List the latest runs in this project.
+
+```
+texo runs list [flow] [options]
+```
+
+| | |
+| --- | --- |
+| `flow` | Only runs of this workflow. |
+| `--limit`, `-n` | How many to show, the latest first. |
+| `--json` | Print them as JSON. |
+
+## texo runs show
+
+Show one run: its inputs, the result of each step, its outputs and its error.
+
+```
+texo runs show <run_id> [options]
+```
+
+| | |
+| --- | --- |
+| `run_id` | The run's id, as texo runs list shows it. |
+| `--json` | Print it as JSON, with whole results. |
+
+## texo runs rm
+
+Delete runs with their inputs and results. They cannot be brought back.
+
+```
+texo runs rm [run_ids...] [options]
+```
+
+| | |
+| --- | --- |
+| `run_ids` | The runs to delete, by id. |
+| `--older-than` | Delete every run that ended this long ago, like 12h, 30d or 8w. Runs that wait for an approval are kept. |
+| `--yes`, `-y` | With --older-than: do not ask first. |
+
 ## texo agents new
 
 Create agents/<id>.agent.yaml.

@@ -10,7 +10,7 @@ runner = CliRunner()
 
 COMMANDS = [
     *("init", "studio", "run", "lint", "schema", "test"),
-    *("doctor", "templates", "agents", "secrets"),
+    *("doctor", "templates", "runs", "agents", "secrets"),
 ]
 
 
@@ -30,6 +30,8 @@ def test_help_lists_every_command() -> None:
 def test_subcommand_groups_list_their_commands() -> None:
     agents = runner.invoke(app, ["agents", "--help"])
     secrets = runner.invoke(app, ["secrets", "--help"])
+    runs = runner.invoke(app, ["runs", "--help"])
+    assert all(c in runs.stdout for c in ["list", "show", "rm"])
     assert all(c in agents.stdout for c in ["new", "list", "try"])
     assert all(c in secrets.stdout for c in ["set", "list", "rm"])
 

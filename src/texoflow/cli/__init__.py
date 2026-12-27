@@ -27,6 +27,8 @@ app = typer.Typer(
 )
 agents_app = typer.Typer(help="Create, list and try agents.", no_args_is_help=True)
 secrets_app = typer.Typer(help="Store API keys in the OS keychain.", no_args_is_help=True)
+runs_app = typer.Typer(help="See and delete the saved runs of a project.", no_args_is_help=True)
+app.add_typer(runs_app, name="runs")
 app.add_typer(agents_app, name="agents")
 app.add_typer(secrets_app, name="secrets")
 
@@ -284,6 +286,48 @@ def templates() -> None:
     from texoflow.cli import commands  # noqa: PLC0415
 
     _call(commands.list_templates)
+
+
+@runs_app.command(name="list")
+def runs_list(
+    flow: str = typer.Argument(None, help="Only runs of this workflow."),
+    limit: int = typer.Option(
+        20, "--limit", "-n", min=1, max=1000, help="How many to show, the latest first."
+    ),
+    json: bool = typer.Option(False, "--json", help="Print them as JSON."),
+) -> None:
+    """List the latest runs in this project."""
+    from texoflow.cli import runs  # noqa: PLC0415
+
+    _call(runs.runs_list, flow, limit=limit, as_json=json)
+
+
+@runs_app.command(name="show")
+def runs_show(
+    run_id: str = typer.Argument(help="The run's id, as texo runs list shows it."),
+    json: bool = typer.Option(False, "--json", help="Print it as JSON, with whole results."),
+) -> None:
+    """Show one run: its inputs, the result of each step, its outputs and its error."""
+    from texoflow.cli import runs  # noqa: PLC0415
+
+    _call(runs.runs_show, run_id, as_json=json)
+
+
+@runs_app.command(name="rm")
+def runs_rm(
+    run_ids: list[str] = typer.Argument(None, help="The runs to delete, by id."),
+    older_than: str = typer.Option(
+        None,
+        "--older-than",
+        help="Delete every run that ended this long ago, like 12h, 30d or 8w. Runs that wait for "
+        "an approval are kept.",
+    ),
+    yes: bool = typer.Option(False, "--yes", "-y", help="With --older-than: do not ask first."),
+) -> None:
+    """Delete runs with their inputs and results. They cannot be brought back."""
+    from texoflow.cli import runs  # noqa: PLC0415
+
+    _call(runs.runs_rm, run_ids or [], older_than=older_than, yes=yes)
 
 
 @agents_app.command(name="new")

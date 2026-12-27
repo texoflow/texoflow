@@ -16,6 +16,8 @@ will say so here.
   and mark mistakes. The guide shows how to use it in VS Code.
 - `texo lint --json` prints what it found for programs: file, line, step, code, message and fix. It is JSON also when the
   project cannot be loaded.
+- `texo runs list`, `texo runs show` and `texo runs rm` show the saved runs of a project, what each step did, and delete
+  runs that are no longer needed, one by one or by age (`--older-than 30d`).
 - `texo doctor` asks the model servers on your computer whether they are running. For Ollama, it also says which models
   are not pulled, and warns when a loaded model has a context so short that longer prompts are cut. A server or model
   that is missing counts as a problem if a workflow or agent uses it.
@@ -32,6 +34,7 @@ will say so here.
 ### Fixed
 
 - A tool that had started in one step could keep a failed tool in another step from being tried again.
+- An address with a port above 65535 gives an error that says so.
 - A step that a branch left out reads as empty through a `merge` step too, as `$merge.step.text`. It ended the run before.
 
 ### Security

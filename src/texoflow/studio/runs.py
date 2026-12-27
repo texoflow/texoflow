@@ -76,7 +76,7 @@ class Runs:
         check_run_id(run_id)
         store = self._store()
         record = store.get(run_id) if store is not None else None
-        if store is None or record is None or record.fingerprint == "agent":
+        if store is None or record is None:
             raise NotFoundError(
                 f"There is no run {run_id} in this project's history.",
                 "Pick a run from the list, or start a new one.",

@@ -302,12 +302,17 @@ def _ledger(project: Project, run_id: str, name: str) -> SqliteStore:
 
     Only the spend is kept (no inputs or outputs): an agent alone keeps no run history.
     """
-    from texoflow.runtime.checkpoints import DB_NAME, RunRecord, SqliteStore  # noqa: PLC0415
+    from texoflow.runtime.checkpoints import (  # noqa: PLC0415
+        DB_NAME,
+        SPENDING,
+        RunRecord,
+        SqliteStore,
+    )
 
     store = SqliteStore(project.root / ".texo" / DB_NAME)
     now = time.time()
     store.start(
-        RunRecord(run_id, f"agent:{name}", "agent", "completed", {}, started=now, updated=now)
+        RunRecord(run_id, f"agent:{name}", SPENDING, "completed", {}, started=now, updated=now)
     )
     return store
 

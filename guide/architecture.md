@@ -144,5 +144,7 @@ that `texo studio` opened.
 - `runtime/` and `nodes/` import each other. That is why some imports are inside functions.
 - The run history has no version number. `CREATE TABLE IF NOT EXISTS` does not add a column to a table
   that is there, so a change to it needs a plan for existing files.
+- A row in `runs` whose `fingerprint` is `agent` is not a run. It only keeps what was spent, for the limit per
+  day: by an agent on its own, or by a run that was deleted. Nothing lists such rows.
 - A Python thread cannot be stopped. A tool that is not `async` may still be working after its timeout,
   which is why such a step is not tried again.

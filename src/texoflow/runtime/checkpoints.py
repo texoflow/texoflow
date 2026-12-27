@@ -16,7 +16,7 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -35,6 +35,13 @@ STALE_AFTER_S = 600.0
 
 Every node result and every paid model call refreshes ``updated``, so a live run never looks
 stale unless one step runs for this long without calling a model."""
+
+KEPT_SPEND_S = 2 * 86_400
+"""How long the cost of a run that is gone is kept. The daily limit looks back to midnight."""
+
+SPENDING = "agent"
+"""In the place of a fingerprint: no run, only what was spent (by an agent on its own, or by a run
+that was deleted)."""
 
 LOCK_WAIT_S = 30.0
 """How long to wait for another program that is writing to the same history."""
@@ -171,7 +178,7 @@ def check_run_id(run_id: str) -> str:
     if not isinstance(run_id, str) or not RUN_ID_RE.fullmatch(run_id):
         raise RunError(
             f"'{str(run_id)[:40]}' is not a run id.",
-            "Use the run_id of a RunResult, or the id after 'run' that texo run prints.",
+            "Use the run_id of a RunResult, or an id that texo runs list shows.",
             code="bad_run_id",
         )
     return run_id
@@ -330,7 +337,7 @@ class SqliteStore:
         with self._connect() as conn:
             conn.execute(
                 "UPDATE runs SET status = ?, inputs = ?, outputs = ?, cost_usd = ?, error = ?, "
-                "pending = ?, updated = ? WHERE run_id = ?",
+                "pending = ?, updated = ? WHERE run_id = ? AND fingerprint != ?",
                 (
                     record.status,
                     _dump(record.inputs),  # masked again: more secrets are known by now
@@ -340,11 +347,22 @@ class SqliteStore:
                     None if record.pending is None else _dump(record.pending),
                     time.time(),
                     record.run_id,
+                    SPENDING,  # deleted in the meantime: its data must not come back
                 ),
             )
 
     def save_node(self, run_id: str, node: NodeRecord) -> None:
         with self._connect() as conn:
+            there = conn.execute(
+                "UPDATE runs SET updated = ? WHERE run_id = ? AND fingerprint != ?",
+                (time.time(), run_id, SPENDING),
+            )
+            if not there.rowcount:
+                raise RunError(
+                    f"Run {run_id} was deleted while it was at work, so it ends here.",
+                    "Start a new run.",
+                    code="run_deleted",
+                )
             conn.execute(
                 "INSERT OR REPLACE INTO nodes (run_id, node_id, status, output, cost_usd, "
                 "attempts, duration_s, error, meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -360,7 +378,6 @@ class SqliteStore:
                     _dump(node.meta),
                 ),
             )
-            conn.execute("UPDATE runs SET updated = ? WHERE run_id = ?", (time.time(), run_id))
 
     def claim(
         self, run_id: str, expected: RunStatus, *, stale_after_s: float = STALE_AFTER_S
@@ -399,8 +416,8 @@ class SqliteStore:
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT run_id, flow, fingerprint, status, inputs, outputs, cost_usd, error, "
-                "pending, started, updated FROM runs WHERE run_id = ?",
-                (run_id,),
+                "pending, started, updated FROM runs WHERE run_id = ? AND fingerprint != ?",
+                (run_id, SPENDING),
             ).fetchone()
         return None if row is None else _run_from_row(row)
 
@@ -408,7 +425,7 @@ class SqliteStore:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT node_id, status, output, cost_usd, attempts, duration_s, error, meta "
-                "FROM nodes WHERE run_id = ?",
+                "FROM nodes WHERE run_id = ? ORDER BY rowid",  # as they ended
                 (run_id,),
             ).fetchall()
         return {
@@ -429,11 +446,52 @@ class SqliteStore:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT run_id, flow, fingerprint, status, inputs, outputs, cost_usd, error, "
-                "pending, started, updated FROM runs WHERE :flow IS NULL OR flow = :flow "
+                "pending, started, updated FROM runs "
+                "WHERE (:flow IS NULL OR flow = :flow) AND fingerprint != :spending "
                 "ORDER BY started DESC, rowid DESC LIMIT :limit",
-                {"flow": flow, "limit": max(1, min(limit, 1000))},
+                {"flow": flow, "limit": max(1, min(limit, 1000)), "spending": SPENDING},
             ).fetchall()
         return [_run_from_row(r) for r in rows]
+
+    def ended_before(self, moment: float) -> list[str]:
+        """The runs that ended, or whose program died, before ``moment``. Not those that wait."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT run_id FROM runs WHERE updated < ? AND status != 'paused' "
+                "AND fingerprint != ? ORDER BY started",
+                (moment, SPENDING),
+            ).fetchall()
+        return [row[0] for row in rows]
+
+    def remove(self, run_ids: Iterable[str]) -> int:
+        """Delete runs with everything they saved, and say how many. Runs at work stay.
+
+        What they cost stays as long as the daily limit may ask for it.
+        """
+        now, removed = time.time(), 0
+        with self._connect() as conn:
+            conn.execute("PRAGMA secure_delete = ON")  # overwrite it in the file as well
+            for run_id in run_ids:
+                emptied = conn.execute(
+                    "UPDATE runs SET flow = 'deleted', fingerprint = ?, status = 'completed', "
+                    "inputs = '{}', outputs = NULL, error = NULL, pending = NULL "
+                    "WHERE run_id = ? AND NOT (status = 'running' AND updated >= ?)",
+                    (SPENDING, run_id, now - STALE_AFTER_S),
+                )
+                if emptied.rowcount:
+                    conn.execute("DELETE FROM nodes WHERE run_id = ?", (run_id,))
+                    removed += 1
+            conn.execute(
+                "DELETE FROM runs WHERE fingerprint = ? AND updated < ?",
+                (SPENDING, now - KEPT_SPEND_S),
+            )
+        # Gives the space back, unless another program is using the file.
+        with (
+            contextlib.suppress(sqlite3.Error),
+            closing(sqlite3.connect(self.path, timeout=1.0)) as conn,
+        ):
+            conn.execute("VACUUM")
+        return removed
 
 
 def _ignores_all(ignore: Path) -> bool:
@@ -489,8 +547,8 @@ class MemoryStore:
             for run_id, record in self._runs.items():
                 if record.status in statuses:
                     del self._runs[run_id], self._nodes[run_id]
-                    two_days_ago = time.time() - 2 * 86_400
-                    self._dropped = [d for d in self._dropped if d[0] > two_days_ago]
+                    oldest = time.time() - KEPT_SPEND_S
+                    self._dropped = [d for d in self._dropped if d[0] > oldest]
                     if record.cost_usd:
                         self._dropped.append((record.updated, record.cost_usd))
                     return

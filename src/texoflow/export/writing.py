@@ -92,14 +92,15 @@ _NEVER_LOADED = frozenset(
 """Parts of Python that no exported file needs: a folder named ``test`` is fine."""
 _OF_SDKS = frozenset(
     {
-        "annotated_types", "anyio", "certifi", "click", "distro", "docstring_parser", "google",
-        "h11", "h2", "hpack", "httpcore", "httpcore2", "httpx", "httpx2", "idna", "jiter",
-        "markupsafe", "opentelemetry", "pydantic", "pydantic_core", "pygments", "requests",
-        "rich", "sniffio", "socksio", "tenacity", "tqdm", "typing_extensions",
-        "typing_inspection", "urllib3", "websockets",
+        "aiohttp", "annotated_types", "anyio", "backports", "brotli", "brotlicffi", "certifi",
+        "click", "distro", "docstring_parser", "google", "h11", "h2", "hpack", "httpcore",
+        "httpcore2", "httpx", "httpx2", "idna", "jiter", "markupsafe", "mcp", "opentelemetry",
+        "PIL", "pydantic", "pydantic_core", "pygments", "requests", "rich", "sniffio", "socksio",
+        "tenacity", "tqdm", "trio", "truststore", "typing_extensions", "typing_inspection",
+        "urllib3", "uvloop", "websockets", "zstandard",
     }
 )  # fmt: skip
-"""What the SDKs import themselves."""
+"""What the SDKs import themselves, some of it only where it is installed."""
 
 
 def write_exported(exported: Exported, *, replace: bool = False) -> None:

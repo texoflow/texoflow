@@ -46,7 +46,10 @@ def worker(town: Town, *lines: str) -> None:
 
 
 def test_a_text_goes_on_with_a_warning(
-    both: Both, town: Town, caplog: pytest.LogCaptureFixture
+    both: Both,
+    town: Town,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     town.server.rules.append(lambda _: answer("Half a sen", ended="cut off"))
     worker(town)
@@ -54,11 +57,8 @@ def test_a_text_goes_on_with_a_warning(
         caplog.clear()
         done = both(town.flow(flow), text="x")
         assert "Half a sen" in json.dumps(done.outputs)
-        said = [record for record in caplog.records if "cut off at" in record.getMessage()]
-        assert [record.name.partition(".")[0] for record in said] == [
-            "texoflow",
-            done.module.__name__,
-        ]
+        assert sum("cut off at" in record.getMessage() for record in caplog.records) == 1
+        assert "Warning: The answer of small was cut off at its" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("kind", ["llm", "agent"])

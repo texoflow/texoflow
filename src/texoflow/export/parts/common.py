@@ -5,9 +5,9 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
-import logging
 import os
 import re
+import sys
 from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any
 
@@ -167,8 +167,8 @@ async def answered(request: Awaitable[Any]) -> Any:
 
 def warn_of_half(whose: str) -> None:
     """Half a text is still of use, so the run goes on with it."""
-    message = "The answer of %s was cut off at its length limit. The run goes on with this part."
-    logging.getLogger(__name__).warning(message, whose)
+    message = f"The answer of {whose} was cut off at its length limit. The run goes on with it."
+    print(f"Warning: {message}", file=sys.stderr)
 
 
 # ---------------------------------------------------------------- answers in a fixed form

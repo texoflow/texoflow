@@ -244,7 +244,7 @@ class Runs:
             return
         if event.kind == "node_started":
             working.add(event.node)
-        elif event.kind not in {"node_retry", "permission_denied"}:
+        elif event.kind not in {"node_retry", "permission_denied", "warning"}:
             working.discard(event.node)
 
     def _forget(self, run_id: str) -> None:
@@ -301,4 +301,5 @@ def _summary(record: RunRecord) -> dict[str, Any]:
 
 
 def _node(record: NodeRecord) -> dict[str, Any]:
-    return dataclasses.asdict(record)
+    # Not ``asdict``: it would copy every output, however large, only to write it as JSON.
+    return {field.name: getattr(record, field.name) for field in dataclasses.fields(record)}

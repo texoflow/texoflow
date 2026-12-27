@@ -83,9 +83,18 @@ class ChatResponse:
         """The answer ends early: it reached the length limit of the model or of its context."""
         return self.stop_reason in _CUT_OFF
 
+    @property
+    def filtered(self) -> bool:
+        """The provider's safety filter ended the answer early."""
+        return self.stop_reason in _FILTERED
+
 
 _CUT_OFF = frozenset({"length", "max_tokens", "model_context_window_exceeded"})
 """What OpenAI and the servers that speak its API, Anthropic and Gemini call it."""
+_FILTERED = frozenset(
+    {"content_filter", "safety", "recitation", "blocklist", "prohibited_content", "spii"}
+)
+"""The same for a safety filter: OpenAI's word, then Gemini's. Anthropic declines as a whole."""
 
 
 @runtime_checkable

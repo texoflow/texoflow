@@ -236,8 +236,8 @@ def test_budget_parents_and_tightest() -> None:
     agent.add(0.6)
     assert run.spent == pytest.approx(0.6)
     with pytest.raises(BudgetError, match="agent 'A'"):
-        agent.check()
-    run.check()
+        agent.reserve(0)
+    run.reserve(0)
     assert tightest(None, 2.0, 1.5) == 1.5
     assert tightest(None) is None
 

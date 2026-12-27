@@ -244,8 +244,8 @@ def test_pages_that_may_not_be_read(url: str) -> None:
 
 def test_arguments_of_a_call_as_text_or_as_an_object() -> None:
     assert arguments_of('{"a": 1}') == arguments_of({"a": 1}) == {"a": 1}
-    assert arguments_of(None) == arguments_of("") == {}
-    for wrong in ("[1]", '{"a": ', "null"):
+    assert arguments_of(None) == arguments_of("") == arguments_of("null") == {}
+    for wrong in ("[1]", '{"a": '):
         with pytest.raises(common.StepFailed, match="unreadable"):
             arguments_of(wrong)
 

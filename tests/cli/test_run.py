@@ -256,6 +256,17 @@ def test_parse_inputs_types_that_are_not_written_down() -> None:
 
 
 @pytest.mark.parametrize(
+    ("raw", "value"),
+    [("auto", "auto"), ("1", 1), ("true", True), ("2", "2"), ("3", "3"), ("x", "x")],
+)
+def test_parse_inputs_with_choices_of_several_kinds(raw: str, value: object) -> None:
+    """A text that is one of the choices is meant as text; the rest is refused by the run."""
+    fields = {"mode": FieldSpec(enum=["auto", 1, True, "2"])}
+    [found] = parse_inputs([f"mode={raw}"], fields).values()
+    assert (found, type(found)) == (value, type(value))
+
+
+@pytest.mark.parametrize(
     ("pair", "message"),
     [("noequals", "is not name=value"), ("n=ten", "Input 'n' has type integer")],
 )

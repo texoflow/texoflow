@@ -63,12 +63,12 @@ def test_daily_budget_counts_other_runs() -> None:
     today = daily(5.0, lambda: others)
     assert today is not None
     run = Budget(max_cost_usd=10.0, parent=today)
-    run.check()
+    run.reserve(0)
     run.add(0.5)
-    run.check()  # 4.5 of 5
+    run.reserve(0)  # 4.5 of 5
     run.add(0.5)
     with pytest.raises(BudgetError) as info:
-        run.check("n")
+        run.reserve(0, "n")
     assert info.value.message == (
         "The cost limit for today in this project ($5.0000) is reached: $5.0000 spent."
     )

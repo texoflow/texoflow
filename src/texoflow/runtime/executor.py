@@ -26,7 +26,7 @@ from texoflow.errors import BudgetError, ExprError, PermissionDenied, RunError, 
 from texoflow.nodes import HANDLERS, ApprovalPending, NodeCall, Rejected
 from texoflow.runtime.budget import Budget
 from texoflow.runtime.checkpoints import NodeRecord
-from texoflow.runtime.context import ApprovalRequest, RunContext, tools_in_threads
+from texoflow.runtime.context import ApprovalRequest, RunContext, tools_in_threads, warnings_in
 from texoflow.runtime.values import Scope, ensure_json
 from texoflow.security.redact import redact, redact_value
 from texoflow.spec.nodes import BranchNode, HumanApprovalNode, MergeNode, ToolNode
@@ -43,6 +43,8 @@ class Effort:
     started: float = field(default_factory=time.perf_counter)
     attempts: int = 0
     budget: Budget | None = None
+    warnings: list[str] = field(default_factory=list)
+    """What to tell the person about it, also when it went well (see ``RunContext.warn``)."""
 
     @property
     def cost_usd(self) -> float:
@@ -116,8 +118,9 @@ class Executor:
         effort: Effort | None = None,
     ) -> Outcome:
         """Run one node with its retries, timeout and fallback model."""
-        with tools_in_threads() as started:
-            return await self._tried(ctx, pn, scope, parent, effort or Effort(), started)
+        effort = effort or Effort()
+        with tools_in_threads() as started, warnings_in(effort.warnings):
+            return await self._tried(ctx, pn, scope, parent, effort, started)
 
     async def _tried(  # noqa: PLR0917 - internal; called in one place
         self,
@@ -132,7 +135,7 @@ class Executor:
         attempts = spec.retry.attempts if spec.retry else 1
         backoff = spec.retry.backoff_s if spec.retry else 0.0
         models = [pn.model, *([pn.fallback] if pn.fallback is not None else [])]
-        budget = parent.child(None, f"node '{pn.id}'", "")
+        budget = parent.child(None, f"node '{pn.id}'")
         effort.budget = budget
         error: RunError | None = None
         for index, model in enumerate(models):
@@ -254,6 +257,11 @@ def _readable(node: PlanNode, output: Any) -> Any:
         if isinstance(node.spec, MergeNode):
             return _Output(output, node.preds)
     return output
+
+
+def _with_warnings(meta: dict[str, Any], effort: Effort) -> dict[str, Any]:
+    """The details of a step as they are saved, with its warnings if there were any."""
+    return {**meta, "warnings": effort.warnings} if effort.warnings else meta
 
 
 def _failed(task: asyncio.Task[Outcome]) -> bool:
@@ -412,6 +420,7 @@ class _Scheduler:
                 cost_usd=effort.cost_usd,
                 attempts=effort.attempts,
                 duration_s=effort.duration_s,
+                meta=_with_warnings({}, effort),
             )
         )
         if isinstance(error, PermissionDenied):
@@ -471,7 +480,9 @@ class _Scheduler:
                 cost_usd=result.cost_usd,
                 attempts=result.attempts,
                 duration_s=result.duration_s,
-                meta=ensure_json(result.meta, f"Node '{node_id}' details"),
+                meta=ensure_json(
+                    _with_warnings(result.meta, self.efforts[node_id]), f"Node '{node_id}' details"
+                ),
             )
         )
         self.ctx.emit(

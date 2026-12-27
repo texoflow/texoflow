@@ -3,9 +3,24 @@
 from __future__ import annotations
 
 import sys
+from importlib.machinery import FileFinder, SourceFileLoader
 from pathlib import Path
+from typing import Any
 
 from texoflow.export.parts.files import ROOT
+
+
+class FromText(SourceFileLoader):
+    """Loads a module from its text: a file in ``__pycache__`` can hold other code than that."""
+
+    def get_code(self, fullname: str) -> Any:
+        return self.source_to_code(self.get_data(self.path), self.path)
+
+
+def only_text_from(*folders: str) -> None:
+    """From now on, modules in these folders of the project come from their text."""
+    for folder in [str(ROOT / name) for name in folders]:
+        sys.path_importer_cache[folder] = FileFinder(folder, (FromText, [".py"]))
 
 
 def only_from(module: str, file: str) -> None:

@@ -309,6 +309,19 @@ def test_agent_save_then_load(tmp_path: Path) -> None:
     assert again.body == reviewer.body
 
 
+def test_an_agent_in_code_with_permissions(tmp_path: Path) -> None:
+    agent = Agent(
+        name="Reader",
+        description="Reads.",
+        task="Read.",
+        model="smart",
+        permissions={"network": ["example.com"]},
+    )
+    assert agent.body.permissions.network == ["example.com"]
+    path = agent.save(tmp_path / "agents" / "reader.agent.yaml")
+    assert Agent.load(path).body.permissions == agent.body.permissions
+
+
 def test_saving_a_loaded_agent_keeps_its_comments(project_copy: Path) -> None:
     path = project_copy / "agents" / "researcher.agent.yaml"
     researcher = Agent.load(path)

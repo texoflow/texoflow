@@ -8,7 +8,9 @@ from texoflow.agents.loop import run_agent
 from texoflow.agents.router import choose
 from texoflow.errors import RunError
 from texoflow.nodes.base import NodeCall
+from texoflow.runtime.schema import problems
 from texoflow.runtime.values import resolve
+from texoflow.spec.fields import object_of
 from texoflow.spec.nodes import AgentNode, RouterNode
 
 
@@ -18,6 +20,16 @@ async def run_agent_node(call: NodeCall) -> Any:
     if agent is None:  # pragma: no cover - the compiler resolves every agent
         raise RunError(f"Node '{call.id}' has no agent.", "Set agent:.", node=call.id)
     value = resolve(cast(AgentNode, call.pn.spec).input, call.scope)
+    if agent.input_schema and isinstance(value, dict):
+        # A reference such as ``$step`` is only known now. The agent may still make sense of it,
+        # so the run goes on.
+        found = problems(value, object_of(agent.input_schema), "its input")
+        if found:
+            call.ctx.warn(
+                f"The input does not match the input_schema of agent '{agent.name}': "
+                f"{'; '.join(found[:3])}. It was passed on as it is, without defaults.",
+                call.id,
+            )
     result = await run_agent(
         call.ctx,
         agent,

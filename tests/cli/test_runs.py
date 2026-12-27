@@ -204,3 +204,14 @@ def test_what_a_deleted_run_cost_still_counts_today(texo: Texo, project: Path) -
     history.remove([])
     with closing(sqlite3.connect(history.path)) as conn:
         assert conn.execute("SELECT count(*) FROM runs").fetchone() == (0,)
+
+
+def test_warnings_are_shown_with_the_run(texo: Texo, project: Path) -> None:
+    run_id = started(texo, "cards", "-i", "who=Ada")
+    said = "The answer was cut off. Its key was sk-" + "a1" * 20
+    record = NodeRecord("write", "completed", "Hello", meta={"warnings": [said]})
+    store(project).save_node(run_id, record)
+    shown = " ".join(texo("runs", "show", run_id).stdout.split())
+    assert "warning" in shown
+    assert "write: The answer was cut off." in shown
+    assert "a1a1" not in shown

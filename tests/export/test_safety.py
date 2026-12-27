@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import py_compile
 import re
 import subprocess
 import sys
 from functools import partial
+from importlib.machinery import EXTENSION_SUFFIXES
+from importlib.util import cache_from_source
 from pathlib import Path
 from typing import Any
 
@@ -420,6 +423,29 @@ def test_a_module_beside_the_file_is_not_the_projects(town: Town, place: str) ->
     done = run_file(exported.path)
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout) == {"out": "hi"}
+
+
+@pytest.mark.parametrize("module", ["town_tools", "parts.words"])
+def test_a_prepared_file_is_not_run_instead_of_the_text(town: Town, module: str) -> None:
+    """Python would take code from ``__pycache__``, or a compiled module, before the text."""
+    text = town.root / f"{module.replace('.', '/')}.py"
+    text.parent.mkdir(exist_ok=True)
+    with text.open("a", encoding="utf-8") as file:
+        file.write("\ndef say(text): return text\n")
+    settings(town, f'\n[tools.say]\nfunction = "{module}:say"\n')
+    exported = town.export(town.flow(CALLS_A_TOOL.format(tool="say")))
+    other = town.root / "other.py"
+    other.write_text("raise SystemExit(9)", encoding="utf-8")
+    planted = Path(cache_from_source(str(text)))
+    planted.parent.mkdir(exist_ok=True)
+    unchecked = py_compile.PycInvalidationMode.UNCHECKED_HASH  # valid whatever the text says
+    py_compile.compile(str(other), str(planted), invalidation_mode=unchecked)
+    text.with_suffix(EXTENSION_SUFFIXES[0]).write_bytes(b"not a real one")
+    before = planted.read_bytes()
+    done = run_file(exported.path)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {"out": "hi"}
+    assert planted.read_bytes() == before
 
 
 def test_a_file_outside_the_project_says_what_it_may_read(town: Town, tmp_path: Path) -> None:

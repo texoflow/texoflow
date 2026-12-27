@@ -75,6 +75,8 @@ if __name__ == "__main__" and os.path.realpath(sys.path[0]) == os.path.dirname(
     os.path.realpath(__file__)
 ):
     del sys.path[0]"""
+_LOADING = ("FromText", "only_text_from")
+"""The parts that must stand before the project's own modules are imported."""
 MARK = "Written by Texo Flow"
 """Stands in the docstring of every exported file: only such files are ever replaced."""
 _PACKAGES = {"httpx2": "httpx2>=2,<3", "jinja2": "jinja2>=3.1.6,<4"}
@@ -189,7 +191,7 @@ class _FileWriter:
         )
         around = self._around()
         inner = INDENT * 2 if around else INDENT
-        steps = self.flow.body(self.workflow.plan, whole, inner)
+        steps = self.flow.body(self.workflow.plan, whole, inner, self.workflow.spec.outputs)
         # Which models there are is only known now.
         around = self._around()
         lines = [*self._signature(), *self._checked_inputs()]
@@ -356,6 +358,9 @@ class _FileWriter:
         constants = [*(["\n".join(checks)] if checks else []), *self.material.constants]
         written = "\n".join(["", *constants, *connections, *body, *main])
         used = _names_in(ast.parse(written))
+        needs_path = bool(self.material.modules)
+        if needs_path:
+            used |= {*_LOADING}
         copied = self.parts.copy(used)
         early = _needed_at_once(ast.parse("\n".join(constants)), copied)
         order = {module.name: index for index, module in enumerate(self.parts.modules)}
@@ -366,13 +371,9 @@ class _FileWriter:
         below = [(name, d) for name, d in definitions if name not in early]
         above = _in_order([(name, d) for name, d in definitions if name in early])
 
-        root = self._root()
-        needs_path = bool(self.material.modules)
-        at_top = [f"ROOT = {root}"] if "ROOT" in copied.definitions or needs_path else []
-        if needs_path:
-            at_top.append("sys.path.append(str(ROOT))  # the project's own modules, last of all")
-        above = [(name, d) for name, d in above if name != "ROOT"]
-        below = [(name, d) for name, d in below if name != "ROOT"]
+        at_top = self._at_top(copied)
+        above = [(name, d) for name, d in above if name not in {"ROOT", *_LOADING}]
+        below = [(name, d) for name, d in below if name not in {"ROOT", *_LOADING}]
 
         everything = "\n".join([written, *at_top, *(d.text for _, d in definitions)])
         names = _names_in(ast.parse(everything))
@@ -422,6 +423,20 @@ class _FileWriter:
             commands=commands,
             beside=beside,
         )
+
+    def _at_top(self, copied: Copied) -> list[str]:
+        """What has to stand before the project's own modules are imported."""
+        modules = self.material.modules
+        if not modules:
+            return [f"ROOT = {self._root()}"] if "ROOT" in copied.definitions else []
+        folders = {".", *(Path(file).parent.as_posix() for file in modules.values())}
+        only_text = call("only_text_from", *map(Text, sorted(folders)))
+        return [
+            f"ROOT = {self._root()}",
+            "sys.path.append(str(ROOT))  # the project's own modules, last of all",
+            *(f"\n\n{copied.definitions[name].text}" for name in _LOADING),
+            f"\n\n{lay_out(only_text)}",
+        ]
 
     def _own_folder(self) -> Iterable[Loss]:
         """Outside the project, "the project folder" is whatever folder the file lies in."""

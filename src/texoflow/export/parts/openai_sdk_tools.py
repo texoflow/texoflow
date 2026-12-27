@@ -59,9 +59,11 @@ def from_tools(results: list[tuple[ToolCall, str]]) -> list[dict[str, Any]]:
 def arguments_of(given: Any) -> dict[str, Any]:
     """The arguments of a call: JSON text, or an object from some servers."""
     try:
-        arguments = given if isinstance(given, dict) else json.loads(given or "{}")
+        arguments = given if isinstance(given, dict) else json.loads(given or "null")
     except (json.JSONDecodeError, RecursionError):
-        arguments = None
+        arguments = "unreadable"
+    if arguments is None:  # nothing, or null: for a function that takes nothing
+        return {}
     if not isinstance(arguments, dict):
         raise StepFailed("The model called a function with unreadable arguments.", again=True)
     return arguments

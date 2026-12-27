@@ -70,6 +70,14 @@ async def test_arguments_may_come_as_an_object(server: Server) -> None:
     assert response.tool_calls[0].arguments == {"q": 1}
 
 
+async def test_null_as_arguments_means_none(server: Server) -> None:
+    """What some servers send for a tool that takes nothing."""
+    call = {"id": "c1", "type": "function", "function": {"name": "f", "arguments": "null"}}
+    server.answer(completion(None, [call]))
+    response = await provider(server).complete(ask())
+    assert response.tool_calls[0].arguments == {}
+
+
 async def test_an_answer_stopped_by_a_content_filter_is_an_error(server: Server) -> None:
     answer = completion(None)
     answer["choices"][0]["finish_reason"] = "content_filter"

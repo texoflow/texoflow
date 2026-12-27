@@ -158,6 +158,8 @@ def parse_arguments(raw: str | dict[str, Any] | None, tool: str) -> dict[str, An
             "This is usually a one-off; retry the node, or use a stronger model.",
             retryable=True,
         ) from None
+    if value is None:  # what some servers send for a tool that takes nothing
+        return {}
     if not isinstance(value, dict):
         raise ProviderError(
             f"The model sent arguments for tool '{tool}' that are not an object.",

@@ -590,6 +590,14 @@ def test_plain_http_is_a_warning(project: Project) -> None:
     assert only(result, "insecure_url").severity == "warning"
 
 
+@pytest.mark.parametrize(("limit", "said"), [(10_000_000, False), (10_000_001, True)])
+def test_an_answer_that_no_result_can_hold(project: Project, limit: int, said: bool) -> None:
+    step = {"type": "http", "url": "https://api.example.com", "max_bytes": limit}
+    result = check(project, flow({"h": step}, permissions={"network": ["api.example.com"]}))
+    assert result.ok
+    assert [d.code for d in result.warnings] == ["max_bytes"] * said
+
+
 def test_branch_target_needs_an_edge(project: Project) -> None:
     branch = {"type": "branch", "cases": [{"when": "true", "goto": "b"}], "default": "c"}
     spec = flow({"br": branch, "b": llm(), "c": llm()}, [["br", "c"]])

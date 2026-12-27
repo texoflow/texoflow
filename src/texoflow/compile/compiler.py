@@ -26,7 +26,7 @@ from texoflow.errors import CompileError, Diagnostic, ExprError, RunError, Sever
 from texoflow.project import ModelRef, Project
 from texoflow.providers._openai_models import TOOL_MODELS, is_openai, tools_refused
 from texoflow.runtime.schema import problems
-from texoflow.runtime.values import ensure_json
+from texoflow.runtime.values import MAX_VALUE_BYTES, ensure_json
 from texoflow.security.hidden import hidden_in
 from texoflow.security.net import check_url
 from texoflow.security.permissions import always_blocked, host_allowed, is_provider_key
@@ -1034,6 +1034,16 @@ class _Compiler:
                     "warning",
                 )
             self._check_host(name, spec.url, loc)
+        if spec.max_bytes > MAX_VALUE_BYTES:
+            self.report(
+                "max_bytes",
+                f"HTTP node '{name}' accepts {spec.max_bytes:,} bytes, but the result of a step "
+                f"can hold {MAX_VALUE_BYTES:,} at most.",
+                f"Set max_bytes to {MAX_VALUE_BYTES} or less, and ask the API for less at a time.",
+                (*scope.loc, name, "max_bytes"),
+                name,
+                "warning",
+            )
         for part in (spec.query, spec.body):
             self.value_type(part, name, scope, f"node '{name}'")
         if spec.auth is not None:
@@ -1261,24 +1271,29 @@ class _Compiler:
         self.check_hidden(
             flow.model_dump(exclude={"nodes"}), "workflow's settings", ("description",)
         )
-        for name, field_spec in flow.inputs.items():
+        self.check_defaults(flow.inputs, "inputs", "Input")
+        self.check_defaults(flow.outputs, "outputs", "Output")
+        return CompileResult(plan, self.diagnostics)
+
+    def check_defaults(self, fields: Mapping[str, FieldSpec], part: str, word: str) -> None:
+        """Report each ``default:`` of the workflow's inputs or outputs that does not fit."""
+        for name, field_spec in fields.items():
             if field_spec.default is None:
                 continue
             if problems(field_spec.default, field_spec):
                 self.report(
                     "bad_default",
-                    f"Input '{name}' default does not match its type {field_spec.kind}.",
+                    f"{word} '{name}' default does not match its type {field_spec.kind}.",
                     "Change the default or the type.",
-                    ("inputs", name),
+                    (part, name),
                     None,
                 )
                 continue
             try:
-                ensure_json(field_spec.default, f"Input '{name}' default")
+                ensure_json(field_spec.default, f"{word} '{name}' default")
             except RunError as error:  # .nan or .inf: a run with it could not be saved
                 fix = "Use plain values. A number may not be .nan or .inf."
-                self.report("bad_default", error.message, fix, ("inputs", name), None)
-        return CompileResult(plan, self.diagnostics)
+                self.report("bad_default", error.message, fix, (part, name), None)
 
     def outputs(self, scope: _Scope, plan: Plan) -> dict[str, Any]:
         sources: dict[str, Any] = {}

@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterator, Sequence
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -103,7 +104,7 @@ def parse_inputs(
         kind = "string" if spec is None else spec.kind
         # An input that says nothing about its type takes the text as it is.
         if spec is None or kind == "string" or (kind == "any" and spec.type is None):
-            values[name] = raw
+            values[name] = _choice(raw, spec.enum) if spec is not None and spec.enum else raw
             continue
         try:
             values[name] = json.loads(raw)
@@ -114,6 +115,17 @@ def parse_inputs(
                 code="bad_input",
             ) from None
     return values
+
+
+def _choice(raw: str, choices: Sequence[Any]) -> Any:
+    """The one of ``choices`` that ``raw`` stands for: 1 in ``[auto, 1]``, not the text "1"."""
+    if raw not in choices:
+        with suppress(ValueError, RecursionError):
+            value = json.loads(raw)
+            # In Python True == 1: the types have to be the same too.
+            if any(value == choice and type(value) is type(choice) for choice in choices):
+                return value
+    return raw
 
 
 def ask_in_terminal(request: ApprovalRequest) -> bool:

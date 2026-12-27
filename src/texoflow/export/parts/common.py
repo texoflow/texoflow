@@ -24,6 +24,11 @@ class NoMoreTries(StepFailed):
     """A failure after which nothing may be tried again, not even with another model."""
 
 
+def or_default(value: Any, default: Any) -> Any:
+    """An output of the workflow. It is null when the step that it comes from was left out."""
+    return default if value is None else value
+
+
 # ---------------------------------------------------------------- running steps
 
 

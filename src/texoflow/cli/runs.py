@@ -94,6 +94,9 @@ def runs_show(run_id: str, *, as_json: bool) -> int:
     _say_values("Inputs", run.inputs)
     if steps:
         out.table(["step", "status", "time", "cost", "result"], [_row(step) for step in steps])
+    for step in steps:
+        for warning in step.meta.get("warnings", []):
+            out.status("warning", "warning", escape(redact(f"{step.node_id}: {warning}")))
     _say_values("Outputs", run.outputs or {})
     if run.error:
         out.say(escape(redact(run.error)))

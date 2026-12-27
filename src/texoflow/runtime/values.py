@@ -133,8 +133,12 @@ def lookup(ref: Ref, scope: Scope) -> Any:
 
 def copy_json(value: Any) -> Any:
     """A copy of a plain JSON value (everything a step produces is one)."""
-    if isinstance(value, Mapping | list):
-        return json.loads(json.dumps(value))
+    if value is None or isinstance(value, str | int | float):  # most values: asked first
+        return value
+    if isinstance(value, dict | Mapping):
+        return {key: copy_json(inner) for key, inner in value.items()}
+    if isinstance(value, list | tuple):
+        return [copy_json(inner) for inner in value]
     return value
 
 

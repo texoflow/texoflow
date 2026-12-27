@@ -8,6 +8,7 @@ behind a branch stand in an ``if``. A loop becomes a small function with a ``for
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -95,7 +96,9 @@ class FlowWriter:
 
     # ------------------------------------------------------------ the graph
 
-    def body(self, plan: Plan, inputs: Value, indent: str) -> list[str]:
+    def body(
+        self, plan: Plan, inputs: Value, indent: str, declared: Mapping[str, FieldSpec]
+    ) -> list[str]:
         """The steps, and the ``return`` with the outputs of the workflow."""
         scope = Scope("", plan, inputs=inputs, notes=self.notes)
         lines = self.graph(scope, indent)
@@ -106,17 +109,17 @@ class FlowWriter:
             for key in node.spec.values
         }
         scope.guard = None
-        outputs = [
-            (
-                key,
-                (
-                    scope.reference(Ref(setters[key], (key,)))
-                    if key in setters
-                    else scope.value(source)
-                ).expression,
-            )
-            for key, source in plan.outputs.items()
-        ]
+        outputs: list[tuple[str, Expression]] = []
+        for key, source in plan.outputs.items():
+            in_step = key in setters
+            value = scope.reference(Ref(setters[key], (key,))) if in_step else scope.value(source)
+            default = declared[key].default
+            may_be_null = value.type is None or value.type.kind == "any"
+            if default is not None and may_be_null:
+                filled = call("or_default", value.expression, literal(default))
+                outputs.append((key, filled))
+            else:
+                outputs.append((key, value.expression))
         return [*lines, lay_out(mapping(outputs), indent=indent, before="return ")]
 
     def graph(self, scope: Scope, indent: str) -> list[str]:

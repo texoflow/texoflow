@@ -21,7 +21,7 @@ import time
 import uuid
 from collections.abc import Coroutine, Mapping
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -460,17 +460,7 @@ class Workflow:
         runtime = self.runtime
         store = runtime.store
         started = time.perf_counter()
-        limit = tightest(
-            self.spec.limits.max_cost_usd, self.project.config.limits.max_cost_usd_per_run
-        )
-        today = daily(
-            self.project.config.limits.max_cost_usd_per_day,
-            lambda: store.spent_since(day_start(), exclude=run_id),
-            spent=spent,
-        )
-        budget = Budget(
-            max_cost_usd=limit, label=f"this run of '{self.name}'", spent=spent, parent=today
-        )
+        budget = self._budget(run_id, spent)
         ctx = RunContext(
             runtime=runtime,
             run_id=run_id,
@@ -510,6 +500,7 @@ class Workflow:
             )
 
         ctx.emit("run_started", resumed=bool(done))
+        alive = asyncio.create_task(_signs_of_life(store, run_id, budget))
         timeout = self.spec.limits.timeout_s
         try:
             async with runtime.providers.session(), asyncio.timeout(timeout) as clock:
@@ -535,11 +526,15 @@ class Workflow:
             ).diagnostic.render()
         except BaseException:  # stopped from outside: the caller's timeout, Ctrl+C, a bug
             with suppress(Exception):  # what stopped it matters more than a full disk
+                _masked_again(store, run_id)
                 store.update(ended("failed", STOPPED))
             ctx.emit("run_finished", status="failed", cost_usd=budget.spent)
             raise
         finally:
+            alive.cancel()
             ctx.close()
+        nodes = _masked_again(store, run_id)
+        pending = [replace(request) for request in pending]  # makes its value again, masked
         store.update(ended(status, error))
         ctx.emit("run_finished", status=status, cost_usd=budget.spent)
         return RunResult(
@@ -548,9 +543,31 @@ class Workflow:
             outputs=outputs,
             cost_usd=budget.spent,
             duration_s=time.perf_counter() - started,
-            nodes=store.nodes(run_id),
+            nodes=nodes,
             error=error,
             pending=pending,
+        )
+
+    def _budget(self, run_id: str, spent: float) -> Budget:
+        """What this run may cost, inside what the project may spend today."""
+        store = self.runtime.store
+        everywhere = self.project.config.limits
+        limit = tightest(self.spec.limits.max_cost_usd, everywhere.max_cost_usd_per_run)
+        from_flow = limit == self.spec.limits.max_cost_usd
+        return Budget(
+            max_cost_usd=limit,
+            label=f"this run of '{self.name}'",
+            where=(
+                "limits.max_cost_usd in the flow"
+                if from_flow
+                else "limits.max_cost_usd_per_run in texo.toml"
+            ),
+            spent=spent,
+            parent=daily(
+                everywhere.max_cost_usd_per_day,
+                lambda: store.spent_since(day_start(), exclude=run_id),
+                spent=spent,
+            ),
         )
 
     def _outputs(self, scope: Scope) -> dict[str, Any]:
@@ -565,16 +582,45 @@ class Workflow:
             if key in setters:
                 node_id = setters[key]
                 produced = scope.results.get(node_id)
-                ran = node_id not in scope.skipped and isinstance(produced, dict)
-                values[key] = produced.get(key) if ran and isinstance(produced, dict) else None
+                values[key] = produced.get(key) if isinstance(produced, dict) else None
             else:
                 values[key] = resolve(source, scope)
+            if values[key] is None:  # for one, because the step it comes from was left out
+                values[key] = self.spec.outputs[key].default
         outputs: dict[str, Any] = ensure_json(values, "The flow outputs")
         return outputs
 
     def history(self, limit: int = 20) -> list[RunRecord]:
         """Recent runs of this workflow, newest first."""
         return self.runtime.store.recent(limit, flow=self.name)
+
+
+async def _signs_of_life(store: RunStore, run_id: str, budget: Budget) -> None:
+    """Say now and then that a run is still at work, however long one step or a person takes.
+
+    Otherwise it would look like one whose program crashed, and could be continued elsewhere.
+    """
+    while True:
+        await asyncio.sleep(STALE_AFTER_S / 4)
+        with suppress(RunError):  # the next step to be saved says what is wrong
+            store.save_spend(run_id, budget.spent)
+
+
+def _masked_again(store: RunStore, run_id: str) -> dict[str, NodeRecord]:
+    """The saved steps of a run that has just ended, with all the secrets masked it used.
+
+    A secret is known, and masked, from the moment a step first uses it. A step before that can
+    have had the same text in its output.
+    """
+    saved = store.nodes(run_id)
+    masked = {
+        node_id: replace(node, output=redact_value(node.output), meta=redact_value(node.meta))
+        for node_id, node in saved.items()
+    }
+    if masked != saved:
+        for node in masked.values():  # all of them: the history lists steps as they were saved
+            store.save_node(run_id, node)
+    return masked
 
 
 def _sync(coroutine: Coroutine[Any, Any, RunResult]) -> RunResult:

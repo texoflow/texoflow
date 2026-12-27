@@ -312,7 +312,7 @@ async def run_agent(
     own = budget.child(
         agent.limits.max_cost_usd,
         f"agent '{agent.name}'",
-        "Raise limits.max_cost_usd on the agent, or use a cheaper model.",
+        "limits.max_cost_usd on the agent",
     )
     loop = _Loop(ctx, agent, ref, budget=own, node=node, depth=depth, steps=own_steps)
     loop.grant = (grant or ctx.grant).narrow(agent.permissions, f"agent '{agent.name}'")

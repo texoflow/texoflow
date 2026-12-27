@@ -94,6 +94,7 @@ EventKind = Literal[
     "node_failed",
     "approval_needed",
     "permission_denied",
+    "warning",
     "run_finished",
 ]
 
@@ -728,6 +729,28 @@ def tools_in_threads() -> Iterator[list[str]]:
         _THREADS.reset(token)
 
 
+_WARNINGS: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar(
+    "texoflow_warnings", default=None
+)
+
+
+@contextmanager
+def warnings_in(found: list[str]) -> Iterator[None]:
+    """Collect the warnings of a step in ``found``, to save them with its result.
+
+    Steps inside a loop or a map have no result of their own in the history, so their warnings go
+    to the loop or map: the outermost list that is open.
+    """
+    if _WARNINGS.get() is not None:
+        yield
+        return
+    token = _WARNINGS.set(found)
+    try:
+        yield
+    finally:
+        _WARNINGS.reset(token)
+
+
 @dataclass
 class RunContext:
     """One run in progress."""
@@ -783,6 +806,18 @@ class RunContext:
         except Exception:  # noqa: BLE001 - a broken listener must never break a run
             log.exception("texoflow: an event listener raised; the run continues")
 
+    def warn(self, message: str, node: str | None) -> None:
+        """Tell the person about something that is not right, although the run goes on.
+
+        It is written to the terminal, sent to the listener and saved with the step.
+        """
+        log.warning("texoflow: %s%s", f"step '{node}': " if node else "", message)
+        kept = _WARNINGS.get()
+        # A map can say the same for each of its items: once is enough.
+        if kept is not None and message not in kept:
+            kept.append(message)
+        self.emit("warning", node, message=message)
+
     async def call_model(
         self, ref: ModelRef, request: ChatRequest, budget: Budget, node: str | None
     ) -> ChatResponse:
@@ -792,7 +827,6 @@ class RunContext:
         against each other. A call that is cancelled, times out or breaks off may still be billed,
         and nobody will say how much: it is charged an estimate.
         """
-        budget.check(node)
         self._take_step(node)
         providers = self.runtime.providers
         provider = providers.get(ref)
@@ -820,7 +854,13 @@ class RunContext:
             if self.on_spend is not None:
                 self.on_spend()
         if response.cut_off:
-            _check_cut_off(request, response, node)
+            self._check_cut_off(request, response, node)
+        elif response.filtered and response.text.strip():
+            self.warn(
+                f"The provider's safety filter stopped the answer of {request.model}; the run "
+                "goes on with the part there is. Change what the step asks for, or what it reads.",
+                node,
+            )
         return _plain_response(response)
 
     def _cost(
@@ -854,6 +894,31 @@ class RunContext:
                 code="bad_cost",
             )
         return cost
+
+    def _check_cut_off(
+        self, request: ChatRequest, response: ChatResponse, node: str | None
+    ) -> None:
+        """What to do with an answer that ends at the model's length limit.
+
+        Half a tool call is not run. Half a text is still of use, so the run goes on with it. Half
+        an answer in JSON does not fit its schema, which ``check_reply`` finds.
+        """
+        if response.tool_calls:
+            raise cut_off_call(whole_text(response.tool_calls[-1].name))
+        if not response.text.strip():
+            raise ProviderError(
+                f"{request.model} reached its length limit before it wrote anything.",
+                "Give it less to read or to think about, or use a model that allows longer "
+                "answers.",
+                code="cut_off",
+            )
+        if request.output_schema is None:
+            self.warn(
+                f"The answer of {request.model} was cut off at the model's length limit; the run "
+                "goes on with the part there is. Ask for less at a time, or use a model that "
+                "allows longer answers.",
+                node,
+            )
 
     def _take_step(self, node: str | None) -> None:
         if self.max_steps is not None and self.steps >= self.max_steps:
@@ -933,30 +998,6 @@ class RunContext:
                 model_message=f"Tool '{name}' failed ({type(exc).__name__}).",
             ) from None
         return ensure_json(result, f"Tool '{name}' result")
-
-
-def _check_cut_off(request: ChatRequest, response: ChatResponse, node: str | None) -> None:
-    """What to do with an answer that ends at the model's length limit.
-
-    Half a tool call is not run. Half a text is still of use, so the run goes on with it. Half an
-    answer in JSON does not fit its schema, which ``check_reply`` finds.
-    """
-    if response.tool_calls:
-        raise cut_off_call(whole_text(response.tool_calls[-1].name))
-    if not response.text.strip():
-        raise ProviderError(
-            f"{request.model} reached its length limit before it wrote anything.",
-            "Give it less to read or to think about, or use a model that allows longer answers.",
-            code="cut_off",
-        )
-    if request.output_schema is None:
-        log.warning(
-            "texoflow: the answer of %s%s was cut off at the model's length limit; the run goes on "
-            "with the part there is. Ask for less at a time, or use a model that allows longer "
-            "answers.",
-            request.model,
-            f" in step '{node}'" if node else "",
-        )
 
 
 def _plain_response(response: ChatResponse) -> ChatResponse:

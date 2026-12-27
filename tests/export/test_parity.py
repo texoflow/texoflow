@@ -749,3 +749,45 @@ def test_tools_from_a_folder_below(town: Town) -> None:
     module = imported(exported)
     assert town.root.resolve() == Path(module.ROOT)
     assert asyncio.run(module.run(text="hi")) == {"loud": "HI"}
+
+
+CALLS = """
+inputs: {urgent: {type: boolean}}
+nodes:
+  which: {type: branch, cases: [{when: $inputs.urgent, goto: phone}], default: mail}
+  phone: {type: transform, template: Ring}
+  people: {type: transform, set: {list: [Alan]}}
+  mail: {type: transform, template: Letter}
+"""
+
+
+@pytest.mark.parametrize("urgent", [True, False])
+def test_defaults_of_outputs(both: Both, town: Town, urgent: bool) -> None:
+    """An output has its default when the step it comes from was left out by a branch."""
+    path = town.flow(
+        CALLS
+        + """edges: [[which, phone], [which, mail], [phone, people]]
+outputs:
+  call: {type: string, from: $phone.text, default: nobody was called}
+  who: {type: array, from: $people.list, default: [Ada, Grace]}
+  always: {type: string, from: $which.goto, default: never used}
+"""
+    )
+    assert both(path, urgent=urgent).outputs == {
+        "call": "Ring" if urgent else "nobody was called",
+        "who": ["Alan"] if urgent else ["Ada", "Grace"],
+        "always": "phone" if urgent else "mail",
+    }
+
+
+@pytest.mark.parametrize("urgent", [True, False])
+def test_the_default_of_an_output_that_a_step_sets(both: Both, town: Town, urgent: bool) -> None:
+    path = town.flow(
+        CALLS
+        + """  set_it: {type: output, values: {call: $phone.text}}
+edges: [[which, phone], [which, mail], [phone, people], [phone, set_it]]
+outputs: {call: {type: string, default: nobody was called}}
+"""
+    )
+    expected = "Ring" if urgent else "nobody was called"
+    assert both(path, urgent=urgent).outputs == {"call": expected}

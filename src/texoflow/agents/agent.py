@@ -25,7 +25,7 @@ from texoflow.agents.loop import AgentResult, run_agent
 from texoflow.errors import RunError
 from texoflow.project import CONFIG_NAME, Project
 from texoflow.providers.base import Provider
-from texoflow.runtime.budget import Budget, daily, day_start, tightest
+from texoflow.runtime.budget import Budget, daily, day_start
 from texoflow.runtime.context import (
     Providers,
     RunContext,
@@ -76,6 +76,7 @@ class Agent:
         input_schema: Mapping[str, Any] | None = None,
         output_schema: Mapping[str, Any] | None = None,
         limits: Mapping[str, Any] | None = None,
+        permissions: Mapping[str, Any] | None = None,
         color: str = "indigo",
         icon: str | None = None,
         project: Project | None = None,
@@ -99,6 +100,8 @@ class Agent:
         }
         if limits is not None:
             data["limits"] = dict(limits)
+        if permissions is not None:
+            data["permissions"] = dict(permissions)
         self.body: AgentBody = validate(AgentBody, {k: v for k, v in data.items() if v is not None})
         self.project = project
         self.provider = provider
@@ -247,8 +250,9 @@ class Agent:
         per_day = project.config.limits.max_cost_usd_per_day
         store = _ledger(project, run_id, self.name) if per_day is not None else None
         budget = Budget(
-            max_cost_usd=tightest(project.config.limits.max_cost_usd_per_run),
+            max_cost_usd=project.config.limits.max_cost_usd_per_run,
             label=f"agent '{self.name}'",
+            where="limits.max_cost_usd_per_run in texo.toml",
             parent=daily(per_day, _spent_today(store, run_id)),
         )
         ctx = RunContext(

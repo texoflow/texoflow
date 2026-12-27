@@ -570,6 +570,7 @@ def test_http_url_must_be_absolute(project: Project) -> None:
         ("https://api.example.com/x", ["example.com"], "host_not_allowed"),
         ("https://user:pw@api.example.com/x", ["api.example.com"], "bad_url"),
         ("https://", [], "bad_url"),
+        ("https://api.example.com:99999/x", ["api.example.com"], "bad_url"),
         ("https://api.example.com/x", ["api.example.com"], None),
         ("https://API.example.com./x", ["*.example.com"], None),
     ],

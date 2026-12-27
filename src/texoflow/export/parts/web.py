@@ -66,7 +66,8 @@ async def fetch_url(allowed: list[list[str]], /, url: str) -> dict[str, Any]:
         host = address.raw_host.decode("ascii").lower().rstrip(".")
     except (httpx2.InvalidURL, UnicodeError, TypeError):
         raise StepFailed("This is not a full web address, like https://example.com.") from None
-    if address.scheme not in {"https", "http"} or not host or address.userinfo:
+    impossible = (address.port or 0) > 65535
+    if address.scheme not in {"https", "http"} or not host or address.userinfo or impossible:
         raise StepFailed("This is not a full web address, like https://example.com.")
     if not all(is_allowed_host(host, hosts) for hosts in allowed):
         raise StepFailed(f"{host} is not one of the hosts that may be reached.")

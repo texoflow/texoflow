@@ -187,6 +187,9 @@ class Fetched:
     encoding: str
 
 
+MAX_PORT = 65535
+
+
 def _ascii_host(parsed: Any) -> str:
     """The host as it is looked up and sent; ``permissions.network`` names hosts like this."""
     return str(parsed.raw_host.decode("ascii")).lower()
@@ -211,6 +214,13 @@ def check_url(url: str, *, has_secret: bool, node: str | None, what: str) -> Any
         raise RunError(
             f"{what}: the url is not a full web address.",
             "Write it like https://api.example.com/items.",
+            node=node,
+            code="bad_url",
+        )
+    if (parsed.port or 0) > MAX_PORT:
+        raise RunError(
+            f"{what}: the url has port {parsed.port}, and there is no such port.",
+            f"Ports go from 1 to {MAX_PORT}.",
             node=node,
             code="bad_url",
         )

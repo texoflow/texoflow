@@ -129,8 +129,6 @@ async def _get(url: str, address: str) -> Fetched | None:
         # Too long, or packed in an unknown way: no answer to use, but somebody is there.
         there = exc.diagnostic.code in {"http", "too_large"} and not exc.retryable
         return Fetched(0, {}, b"", "utf-8") if there else None
-    except OverflowError:  # a port above 65535
-        return None
 
 
 def _content(answer: Fetched | None) -> dict[str, Any]:

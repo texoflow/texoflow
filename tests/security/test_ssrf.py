@@ -168,6 +168,19 @@ async def test_tricky_urls_are_refused(url: str) -> None:
         await get(url, grant(HOST, "evil.example.net"), "93.184.216.34")
 
 
+async def test_a_port_that_cannot_be_is_refused_before_anything_is_sent() -> None:
+    """What connecting to one raises differs between versions of Python."""
+    seen: list[httpx.Request] = []
+    with pytest.raises(RunError, match="port 99999, and there is no such port"):
+        await fetch(
+            f"https://{HOST}:99999/x",
+            grant=grant(),
+            resolver=resolving_to("93.184.216.34"),
+            transport=transport(seen),
+        )
+    assert seen == []
+
+
 async def test_redirects_are_not_followed() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(302, headers={"Location": "http://169.254.169.254/"})

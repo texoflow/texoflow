@@ -171,6 +171,10 @@ def test_an_agent_reads_a_page(town: Town) -> None:
     assert runtime == (None, [])
     assert "not one of the hosts" in exported[0]
     assert exported[1] == []
+    runtime, exported = run_twice(path, town, [], url="https://api.example.com:99999/")
+    assert runtime == (None, [])
+    assert "not a full web address" in exported[0]
+    assert exported[1] == []
 
 
 def test_a_host_the_workflow_may_not_reach(town: Town) -> None:

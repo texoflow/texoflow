@@ -167,6 +167,27 @@ def test_a_comment_stays_with_the_step_below_it(end: str, gap: str) -> None:
     assert [c for c in comments(changed) if c != "# in a"] == [c for c in every if c != "# in a"]
 
 
+def test_a_comment_at_the_end_of_the_file_stays_there() -> None:
+    end = "\n# the end\n# really\n"
+    text = f"# the start\nnodes:\n  a:\n    k: 1\n  b:\n    k: 2\n{end}"
+
+    def change(data: dict[str, Any]) -> None:
+        data["nodes"].pop("b", None)
+
+    def add(data: dict[str, Any]) -> None:
+        data["nodes"]["c"] = {"k": [3]}
+
+    def add_a_key(data: dict[str, Any]) -> None:
+        data["edges"] = [["a", "c"]]
+
+    for edit in (change, add, add_a_key):  # one after the other
+        text, data = edited(text, edit)
+        assert to_plain(parse_yaml(text)) == data
+        assert text.startswith("# the start\n")
+        assert text.endswith(end)
+        assert text.count("#") == 3
+
+
 def test_a_comment_stays_with_the_item_below_it() -> None:
     text = (
         "cases:\n  # one\n  - when: a\n    goto: x\n  # two\n  - when: b\n    goto: y\n"

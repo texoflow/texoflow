@@ -507,8 +507,11 @@ def to_tree(value: Any) -> Any:
 
 
 def merge_into(tree: CommentedMap, data: Mapping[str, Any]) -> None:
-    """Update ``tree`` in place to equal ``data``, keeping comments and style where unchanged."""
-    _merge_map(tree, data)
+    """Update a whole file's ``tree`` to equal ``data``, keeping comments and style if unchanged."""
+    at_the_end = _comment_lines(_merge_map(tree, data))
+    if at_the_end:  # nothing comes after them
+        tree.ca.comment = tree.ca.comment or [None, []]  # the end is only written if this is there
+        tree.ca.end = [*tree.ca.end, *at_the_end]
 
 
 def _merge_map(tree: CommentedMap, data: Mapping[str, Any]) -> list[str]:
@@ -607,11 +610,14 @@ def _put_above(tree: CommentedMap | CommentedSeq, key: Any, lines: list[str]) ->
     if not lines:
         return
     slots = tree.ca.items.setdefault(key, [None, None, None, None])
-    tokens = [
+    slots[1] = [*_comment_lines(lines), *(slots[1] or [])]
+
+
+def _comment_lines(lines: list[str]) -> list[CommentToken]:
+    return [
         CommentToken(f"{line.strip()}\n", CommentMark(len(line) - len(line.lstrip())), None)
         for line in lines
     ]
-    slots[1] = [*tokens, *(slots[1] or [])]
 
 
 def _same(old: Any, new: Any) -> bool:

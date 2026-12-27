@@ -7,12 +7,14 @@ and is checked for security problems before it runs.
 
 ![An example workflow in the Studio. Two researchers and a writer have finished, and the run waits for a person to approve the text.](https://raw.githubusercontent.com/texoflow/texoflow/main/guide/images/approval-light.png)
 
-> **Status:** 0.1 is the first version. The file format may still change before 1.0; the
+> **Status:** early. The file format may still change before 1.0; the
 > [changelog](https://github.com/texoflow/texoflow/blob/main/CHANGELOG.md) will say so.
 
 ## Five minutes, no API key
 
-You need Python 3.11 or newer.
+You need Python 3.11 or newer, and a
+[virtual environment](https://github.com/texoflow/texoflow/blob/main/guide/getting-started.md#install) is a
+good idea.
 
 ```bash
 pip install "texoflow[studio,openai]"
@@ -34,11 +36,13 @@ It would pass on:
 Run in a terminal, it asks you. Now look at what `texo init` made:
 
 ```text
-texo.toml                             which models to use, and spending limits
-agents/billing_agent.agent.yaml       an agent: a task, a model, what it returns
+texo.toml                                 which models to use, and spending limits
+agents/billing_agent.agent.yaml           an agent: a task, a model, what it returns
 agents/tech_agent.agent.yaml
-workflows/support_triage.flow.yaml    the workflow
-workflows/support_triage.test.yaml    its tests
+prompts/classify.md                       a prompt the workflow uses
+workflows/support_triage.flow.yaml        the workflow
+workflows/support_triage.test.yaml        its tests
+workflows/support_triage.recording.json   the model answers for the tests
 ```
 
 Check it, test it and open it on the canvas:
@@ -49,18 +53,46 @@ texo test
 texo studio
 ```
 
-To use a real model, install [Ollama](https://ollama.com), run `ollama pull llama3.2`, and then:
+To use a real model on your computer, install [Ollama](https://ollama.com), run `ollama pull llama3.2`, and
+then:
 
 ```bash
 texo run support_triage -i ticket="The export button does nothing."
 ```
 
+Ollama speaks OpenAI's API, which is why the `openai` extra is in the first command.
 [Getting started](https://github.com/texoflow/texoflow/blob/main/guide/getting-started.md) shows how to
 use OpenAI, Anthropic or Gemini instead. Ollama and Gemini have been tried with real models. OpenAI and
 Anthropic have so far been tested only against imitated servers. If something does not work with them,
 please [tell us](https://github.com/texoflow/texoflow/issues).
 
+## A workflow is a file
+
+This one drafts a reply and waits for a person before it is used:
+
+```yaml
+# workflows/reply.flow.yaml
+version: 1
+name: reply
+inputs:
+  message: {type: string, trust: untrusted}   # somebody else wrote it
+outputs:
+  reply: {type: string, from: $ask.value}
+nodes:
+  draft: {type: llm, model: fast, prompt: Draft a short reply to this customer., input: $inputs.message}
+  ask: {type: human_approval, input: $draft.text, message: Send this reply?}
+edges:
+  - [draft, ask]
+```
+
+The `nodes` are the steps, and the `edges` their order. `$draft.text` is the text that the step `draft`
+returned. `fast` is your own name for a model, set in `texo.toml`. Other kinds of step call agents, Python
+functions and web APIs, or branch, loop and run side by side. They are all in
+[Workflows](https://github.com/texoflow/texoflow/blob/main/guide/workflows.md).
+
 ## In code
+
+Your program loads the file and runs it. This is the workflow from the demo:
 
 ```python
 from texoflow import load
@@ -142,6 +174,7 @@ not covered.
 - [Texo Flow in your program](https://github.com/texoflow/texoflow/blob/main/guide/python.md)
 - [Export to Python](https://github.com/texoflow/texoflow/blob/main/guide/export.md)
 - [Security](https://github.com/texoflow/texoflow/blob/main/guide/security.md)
+- [When something does not work](https://github.com/texoflow/texoflow/blob/main/guide/troubleshooting.md)
 - [Command line reference](https://github.com/texoflow/texoflow/blob/main/guide/cli.md)
 - [File format reference](https://github.com/texoflow/texoflow/blob/main/guide/file-format.md)
 

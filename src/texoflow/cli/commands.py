@@ -238,7 +238,7 @@ def report(result: RunResult, flow: str, *, as_json: bool, hint: str | None = No
 
 
 def init(folder: Path, template_name: str | None) -> int:
-    from texoflow.cli.scaffold import init_project  # noqa: PLC0415
+    from texoflow.cli.scaffold import init_project, needed_inputs, template  # noqa: PLC0415
 
     written = init_project(folder, template_name)
     if written.created:
@@ -246,13 +246,17 @@ def init(folder: Path, template_name: str | None) -> int:
     if written.kept:
         out.status("kept", "muted", ", ".join(escape(f) for f in written.kept) + " (already there)")
     out.say()
+    steps = []
+    if folder.resolve() != Path.cwd().resolve():
+        steps.append((f"cd {_argument(str(folder), '<folder>')}", "go to the project"))
     demo_name = f" {template_name}" if template_name else ""
-    steps = [
-        (f"texo run --demo{demo_name}", "see a flow run on recorded answers (no key, no cost)")
-    ]
+    steps.append((f"texo run --demo{demo_name}", "try it on recorded answers: no key"))
     if template_name:
-        steps.append((f"texo run {template_name}", "run it on your own model (Ollama by default)"))
-    steps.append(("texo lint", "check every workflow before running it"))
+        given = "".join(f' -i {name}="..."' for name in needed_inputs(template_name))
+        command = f"texo run {template(template_name).flow}{given}"
+        steps.append((command, "run it on your own model (Ollama)"))
+    steps.append(("texo lint", "check every workflow"))
+    steps.append(("texo studio", "open the project in your browser"))
     width = max(len(command) for command, _ in steps) + 3
     out.say("Next:")
     for command, why in steps:

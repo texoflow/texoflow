@@ -51,7 +51,7 @@ texo run feedback -i message="My kit came without needles."
 - A step that is not reached is skipped, and an output that depends on it is empty.
 
 `texo lint` finds mistakes before anything runs: a misspelled field, a value of the wrong type, a step
-that nothing leads to, a missing permission.
+that nothing leads to, a secret that is not allowed.
 
 ## Kinds of step
 
@@ -220,9 +220,11 @@ nodes:
   `output_schema`. A plain text goes on as far as it came, and a warning says which step it was.
 - Each finished step is saved in `.texo/runs.sqlite`. After a failure, `texo run` prints the command that
   goes on after the last one, so no finished step is paid for twice.
-- A run cannot be resumed after its workflow, agents, prompts or tools changed. Start a new one.
+- A run cannot be resumed after its workflow, agents, prompts, tools or `texo.toml` changed. Start a new one.
 
 `.texo/` holds the inputs and results of your runs. It is kept out of Git. Delete it to forget them.
+
+For what a message means, see [When something does not work](troubleshooting.md).
 
 ## Prompts
 
@@ -260,5 +262,39 @@ cases:
 texo test
 ```
 
-A recording holds the model's answers in full, so read it before you commit it. When a prompt changes,
-record again: a test never quietly uses an old answer. A case in which no model is asked needs no recording.
+A recording holds the model's answers in full, so read it before you commit it. When a prompt or the model
+changes, record again: a test never quietly uses an old answer. A case in which no model is asked needs no
+recording.
+
+`texo test` refuses requests from `http` steps and `texo.fetch`, and reads no secrets. It does call your own
+Python tools, so take care with one that sends or deletes something in another way.
+
+### In GitHub Actions
+
+Neither `texo lint` nor `texo test` needs a model or a key, so both can check every pull request:
+
+```yaml
+# .github/workflows/texo.yml
+name: Texo Flow
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uvx --from texoflow texo lint
+      - run: uvx --from texoflow texo test
+```
+
+`uvx` downloads Texo Flow for one command. The actions are named by commit, because a tag can be moved to other
+code later. If `texo.toml` is not at the top of the repository, add `working-directory: <its folder>` to the two
+last steps. If your tools import other packages, name them too: `uvx --from texoflow --with pandas texo test`.

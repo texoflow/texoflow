@@ -6,7 +6,7 @@ from pathlib import Path
 
 from playwright.sync_api import Locator, Page, expect
 
-from tests.e2e.conftest import Open
+from tests.e2e.conftest import Open, step
 from texoflow.cli.scaffold import add_template
 from texoflow.spec.yamlio import load_flow
 
@@ -180,3 +180,24 @@ def test_the_step_of_a_for_each_can_change_kind(open_studio: Open, studio_root: 
     assert node.over == "$approve"
     assert node.node.type == "transform"
     assert node.node.input == "$item"
+
+
+def test_a_step_that_is_called_node_keeps_its_name(open_studio: Open, studio_root: Path) -> None:
+    (studio_root / "workflows" / "names.flow.yaml").write_text(
+        "version: 1\nname: names\ninputs: {list: {type: array}}\nnodes:\n"
+        "  node: {type: transform, template: hi}\n"
+        "  each: {type: map, over: $inputs.list, node: {type: transform, template: hi}}\n"
+        "edges: [[node, each]]\n",
+        "utf-8",
+    )
+    page = open_studio(studio_root, path="/?flow=names")
+    step(page, "Node, Transform").click()
+    settings = page.get_by_role("complementary", name="Inspector")
+    expect(settings.get_by_role("heading", name="Node", exact=True)).to_be_visible()
+    # Only the one step inside a "for each" has no name of its own.
+    step(page, "Each, For each").click()
+    settings.get_by_role("button", name="Each item").click()
+    expect(settings.get_by_role("heading", name="Each item", exact=True)).to_be_visible()
+    outline = outline_of(page)
+    expect(outline.get_by_role("button", name="Node Transform")).to_be_visible()
+    expect(outline.get_by_role("button", name="Each item Transform")).to_be_visible()

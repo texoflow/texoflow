@@ -14,6 +14,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
@@ -279,10 +280,11 @@ class SqliteStore:
     def update(self, record: RunRecord) -> None:
         with self._connect() as conn:
             conn.execute(
-                "UPDATE runs SET status = ?, outputs = ?, cost_usd = ?, error = ?, pending = ?, "
-                "updated = ? WHERE run_id = ?",
+                "UPDATE runs SET status = ?, inputs = ?, outputs = ?, cost_usd = ?, error = ?, "
+                "pending = ?, updated = ? WHERE run_id = ?",
                 (
                     record.status,
+                    _dump(record.inputs),  # masked again: more secrets are known by now
                     None if record.outputs is None else _dump(record.outputs),
                     record.cost_usd,
                     _error(record.error),
@@ -419,15 +421,17 @@ class MemoryStore:
         self._nodes: dict[str, dict[str, NodeRecord]] = {}
         self._dropped: list[tuple[float, float]] = []
         """When dropped runs that cost something were last active, and what they cost."""
+        self._lock = threading.Lock()  # an app may run one workflow from several threads
 
     def held_open(self) -> AbstractContextManager[None]:
         return nullcontext()
 
     def start(self, record: RunRecord) -> None:
-        self._runs[record.run_id] = replace(record, inputs=json.loads(_dump(record.inputs)))
-        self._nodes[record.run_id] = {}
-        if len(self._runs) > self.MAX_RUNS:
-            self._drop_oldest()
+        with self._lock:
+            self._runs[record.run_id] = replace(record, inputs=json.loads(_dump(record.inputs)))
+            self._nodes[record.run_id] = {}
+            if len(self._runs) > self.MAX_RUNS:
+                self._drop_oldest()
 
     def _drop_oldest(self) -> None:
         # In the order they were started. Failed and paused runs can still be resumed: they go
@@ -443,45 +447,56 @@ class MemoryStore:
                     return
 
     def update(self, record: RunRecord) -> None:
-        started = self._runs[record.run_id].started
-        self._runs[record.run_id] = replace(record, started=started, updated=time.time())
+        with self._lock:
+            started = self._runs[record.run_id].started
+            self._runs[record.run_id] = replace(record, started=started, updated=time.time())
 
     def save_node(self, run_id: str, node: NodeRecord) -> None:
-        self._nodes[run_id][node.node_id] = replace(node, output=_load(_dump(node.output)))
-        self._runs[run_id] = replace(self._runs[run_id], updated=time.time())
+        with self._lock:
+            self._nodes[run_id][node.node_id] = replace(node, output=_load(_dump(node.output)))
+            self._runs[run_id] = replace(self._runs[run_id], updated=time.time())
 
     def claim(
         self, run_id: str, expected: RunStatus, *, stale_after_s: float = STALE_AFTER_S
     ) -> bool:
-        record = self._runs.get(run_id)
-        now = time.time()
-        if record is None or record.status != expected:
-            return False
-        if expected == "running" and record.updated >= now - stale_after_s:
-            return False
-        self._runs[run_id] = replace(record, status="running", updated=now)
-        return True
+        with self._lock:
+            record = self._runs.get(run_id)
+            now = time.time()
+            if record is None or record.status != expected:
+                return False
+            if expected == "running" and record.updated >= now - stale_after_s:
+                return False
+            self._runs[run_id] = replace(record, status="running", updated=now)
+            return True
 
     def save_spend(self, run_id: str, cost_usd: float) -> None:
-        record = self._runs[run_id]
-        self._runs[run_id] = replace(record, cost_usd=cost_usd, updated=time.time())
+        with self._lock:
+            record = self._runs[run_id]
+            self._runs[run_id] = replace(record, cost_usd=cost_usd, updated=time.time())
 
     def spent_since(self, since: float, *, exclude: str | None = None) -> float:
-        kept = sum(
-            r.cost_usd for r in self._runs.values() if r.updated >= since and r.run_id != exclude
-        )
-        return kept + sum(cost for when, cost in self._dropped if when >= since)
+        with self._lock:
+            kept = sum(
+                r.cost_usd
+                for r in self._runs.values()
+                if r.updated >= since and r.run_id != exclude
+            )
+            return kept + sum(cost for when, cost in self._dropped if when >= since)
 
     def get(self, run_id: str) -> RunRecord | None:
         return self._runs.get(run_id)
 
     def nodes(self, run_id: str) -> dict[str, NodeRecord]:
-        return {
-            node_id: replace(node, output=_load(_dump(node.output)), meta=_load(_dump(node.meta)))
-            for node_id, node in self._nodes.get(run_id, {}).items()
-        }
+        with self._lock:
+            return {
+                node_id: replace(
+                    node, output=_load(_dump(node.output)), meta=_load(_dump(node.meta))
+                )
+                for node_id, node in self._nodes.get(run_id, {}).items()
+            }
 
     def recent(self, limit: int = 50, *, flow: str | None = None) -> list[RunRecord]:
-        # Latest first already: clocks are coarse, and sorting keeps the order of equal times.
-        runs = [r for r in reversed(self._runs.values()) if flow in {None, r.flow}]
-        return sorted(runs, key=lambda r: r.started, reverse=True)[:limit]
+        with self._lock:
+            # Latest first already: clocks are coarse, and sorting keeps the order of equal times.
+            runs = [r for r in reversed(self._runs.values()) if flow in {None, r.flow}]
+            return sorted(runs, key=lambda r: r.started, reverse=True)[:limit]

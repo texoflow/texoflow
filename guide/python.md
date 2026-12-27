@@ -92,7 +92,8 @@ def ask(request):
 flow = load("workflows/publish.flow.yaml", approve=ask)
 ```
 
-Only `True` approves.
+Only `True` approves. The time it takes does not count for the workflow's `timeout_s`, unless other steps work
+in the meantime.
 
 ## Follow a run
 

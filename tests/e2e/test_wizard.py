@@ -58,6 +58,37 @@ def test_unsaved_changes_are_not_left_behind(open_studio: Open, studio_root: Pat
     expect(step(page, "Approve")).to_be_visible()
 
 
+def test_a_notice_about_unsaved_changes_goes_when_they_are_saved(
+    open_studio: Open, studio_root: Path
+) -> None:
+    page = open_studio(studio_root, path="/?flow=weekly_brief")
+    notice = page.get_by_role("alert").filter(has_text="changes that are not saved")
+    saved = page.get_by_role("button", name="Saved")
+    message = page.get_by_role("complementary", name="Inspector").get_by_label(
+        "Message", exact=True
+    )
+    step(page, "Approve").click()
+
+    message.fill("Send it?")
+    page.get_by_role("button", name="New workflow").click()
+    expect(notice).to_be_visible()
+    page.keyboard.press("Control+s")
+    expect(saved).to_be_visible()
+    expect(notice).to_have_count(0)
+
+    message.fill("Send it now?")
+    page.get_by_label("Workflow", exact=True).select_option("support_triage")
+    expect(notice).to_be_visible()
+    page.keyboard.press("Control+s")
+    expect(saved).to_be_visible()
+    expect(notice).to_have_count(0)
+    expect(step(page, "Approve")).to_be_visible()
+    # It was answered: the next change does not bring it back.
+    message.fill("Really send it?")
+    expect(page.get_by_role("button", name="Save", exact=True)).to_be_visible()
+    expect(notice).to_have_count(0)
+
+
 def test_files_a_template_found_already_there_are_named(
     open_studio: Open, studio_root: Path
 ) -> None:

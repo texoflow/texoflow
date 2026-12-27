@@ -111,7 +111,7 @@ ABOUT = {
     "OutputSpec.from": "The reference that gives the output its value.",
     "Limits.max_steps": "Model calls. An agent has 8 unless it says otherwise.",
     "Limits.max_cost_usd": "Spending in US dollars.",
-    "Limits.timeout_s": "Seconds.",
+    "Limits.timeout_s": "Seconds. The time a person takes to answer an approval does not count.",
     "Limits.max_delegations": "Hand-offs from one agent to another.",
     "Permissions.network": "Hosts, such as `api.example.com` or `*.example.com`.",
     "Permissions.private_network": "Let those hosts be private or local addresses.",
@@ -187,7 +187,8 @@ STEP_OUTPUT = {
     "branch": "`{goto}`: the id of the step it chose.",
     "map": "A list with the output for each item, in order.",
     "transform": "`{text}` with `template`, the named values with `set`.",
-    "human_approval": "`{approved, value}`, and `note` if the person wrote one.",
+    "human_approval": "`{approved, value}`, and `note` if the person wrote one. Without one, "
+    "`$step.note` is empty.",
     "input": "The workflow's inputs.",
     "output": "The values it sets.",
 }

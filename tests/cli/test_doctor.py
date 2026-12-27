@@ -78,6 +78,36 @@ def test_what_was_not_read_is_said(
     assert "only the first 1 files were read" in texo("doctor").stdout
 
 
+def test_a_file_instead_of_a_folder_is_refused(texo: Texo, workdir: Path) -> None:
+    # Nothing was read before, and doctor said that there were no keys.
+    (workdir / "app.py").write_text(FAKE_KEY, encoding="utf-8")
+    result = texo("doctor", "app.py")
+    assert result.exit_code == 1
+    assert "app.py is a file, not a folder." in result.stderr.replace("\n", "")
+    assert "no API keys found" not in result.stdout
+
+
+def test_one_folder_of_a_project_can_be_checked(
+    texo: Texo, workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    texo("init", "--bare")
+    for name, text in (("a", "x"), ("b", FAKE_KEY), ("c", "x")):
+        (workdir / name).mkdir()
+        (workdir / name / "app.py").write_text(text, encoding="utf-8")
+    whole = texo("doctor")
+    assert "leak  b/app.py:1" in whole.stdout
+
+    # In a project with too many files, doctor itself says to look at one folder at a time.
+    monkeypatch.setattr("texoflow.cli.doctor.MAX_FILES", 1)
+    assert "texo doctor <folder>" in texo("doctor").stdout
+    one = texo("doctor", "b")
+    assert one.exit_code == 1
+    assert "leak  b/app.py:1" in one.stdout  # still named as seen from the project
+    clean = texo("doctor", "c")
+    assert clean.exit_code == 0
+    assert "ok  no API keys found in c\n" in clean.stdout
+
+
 def test_clean_project(texo: Texo, workdir: Path) -> None:
     texo("init")
     result = texo("doctor")

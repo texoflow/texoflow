@@ -144,10 +144,12 @@ def provider_error(exc: Exception, provider: str, *, local: bool = False) -> Pro
     )
 
 
-def parse_arguments(raw: str | None, tool: str) -> dict[str, Any]:
-    """Tool-call arguments sent as JSON text by the model."""
+def parse_arguments(raw: str | dict[str, Any] | None, tool: str) -> dict[str, Any]:
+    """Tool-call arguments sent by the model: JSON text, or an object from some servers."""
     if not raw:
         return {}
+    if isinstance(raw, dict):
+        return raw
     try:
         value = json.loads(raw)
     except (json.JSONDecodeError, RecursionError):

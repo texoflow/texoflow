@@ -21,6 +21,12 @@ export function pathOf(parent: string | null, id: string): string {
   return parent === null ? id : `${parent}.${id}`;
 }
 
+/** The step is the one that a "for each" repeats. */
+export function isRepeated(spec: FlowSpec, path: string): boolean {
+  const parent = parentOf(path);
+  return parent !== null && stepAt(spec, parent)?.type === "map";
+}
+
 /** The steps written inside a loop or a "for each", or null for every other step. */
 export function insideOf(node: NodeSpec): { nodes: Record<string, NodeSpec>; edges: Edge[] } | null {
   if (node.type === "loop") {

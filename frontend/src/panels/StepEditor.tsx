@@ -41,6 +41,8 @@ export interface StepEditing {
   remove: (path: string) => void;
   /** Save a one-off agent as a library agent, then use it in this step. */
   promote: (path: string) => Promise<string | null>;
+  /** The step at this path is a new one now: what was kept for the one before is dropped. */
+  renew: (path: string) => void;
   add: (step: Dropped, parent: string | null, after: string | null) => void;
   stock: Stock;
 }
@@ -101,7 +103,7 @@ export function StepEditor(props: StepEditorProps) {
             <KindIcon type={node.type} size={48} />
           )}
           <div>
-            <h3>{titleOf(id, node, agents)}</h3>
+            <h3>{titleOf(id, node, agents, repeated)}</h3>
             <p className="muted">
               {kind.label} · <span className="mono">{path}</span>
             </p>
@@ -117,7 +119,16 @@ export function StepEditor(props: StepEditorProps) {
         .map((problem, index) => (
           <ProblemNotice key={index} problem={problem} />
         ))}
-      {repeated && <KindChoice node={node} stock={editing.stock} onChange={update} />}
+      {repeated && (
+        <KindChoice
+          node={node}
+          stock={editing.stock}
+          onChange={(next) => {
+            editing.renew(path);
+            update(next);
+          }}
+        />
+      )}
       {node.type === "agent" && (
         <AgentChoice
           id={path}
@@ -152,16 +163,17 @@ export function StepEditor(props: StepEditorProps) {
         choices={choices}
         omit={OMIT}
         more={MORE}
-        about={
-          typeof node.agent === "string"
-            ? {
-                task: {
-                  hint: "Leave empty to use the agent's own task.",
-                  placeholder: agents.get(node.agent)?.spec?.task,
-                },
-              }
-            : undefined
-        }
+        about={{
+          ...(typeof node.agent === "string" && {
+            task: {
+              hint: "Leave empty to use the agent's own task.",
+              placeholder: agents.get(node.agent)?.spec?.task,
+            },
+          }),
+          ...(node.type === "agent" && {
+            tools: { hint: toolsHint(node, agents), leaveOut: "Use the agent's tools" },
+          }),
+        }}
       />
       {node.type === "router" && ways}
       {onOpen && (
@@ -190,6 +202,17 @@ export function StepEditor(props: StepEditorProps) {
       )}
     </>
   );
+}
+
+/** Which tools an agent step has: a list of its own, even an empty one, or its agent's. */
+function toolsHint(node: NodeSpec, agents: Agents): string {
+  if (Array.isArray(node.tools)) {
+    return "This step has only the tools ticked here. Nothing ticked means no tools.";
+  }
+  const { tools } = agentOf(node, agents);
+  return tools.length === 0
+    ? "Nothing ticked: the step uses the agent's own tools. The agent has none."
+    : `Nothing ticked: the step uses the agent's own tools (${tools.join(", ")}).`;
 }
 
 /** What a "for each" repeats: one step, of any kind that can run on its own. */
@@ -327,7 +350,7 @@ function InsideSteps(props: {
                 >
                   <span className="row-number">{index + 1}</span>
                   <StepMark node={step} agents={agents} size={24} />
-                  {titleOf(id, step, agents)}
+                  {titleOf(id, step, agents, node.type === "map")}
                 </Button>
               </li>
             )

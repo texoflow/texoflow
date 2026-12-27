@@ -183,8 +183,8 @@ function InputControl({ name, field, error, typed }: InputControlProps) {
       </label>
     );
   }
-  const usual =
-    start === undefined ? "" : typeof start === "string" ? start : JSON.stringify(start);
+  const plain = typeof start === "string" && control !== "json";
+  const usual = start === undefined ? "" : plain ? start : JSON.stringify(start);
   const written = typed ?? usual;
   return (
     <Field label={label} hint={field.description} error={error}>

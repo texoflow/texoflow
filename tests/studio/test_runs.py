@@ -183,6 +183,41 @@ def test_runs_are_found_when_the_file_and_flow_names_differ(triage: Studio) -> N
     wait_for_run(triage, run_id, "completed")
 
 
+def test_a_run_goes_on_with_its_own_file_when_two_share_a_name(triage: Studio) -> None:
+    folder = triage.root / "workflows"
+    text = (folder / "support_triage.flow.yaml").read_text("utf-8")
+    assert "\n    message: " in text
+    copy = folder / "z_copy.flow.yaml"
+    copy.write_text(text.replace("\n    message: ", "\n    message: Second look. "), "utf-8")
+    answer = triage.send("POST", "/api/runs", {"flow": "z_copy", "inputs": TICKET})
+    run_id = answer.json()["run_id"]
+    paused = wait_for_run(triage, run_id, "paused")
+    assert paused["pending"][0]["message"].startswith("Second look. ")
+    answer = decide(triage, run_id, approved=True)
+    assert answer.status_code == 200, answer.text
+    wait_for_run(triage, run_id, "completed")
+
+
+def test_a_waiting_run_that_cannot_go_on_is_marked(triage: Studio) -> None:
+    run_id = _start(triage)
+    wait_for_run(triage, run_id, "paused")
+
+    def marks() -> list[tuple[str, bool]]:
+        recent = triage.get("/api/flows/support_triage/runs").json()
+        return [(run["run_id"], run["stale"]) for run in recent]
+
+    assert marks() == [(run_id, False)]
+    agent = triage.root / "agents" / "billing_agent.agent.yaml"
+    before = agent.read_text("utf-8")
+    agent.write_text(before.replace("description: ", "description: Now, "), "utf-8")
+    assert marks() == [(run_id, True)]
+    # Nobody can tell while the project has a mistake in it, so nothing is hidden then.
+    agent.write_text("name: [", "utf-8")
+    assert marks() == [(run_id, False)]
+    agent.write_text(before, "utf-8")
+    assert marks() == [(run_id, False)]
+
+
 def decide(studio: Studio, run_id: str, *, approved: bool, seal: str | None = None) -> Any:
     """Answer as the page does: with the seal of the value it shows."""
     pending = studio.get(f"/api/runs/{run_id}").json()["pending"]

@@ -226,13 +226,18 @@ export type StepStatus =
   | "approved"
   | "rejected";
 
-export interface RunEntry {
+interface RunSummary {
   run_id: string;
   flow: string;
   status: RunStatus;
   cost_usd: number;
   started: number;
   updated: number;
+}
+
+export interface RunEntry extends RunSummary {
+  /** It waits for an answer, but the workflow has changed since, so none can continue it. */
+  stale: boolean;
 }
 
 interface RunNode {
@@ -255,7 +260,7 @@ export interface Pending {
   seal: string;
 }
 
-export interface Run extends RunEntry {
+export interface Run extends RunSummary {
   inputs: Record<string, Json>;
   outputs: Record<string, Json>;
   error: string | null;

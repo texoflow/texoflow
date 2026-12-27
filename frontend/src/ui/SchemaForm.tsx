@@ -1,7 +1,7 @@
 /** Forms generated from the JSON Schema of flow and agent files. */
 
 import { ChevronRight, Plus, Trash2 } from "lucide-react";
-import { type ComponentProps, type ReactNode, useId, useState } from "react";
+import { type ComponentProps, type ReactNode, useId, useRef, useState } from "react";
 
 import { readable } from "../lib/graph";
 import {
@@ -56,6 +56,11 @@ interface About {
   hint?: string;
   /** What is used while the setting is empty. */
   placeholder?: string | undefined;
+  /**
+   * For a list that takes the place of another one: the button that leaves the setting out again.
+   * An empty list then means "none", so unticking the last name keeps it.
+   */
+  leaveOut?: string;
 }
 
 /** Every setting of `schema` as a control. Leaving an optional setting empty removes it. */
@@ -372,7 +377,8 @@ function SwitchSetting({ value, onChange, label, hint, schema }: ControlProps) {
 }
 
 function NamesSetting(props: ControlProps & { options: Named[] }) {
-  const { value, onChange, label, hint, options, optional } = props;
+  const { value, onChange, label, hint, options, optional, about } = props;
+  const leaveOut = about?.leaveOut;
   const chosen = Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
   const known = new Set(options.map((o) => o.id));
   const all: Named[] = [
@@ -380,6 +386,7 @@ function NamesSetting(props: ControlProps & { options: Named[] }) {
     ...chosen.filter((c) => !known.has(c)).map((c) => ({ id: c, name: c })),
   ];
   const id = useId();
+  const first = useRef<HTMLInputElement>(null);
   return (
     <fieldset className="field names" aria-describedby={hint ? `${id}-hint` : undefined}>
       <legend className="field-label">{label}</legend>
@@ -389,22 +396,35 @@ function NamesSetting(props: ControlProps & { options: Named[] }) {
         </span>
       )}
       {all.length === 0 && <span className="muted">None to choose from yet.</span>}
-      {all.map((option) => (
+      {all.map((option, index) => (
         <label key={option.id} className="check">
           <input
+            ref={index === 0 ? first : undefined}
             type="checkbox"
             checked={chosen.includes(option.id)}
             onChange={(event) => {
               const next = event.target.checked
                 ? [...chosen, option.id]
                 : chosen.filter((c) => c !== option.id);
-              onChange(next.length === 0 && optional ? undefined : next);
+              onChange(next.length === 0 && optional && leaveOut === undefined ? undefined : next);
             }}
           />
           {option.face && <AgentTile agent={option.face} size={24} />}
           {option.name}
         </label>
       ))}
+      {leaveOut !== undefined && Array.isArray(value) && (
+        <span>
+          <Button
+            onClick={() => {
+              onChange(undefined);
+              first.current?.focus(); // the button goes away
+            }}
+          >
+            {leaveOut}
+          </Button>
+        </span>
+      )}
     </fieldset>
   );
 }
@@ -487,7 +507,7 @@ interface Row {
 }
 
 /** A list of named fields with their types, like an agent's answer fields. */
-function FieldsSetting({ value, onChange, label, hint, optional }: ControlProps) {
+function FieldsSetting({ name, value, onChange, label, hint, optional }: ControlProps) {
   const toRows = (v: Json | undefined): Row[] =>
     v !== null && typeof v === "object" && !Array.isArray(v)
       ? Object.entries(v).map(([name, spec]) => ({ name, spec: spec as FieldSpec }))
@@ -517,7 +537,11 @@ function FieldsSetting({ value, onChange, label, hint, optional }: ControlProps)
           {hint}
         </span>
       )}
-      {parsed.length === 0 && <span className="muted">The answer is plain text.</span>}
+      {parsed.length === 0 && (
+        <span className="muted">
+          {name === "output_schema" ? "The answer is plain text." : "None yet."}
+        </span>
+      )}
       {parsed.map((row, index) => {
         const names = parsed.map((r) => r.name);
         const problem = !FIELD_NAME.test(row.name)
@@ -596,13 +620,16 @@ function FieldsSetting({ value, onChange, label, hint, optional }: ControlProps)
   );
 }
 
+/** All of it is one of the words or numbers of JSON. `3 ideas` is not, so it is text. */
+const PLAIN_JSON = /^(true|false|null|-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?)$/;
+
 /** Written as JSON when it starts like JSON; anything else is text (references included). */
 function readValue(written: string): { value?: Json; error?: string } {
   const trimmed = written.trim();
   if (trimmed === "") {
     return {};
   }
-  if (/^[[{"]/.test(trimmed) || /^(-?\d|true$|false$|null$)/.test(trimmed)) {
+  if (/^[[{"]/.test(trimmed) || PLAIN_JSON.test(trimmed)) {
     try {
       const value = JSON.parse(trimmed) as Json;
       return wouldRound(trimmed) ? { error: TOO_LARGE } : { value };
@@ -613,11 +640,12 @@ function readValue(written: string): { value?: Json; error?: string } {
   return { value: written };
 }
 
+/** What `readValue` reads as this value: text that would be read as something else gets quotes. */
 function showValue(value: Json | undefined): string {
   if (value === undefined || value === null) {
     return "";
   }
-  return typeof value === "string" ? value : JSON.stringify(value);
+  return typeof value === "string" && readValue(value).value === value ? value : JSON.stringify(value);
 }
 
 function ValueSetting({ value, onChange, label, hint }: ControlProps) {

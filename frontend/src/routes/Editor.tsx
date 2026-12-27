@@ -50,7 +50,7 @@ import type {
   StudioEvent,
   Template,
 } from "../lib/types";
-import { useAgentForms } from "../lib/useAgentForms";
+import { newForm, useAgentForms } from "../lib/useAgentForms";
 import { useDraft } from "../lib/useDraft";
 import { type ProjectState, useProject } from "../lib/useProject";
 import { useRun } from "../lib/useRun";
@@ -116,8 +116,11 @@ export function Editor() {
   const [switching, setSwitching] = useState<string | null>(null);
   /** What the last change on the canvas did, for everyone (a live region). */
   const [said, setSaid] = useState("");
-  /** A join pulled on the canvas and refused: shown, since the pointer gave no other sign. */
-  const [refused, setRefused] = useState<{ title: string; fix: string } | null>(null);
+  /**
+   * Something that was asked for and refused: a join pulled on the canvas, since the pointer gave
+   * no other sign, or a new workflow while this one is `unsaved`.
+   */
+  const [refused, setRefused] = useState<{ title: string; fix: string; unsaved?: true } | null>(null);
   const bench = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const form = useRef<HTMLFormElement>(null);
@@ -141,12 +144,19 @@ export function Editor() {
     onSaved: project.saved,
   });
   // Unsaved work keeps its workflow open, whatever happens to the file.
-  const name = draft.dirty ? open : pick(state, asked);
+  const name = draft.dirty ? open : pick(state, asked, open);
   if (state && name !== open) {
     setOpen(name);
   }
   const [unfinished, report] = useUnfinished();
   const unsaved = draft.dirty || unfinished > 0;
+  // What was only in the way of something else is saved, or dropped: so is the notice about it.
+  if (!unsaved && switching !== null) {
+    setSwitching(null);
+  }
+  if (!unsaved && refused?.unsaved) {
+    setRefused(null);
+  }
   const flow = draft.flow && withProject(draft.flow, state?.project.diagnostics ?? []);
   const schemas = useSchemas();
   const trials = useTrials();
@@ -306,6 +316,7 @@ export function Editor() {
       setRefused({
         title: "This workflow has changes that are not saved.",
         fix: "Save them before starting another workflow.",
+        unsaved: true,
       });
     } else {
       setCreating(true);
@@ -399,12 +410,18 @@ export function Editor() {
     return { ...Object.fromEntries(now), [id]: snapped };
   };
 
+  /** A new step can get the name of a removed one, but not the agent form kept for that. */
+  const renew = (path: string) => {
+    forms.change(newForm(name ?? undefined, path), () => undefined);
+  };
+
   const addFrom = (dropped: Dropped, at?: Point) => {
     const made = spec && make(dropped, spec);
     if (!spec || !made) {
       return;
     }
     const { id, node } = made;
+    renew(id);
     draft.edit((current) => addStep(current, id, node), placeNew(spec, id, node, at));
     selectStep(id);
     setSaid(`Added ${titleOf(id, node, agents)}. Choose the steps it runs after.`);
@@ -427,6 +444,7 @@ export function Editor() {
       parent === null ? placeNew(spec, id, node) : undefined,
     );
     const path = pathOf(parent, id);
+    renew(path);
     selectStep(path);
     setSaid(
       after !== null && from
@@ -511,6 +529,7 @@ export function Editor() {
         tryConnect: connectSteps,
         remove,
         add: addAfter,
+        renew,
         stock,
         promote: (id) => {
           const node = stepAt(spec, id);
@@ -904,12 +923,13 @@ function useSchemas(): Schemas | null {
   return schemas;
 }
 
-/** The workflow asked for if it exists, otherwise the first one. */
-function pick(state: ProjectState | null, asked: string | null): string | null {
+/** The workflow asked for if it exists, otherwise the one that is open, otherwise the first one. */
+function pick(state: ProjectState | null, asked: string | null, open: string | null): string | null {
   if (!state) {
     return asked;
   }
-  return (state.flows.find((f) => f.name === asked) ?? state.flows[0])?.name ?? null;
+  const named = (name: string | null) => state.flows.find((f) => f.name === name);
+  return (named(asked) ?? named(open) ?? state.flows[0])?.name ?? null;
 }
 
 interface EditNoticesProps {

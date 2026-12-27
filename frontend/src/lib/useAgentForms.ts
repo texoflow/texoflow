@@ -27,9 +27,12 @@ export interface AgentForms {
   unsaved: ReadonlySet<string>;
 }
 
-/** The place of a new agent's form; `from` is the step whose one-off agent it starts with. */
-export function newForm(from?: string): string {
-  return `new:${from ?? ""}`; // no agent id has a colon
+/**
+ * The place of a new agent's form. One that starts with the one-off agent of a step belongs to
+ * that step, and names it with its workflow: other workflows have steps of the same name.
+ */
+export function newForm(flow?: string, step?: string): string {
+  return step === undefined ? "new:" : `new:${flow ?? ""}:${step}`; // no agent id has a colon
 }
 
 export function useAgentForms(): AgentForms {

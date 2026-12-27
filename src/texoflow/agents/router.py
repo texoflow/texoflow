@@ -107,9 +107,9 @@ async def _ask_model(
             model=model.model, messages=tuple(messages), output_schema=object_schema(fields)
         )
         response = await ctx.call_model(model, request, budget, node)
-        checked = check_reply(response.text, fields)
+        checked = check_reply(response, fields)
         if checked.ok:
-            return Choice(checked.value["agent"], "model", str(checked.value.get("reason", "")))
+            return Choice(checked.value["agent"], "model", str(checked.value.get("reason") or ""))
         if attempt == 0:
             messages.append(Message(role="assistant", content=response.text))
             messages.append(repair_message(checked.problems))

@@ -9,6 +9,8 @@ import pytest
 
 from tests.runtime.conftest import FlowFactory
 from texoflow.errors import PermissionDenied
+from texoflow.runtime.checkpoints import SqliteStore
+from texoflow.security import redact
 from texoflow.security.permissions import host_allowed
 from texoflow.security.secrets import Secrets
 
@@ -53,6 +55,37 @@ def test_get_with_query_returns_status_headers_and_body(make_flow: FlowFactory) 
     assert str(seen[0].url) == "https://93.184.216.34/items?page=2"
     assert seen[0].headers["host"] == "api.example.com"
     assert seen[0].extensions["sni_hostname"] == "api.example.com"
+
+
+@pytest.mark.parametrize(
+    ("url", "query", "sent"),
+    [
+        ("/find?api-version=2", "{q: x}", "/find?api-version=2&q=x"),
+        ("/find?api-version=2", "{}", "/find?api-version=2"),
+        ("/find?api-version=2&q=old", "{q: new}", "/find?api-version=2&q=new"),
+        (
+            "/find?api-version=2",
+            "{tag: [a, b], all: true}",
+            "/find?api-version=2&tag=a&tag=b&all=true",
+        ),
+        ("/find", "{q: x}", "/find?q=x"),
+    ],
+)
+def test_query_is_added_to_the_one_in_the_url(
+    make_flow: FlowFactory, url: str, query: str, sent: str
+) -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.raw_path.decode())
+        return httpx.Response(200, json={})
+
+    flow = make_flow(
+        _flow(_node(url=f"https://api.example.com{url}", query=query)),
+        http_transport=httpx.MockTransport(handler),
+    )
+    flow.run().raise_for_status()
+    assert seen == [sent]
 
 
 def test_post_sends_a_json_body(make_flow: FlowFactory) -> None:
@@ -158,6 +191,15 @@ def test_text_responses_and_invalid_json(make_flow: FlowFactory) -> None:
     assert "did not return valid JSON" in (as_json.run().error or "")
 
 
+def test_json_may_start_with_a_byte_order_mark(make_flow: FlowFactory) -> None:
+    body = b'\xef\xbb\xbf{"ok": true}'  # as some Windows servers send it
+    flow = make_flow(
+        _flow(_node(url="https://api.example.com/x")),
+        http_transport=httpx.MockTransport(lambda r: httpx.Response(200, content=body)),
+    )
+    assert flow.run().raise_for_status().nodes["call"].output["body"] == {"ok": True}
+
+
 def test_auth_secret_is_sent_but_never_stored(make_flow: FlowFactory) -> None:
     headers: list[str] = []
 
@@ -175,6 +217,22 @@ def test_auth_secret_is_sent_but_never_stored(make_flow: FlowFactory) -> None:
     assert SECRET_VALUE not in json.dumps([n.__dict__ for n in result.nodes.values()])
     database = (flow.project.root / ".texo" / "runs.sqlite").read_bytes()
     assert SECRET_VALUE.encode() not in database
+
+
+def test_an_input_with_a_key_is_masked_once_the_key_is_known(make_flow: FlowFactory) -> None:
+    """The run is saved when it starts; the key is looked up only when a step sends it."""
+    redact.forget_all()
+    flow = make_flow(
+        "inputs: {pasted: {type: string}}\n"
+        + _flow(_node(url="https://api.example.com/x", auth="{secret: hooks}")),
+        http_transport=httpx.MockTransport(lambda r: httpx.Response(204)),
+        secrets={"hooks": SECRET_VALUE},
+    )
+    result = flow.run(pasted=f"my key: {SECRET_VALUE}")
+    assert result.status == "completed"
+    saved = SqliteStore(flow.project.root / ".texo" / "runs.sqlite").get(result.run_id)
+    assert saved is not None
+    assert saved.inputs == {"pasted": "my key: [secret:hooks]"}
 
 
 def test_auth_header_scheme(make_flow: FlowFactory) -> None:

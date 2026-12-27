@@ -68,3 +68,19 @@ def test_broken_agent_is_reported(texo: Texo, workdir: Path) -> None:
     result = texo("lint")
     assert result.exit_code == 1
     assert "x.agent.yaml" in result.stdout
+
+
+def test_a_mistake_counts_once(texo: Texo, workdir: Path) -> None:
+    # Every workflow meets the mistake in the agents that all of them share.
+    texo("init", "--bare")
+    text = "version: 1\nid: x\nname: X\ndescription: X.\ntask: X.\nmodel: fast\ncolour: teal\n"
+    (workdir / "agents" / "x.agent.yaml").write_text(text, encoding="utf-8")
+    for name in ("a", "b"):
+        (workdir / "workflows" / f"{name}.flow.yaml").write_text(
+            f"version: 1\nname: {name}\nnodes: {{s: {{type: transform, template: hi}}}}\n",
+            encoding="utf-8",
+        )
+    result = texo("lint")
+    assert result.exit_code == 1
+    assert result.stdout.count("Unknown field 'colour'") == 1
+    assert "failed  2 workflows, 1 error, 0 warnings" in result.stdout

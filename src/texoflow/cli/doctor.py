@@ -111,11 +111,11 @@ def _decode(data: bytes) -> str | None:
     return data.decode("utf-8", errors="replace")
 
 
-def scan(root: Path) -> Scan:
-    """Look for leaked keys in the text files under ``root``."""
+def scan(folder: Path, root: Path | None = None) -> Scan:
+    """Look for leaked keys in the text files under ``folder``; they are named from ``root`` on."""
     found = Scan()
-    for path in _files(root, found):
-        relative = path.relative_to(root).as_posix()
+    for path in _files(folder, found):
+        relative = path.relative_to(root or folder).as_posix()
         if _is_env_file(path.name):
             found.env_files.append(relative)
             continue
@@ -149,6 +149,12 @@ def doctor(path: Path | None) -> int:
         raise TexoError(
             f"There is no folder {start.as_posix()}.", "Check the path.", code="no_folder"
         )
+    if not start.is_dir():
+        raise TexoError(
+            f"{start.as_posix()} is a file, not a folder.",
+            "Give the folder that it is in.",
+            code="no_folder",
+        )
     project: Project | None = None
     try:
         project = Project.find(start)
@@ -170,7 +176,9 @@ def doctor(path: Path | None) -> int:
         broken = _check_flows(project, flow_files(project), secrets)
         problems += _check_keys(project, secrets) + broken
         _check_gitignore(project.root)
-    found = scan(root)
+    # A folder that was named is what gets read; without one it is the whole project.
+    folder = start if path is not None else root
+    found = scan(folder, root)
     leaks = found.leaks
     for env in found.env_files:
         out.status(
@@ -199,7 +207,7 @@ def doctor(path: Path | None) -> int:
             "be in git history), then store a new one with: texo secrets set <name>"
         )
     else:
-        where = escape(root.name or root.as_posix())
+        where = escape(folder.name or folder.as_posix())
         whole = not (found.skipped or found.cut_short)
         said = f"no API keys found in {where}" if whole else "no API keys in the files it read"
         out.status("ok" if whole else "note", "ok" if whole else "warning", said)

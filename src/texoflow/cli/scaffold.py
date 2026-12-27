@@ -128,8 +128,10 @@ def add_template(root: Path, name: str, written: Written | None = None) -> Writt
     """Copy a template's flow, agents, prompts and test files; existing files are kept."""
     written = written or Written()
     info = template(name)
-    source = _root().joinpath(info.name)
-    for relative, item in _files(source):
+    files = _files(_root().joinpath(info.name))
+    for relative, _ in files:
+        _need_folder((root / relative).parent)
+    for relative, item in files:
         target = root / relative
         if target.exists() or target.is_symlink():  # never write through a link
             written.kept.append(relative)
@@ -156,10 +158,10 @@ def _add_tools(root: Path, info: Template, written: Written) -> None:
         names = ", ".join(info.tools)
         written.kept.append(f"{CONFIG_NAME} (add the tools {names} yourself)")
         return
-    text = config.read_text(encoding="utf-8")
     try:
+        text = config.read_text(encoding="utf-8-sig")
         present = tomllib.loads(text).get("tools", {})
-    except (ValueError, RecursionError):
+    except (OSError, ValueError, RecursionError):
         written.kept.append(f"{CONFIG_NAME} (could not be read; add the tools yourself)")
         return
     missing = {n: f for n, f in info.tools.items() if n not in present}
@@ -167,10 +169,28 @@ def _add_tools(root: Path, info: Template, written: Written) -> None:
         return
     joiner = "" if text.endswith("\n") else "\n"
     blocks = "\n".join(f'[tools.{n}]\nfunction = "{f}"\n' for n, f in missing.items())
-    note = f"# Added by the {info.title} template.\n"
+    added = f"{joiner}\n# Added by the {info.title} template.\n{blocks}"
+    try:
+        tomllib.loads(text + added)
+    except ValueError:  # written another way, like tools = {}, it takes no more tables
+        written.kept.append(f"{CONFIG_NAME} (add the tools {', '.join(missing)} yourself)")
+        return
     with config.open("a", encoding="utf-8", newline="") as file:
-        file.write(f"{joiner}\n{note}{blocks}")
+        file.write(added)
     written.created.append(f"{CONFIG_NAME} (added {', '.join(missing)})")
+
+
+def _need_folder(folder: Path) -> None:
+    """Refuse, before anything is written, where a file is in the way of a folder."""
+    for path in (folder, *folder.parents):
+        if path.is_dir():
+            return
+        if path.exists():
+            raise TexoError(
+                f"{path.as_posix()} is a file, and a folder is needed there.",
+                "Rename the file, or choose another folder.",
+                code="not_a_folder",
+            )
 
 
 def _stay_inside(root: Path, target: Path) -> None:
@@ -189,6 +209,8 @@ def init_project(root: Path, template_name: str | None = DEFAULT_TEMPLATE) -> Wr
     """
     if template_name is not None:
         template(template_name)  # fail before writing anything
+    for folder in FOLDERS:
+        _need_folder(root / folder)
     root.mkdir(parents=True, exist_ok=True)
     written = Written()
     config = root / CONFIG_NAME

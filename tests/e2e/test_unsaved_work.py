@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from playwright.sync_api import APIResponse, Locator, Page, Route, expect
 
 from tests.e2e.conftest import Open, step
@@ -297,6 +298,52 @@ def test_text_that_means_nothing_yet_is_an_error(open_studio: Open, studio_root:
     page.keyboard.press("Control+s")
     expect(save_button(page)).to_have_text("Saved")
     assert "Something" in flow_file(studio_root).read_text("utf-8")
+
+
+PLAIN = """version: 1
+name: plain
+nodes:
+  title:
+    type: llm
+    model: fast
+    prompt: Choose the best one.
+    input: %s
+"""
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        ("3 ideas for a title", "3 ideas for a title"),
+        ("[draft] A title", '"[draft] A title"'),
+        ("42", '"42"'),
+        ("true", '"true"'),
+        ("0123", "0123"),
+        ("1234567890123456789", '"1234567890123456789"'),
+        (" 7 ", '" 7 "'),
+        ("", '""'),
+    ],
+)
+def test_text_that_looks_like_json_stays_text(
+    open_studio: Open, studio_root: Path, value: str, shown: str
+) -> None:
+    path = studio_root / "workflows" / "plain.flow.yaml"
+    path.write_text(PLAIN % json.dumps(value), "utf-8")
+    page = open_studio(studio_root, path="/?flow=plain")
+    step(page, "Title").click()
+    field = inspector(page).get_by_label("Input", exact=True)
+    expect(field).to_have_value(shown)
+    # Looking at a step is no mistake, and its other settings can be changed and saved.
+    expect(page.locator(".topbar-checks")).to_have_text("Checks passed")
+    inspector(page).get_by_label("Prompt", exact=True).fill("Choose the shortest one.")
+    # Typing leaves it text too.
+    field.press("Control+End")
+    field.press_sequentially(" ")
+    field.press("Backspace")
+    page.keyboard.press("Control+s")
+    expect(save_button(page)).to_have_text("Saved")
+    saved = load_flow(path).model.nodes["title"]
+    assert (saved.prompt, saved.input) == ("Choose the shortest one.", value)
 
 
 def test_a_number_a_browser_would_round_is_refused(open_studio: Open, studio_root: Path) -> None:

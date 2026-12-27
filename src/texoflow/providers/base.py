@@ -78,6 +78,15 @@ class ChatResponse:
     """Set by adapters that know the price; otherwise the runtime prices it from models.toml."""
     stop_reason: str = "stop"
 
+    @property
+    def cut_off(self) -> bool:
+        """The answer ends early: it reached the length limit of the model or of its context."""
+        return self.stop_reason in _CUT_OFF
+
+
+_CUT_OFF = frozenset({"length", "max_tokens", "model_context_window_exceeded"})
+"""What OpenAI and the servers that speak its API, Anthropic and Gemini call it."""
+
 
 @runtime_checkable
 class Provider(Protocol):
@@ -101,3 +110,14 @@ class ProviderError(RunError):
         self, message: str, fix: str = "", *, retryable: bool = False, code: str = "provider"
     ) -> None:
         super().__init__(message, fix, code=code, retryable=retryable)
+
+
+def cut_off_call(tool: str) -> ProviderError:
+    """The error for a tool call with half its arguments: running it could do real harm."""
+    return ProviderError(
+        f"The model's call of '{tool}' was cut off at its length limit, so it was not run.",
+        "Have it write less in one call, for example one part at a time, or use a model that "
+        "allows longer answers.",
+        retryable=True,
+        code="cut_off",
+    )

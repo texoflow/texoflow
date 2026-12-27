@@ -42,6 +42,14 @@ def test_run_pauses_then_resumes_with_approval(texo: Texo, triage: Path) -> None
     assert "reply: Hi Priya" in second.stdout
 
 
+def test_the_printed_id_can_be_used(texo: Texo, triage: Path) -> None:
+    first = texo("run", "support_triage", "-i", f"ticket={TICKET}", "--replay", REC)
+    match = re.search(r"\brun ([0-9a-f]+) ", first.stdout)
+    assert match, first.stdout
+    again = texo("run", "support_triage", "--resume", match[1], "--reject", "--replay", REC)
+    assert f"--resume {match[1]} --approve --seal" in again.stdout, again.stderr
+
+
 def test_run_by_path_with_json_output(texo: Texo, triage: Path) -> None:
     first = texo(
         "run",
@@ -212,6 +220,31 @@ def test_parse_inputs_types() -> None:
     assert values == {"text": "10", "n": 10, "tags": ["a"], "extra": "x=y"}
 
 
+def test_parse_inputs_types_that_are_not_written_down() -> None:
+    fields = {
+        "level": FieldSpec(enum=[1, 2, 3]),
+        "size": FieldSpec(enum=["1", "2"]),
+        "sure": FieldSpec(enum=[True]),
+        "tags": FieldSpec(items=FieldSpec(type="string")),
+        "who": FieldSpec(properties={"name": FieldSpec(type="string")}),
+        "free": FieldSpec(),
+        "note": FieldSpec(default="hello"),
+    }
+    pairs = ["level=2", "size=2", "sure=true", 'tags=["a"]', 'who={"name": "Ada"}', "free=2"]
+    values = parse_inputs([*pairs, "note=3 more"], fields)
+    assert values == {
+        "level": 2,
+        "size": "2",
+        "sure": True,
+        "tags": ["a"],
+        "who": {"name": "Ada"},
+        "free": "2",
+        "note": "3 more",
+    }
+    with pytest.raises(TexoError, match="Input 'level' has type integer, but 'two'"):
+        parse_inputs(["level=two"], fields)
+
+
 @pytest.mark.parametrize(
     ("pair", "message"),
     [("noequals", "is not name=value"), ("n=ten", "Input 'n' has type integer")],
@@ -226,3 +259,20 @@ def test_bad_input_file(tmp_path: Path) -> None:
     file.write_text("[1, 2]", encoding="utf-8")
     with pytest.raises(TexoError, match="does not hold a JSON object"):
         parse_inputs([], {}, file)
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16"])
+def test_input_files_from_powershell(tmp_path: Path, encoding: str) -> None:
+    # Windows PowerShell 5.1 writes UTF-16 for `>`, and marks UTF-8 at the start of the file.
+    file = tmp_path / "in.json"
+    file.write_text('{"ticket": "Größe 漢"}', encoding=encoding)
+    assert parse_inputs([], {}, file) == {"ticket": "Größe 漢"}
+
+
+@pytest.mark.parametrize("data", [b"\xff\xff\xff", b"{", b"[" * 100_000])
+def test_an_input_file_that_is_no_json(tmp_path: Path, data: bytes) -> None:
+    file = tmp_path / "in.json"
+    file.write_bytes(data)
+    with pytest.raises(TexoError, match="Could not read inputs from") as found:
+        parse_inputs([], {}, file)
+    assert "one JSON object" in found.value.diagnostic.fix

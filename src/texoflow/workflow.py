@@ -216,7 +216,8 @@ def _check_inputs(spec: FlowSpec, values: Mapping[str, Any]) -> dict[str, Any]:
                 "Pass a value of the declared type.",
                 code="bad_input",
             )
-    checked: dict[str, Any] = with_defaults(given, object_of(dict(spec.inputs)))
+    filled = with_defaults(given, object_of(dict(spec.inputs)))
+    checked: dict[str, Any] = ensure_json(filled, "The run inputs with their defaults")
     return checked
 
 
@@ -511,7 +512,8 @@ class Workflow:
         ctx.emit("run_started", resumed=bool(done))
         timeout = self.spec.limits.timeout_s
         try:
-            async with runtime.providers.session(), asyncio.timeout(timeout):
+            async with runtime.providers.session(), asyncio.timeout(timeout) as clock:
+                ctx.clock.start(clock)
                 outcome = await self._executor.graph(
                     ctx, self.plan, scope, budget, record=record, done=prior
                 )

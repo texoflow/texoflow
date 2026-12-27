@@ -216,6 +216,8 @@ nodes:
 
 - **`retry`** is for failures that may pass, such as a busy server.
 - **`fallback_model`** is used when the first model keeps failing.
+- An answer that ends at the model's length limit is an error when it is a tool call or has an
+  `output_schema`. A plain text goes on as far as it came, and a warning says which step it was.
 - Each finished step is saved in `.texo/runs.sqlite`. After a failure, `texo run` prints the command that
   goes on after the last one, so no finished step is paid for twice.
 - A run cannot be resumed after its workflow, agents, prompts or tools changed. Start a new one.
@@ -259,4 +261,4 @@ texo test
 ```
 
 A recording holds the model's answers in full, so read it before you commit it. When a prompt changes,
-record again: a test never quietly uses an old answer.
+record again: a test never quietly uses an old answer. A case in which no model is asked needs no recording.

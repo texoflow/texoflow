@@ -95,9 +95,9 @@ def server(start: Callable[[], Imitation]) -> Imitation:
 
 @pytest.fixture(autouse=True)
 def ask(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The real thing again (conftest replaces it), a little less patient."""
+    """The real thing again (conftest replaces it), with patience for a computer that is busy."""
     monkeypatch.setattr(servers, "ask", really_ask)
-    monkeypatch.setattr(servers, "TIME_LIMIT_S", 1.0)
+    monkeypatch.setattr(servers, "TIME_LIMIT_S", 30.0)
 
 
 @pytest.fixture

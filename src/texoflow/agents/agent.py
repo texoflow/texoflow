@@ -34,7 +34,7 @@ from texoflow.runtime.context import (
     Tools,
     in_event_loop,
 )
-from texoflow.runtime.schema import problems, with_defaults
+from texoflow.runtime.schema import input_with_defaults, problems, with_defaults
 from texoflow.runtime.values import ensure_json
 from texoflow.security.permissions import Grant
 from texoflow.security.redact import redact_value, written_key
@@ -292,7 +292,8 @@ def _checked_input(
             f"Pass the fields it declares: {', '.join(fields)}.",
             code="bad_input",
         )
-    checked: dict[str, Any] = with_defaults(plain, expected)
+    filled = input_with_defaults(plain, fields, f"agent '{name}'")
+    checked: dict[str, Any] = with_defaults(filled, expected)
     return checked
 
 

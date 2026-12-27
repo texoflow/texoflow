@@ -321,6 +321,12 @@ def _sandbox() -> Callable[[], Any]:
             tree.set_environment(self)
             return self.from_string(tree)
 
+        def getattr(self, obj: Any, attribute: str) -> Any:
+            # A field called "items" is that field. Jinja would find Python's dict.items first.
+            if isinstance(obj, dict) and attribute in obj:
+                return obj[attribute]
+            return super().getattr(obj, attribute)
+
         def call_binop(self, context: Any, operator: str, left: Any, right: Any) -> Any:
             self.meter.binop(operator, left, right)
             return super().call_binop(context, operator, left, right)

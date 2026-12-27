@@ -238,6 +238,50 @@ def test_enum_literal_on_the_left(project: Project) -> None:
     only(check(project, spec), "enum_value")
 
 
+@pytest.mark.parametrize(
+    "when",
+    [
+        "'bill' in $classify.category",
+        "'x' not in $classify.category",
+        "$classify.category in 'billing or bug'",
+    ],
+)
+def test_a_part_of_an_enum_value_may_be_looked_for(project: Project, when: str) -> None:
+    classify = llm(output_schema={"category": {"enum": ["billing", "bug"]}})
+    branch = {"type": "branch", "cases": [{"when": when, "goto": "b"}]}
+    spec = flow({"classify": classify, "br": branch, "b": llm()}, [["classify", "br"], ["br", "b"]])
+    assert check(project, spec).errors == []
+
+
+def test_until_can_use_the_item_of_a_map_around_the_loop(project: Project) -> None:
+    again = {
+        "type": "loop",
+        "max_rounds": 3,
+        "until": "$t.n >= $item",
+        "nodes": {"t": {"type": "transform", "set": {"n": "$loop.round"}}},
+    }
+    spec = flow(
+        {"m": {"type": "map", "over": "$inputs.xs", "node": again}},
+        inputs={"xs": {"type": "array", "items": {"type": "integer"}}},
+    )
+    assert check(project, spec).errors == []
+    alone = flow({"l": again})
+    assert "item_outside_map" in {d.code for d in check(project, alone).errors}
+
+
+def test_fields_of_an_object_that_declares_none_are_left_to_the_run(project: Project) -> None:
+    inputs = {"o": {"type": "object"}, "closed": {"type": "object", "properties": {}}}
+    ask = {"type": "http", "url": "https://api.example.com/x"}
+    given = {"a": "$inputs.o.name.first", "b": "$ask.headers.etag"}
+    nodes = {"ask": ask, "t": {"type": "transform", "set": given}}
+    allowed = {"network": ["api.example.com"]}
+    spec = flow(nodes, [["ask", "t"]], inputs=inputs, permissions=allowed)
+    assert check(project, spec).errors == []
+    given["c"] = "$inputs.closed.name"
+    spec = flow(nodes, [["ask", "t"]], inputs=inputs, permissions=allowed)
+    only(check(project, spec), "unknown_field")
+
+
 # ---------------------------------------------------------------- models
 
 
@@ -427,6 +471,24 @@ def test_tool_input_schema(tmp_path: Path) -> None:
     assert d.message == "Node 't' passes integer as 'host', but tool 'ping' expects string."
 
 
+def test_a_tool_step_without_input_lacks_what_the_tool_needs(tmp_path: Path) -> None:
+    proj = _agent_project(tmp_path, {})
+    d = only(
+        check(proj, flow({"t": {"type": "tool", "tool": "ping"}}, permissions={})), "missing_input"
+    )
+    assert d.message == "Node 't' does not pass 'host', which tool 'ping' requires."
+
+
+def test_a_default_that_a_step_would_use_must_fit(tmp_path: Path) -> None:
+    schema = "input_schema:\n  depth: {type: integer, default: deep}\n"
+    proj = _agent_project(tmp_path, {"asker": schema})
+    step = {"type": "agent", "agent": "asker", "input": {}}
+    d = only(check(proj, flow({"a": step}, permissions={})), "bad_default")
+    assert "the default agent 'asker' has for it does not match its type integer" in d.message
+    step["input"] = {"depth": 3}
+    assert check(proj, flow({"a": step}, permissions={})).errors == []
+
+
 def test_broken_agent_file_is_reported(tmp_path: Path) -> None:
     proj = _agent_project(tmp_path, {})
     (tmp_path / "agents" / "bad.agent.yaml").write_text("version: 1\n", encoding="utf-8")
@@ -590,6 +652,14 @@ def test_input_default_must_match_type(project: Project) -> None:
     spec = flow({"a": llm()}, inputs={"n": {"type": "integer", "default": "three"}})
     d = only(check(project, spec), "bad_default")
     assert d.message == "Input 'n' default does not match its type integer."
+
+
+@pytest.mark.parametrize("default", [float("nan"), float("inf"), [1, float("-inf")]])
+def test_input_default_must_be_a_number_that_can_be_saved(project: Project, default: Any) -> None:
+    kind = "array" if isinstance(default, list) else "number"
+    spec = flow({"a": llm()}, inputs={"n": {"type": kind, "default": default}})
+    d = only(check(project, spec), "bad_default")
+    assert d.message.startswith("Input 'n' default is not plain JSON data")
 
 
 # --------------------------------------------------- locations in files

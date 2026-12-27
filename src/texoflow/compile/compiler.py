@@ -22,10 +22,11 @@ from ruamel.yaml.comments import CommentedMap
 
 from texoflow.compile.expr import Expr, parse_expr
 from texoflow.compile.plan import Plan, PlanNode
-from texoflow.errors import CompileError, Diagnostic, ExprError, Severity, SpecError
+from texoflow.errors import CompileError, Diagnostic, ExprError, RunError, Severity, SpecError
 from texoflow.project import ModelRef, Project
 from texoflow.providers._openai_models import TOOL_MODELS, is_openai, tools_refused
 from texoflow.runtime.schema import problems
+from texoflow.runtime.values import ensure_json
 from texoflow.security.hidden import hidden_in
 from texoflow.security.permissions import always_blocked, is_provider_key
 from texoflow.security.redact import strings_in, written_key
@@ -499,8 +500,12 @@ class _Compiler:
         for item in ast.walk(expr.tree):
             if not isinstance(item, ast.Compare) or len(item.ops) != 1:
                 continue
-            sides = [item.left, item.comparators[0]]
-            for ref_side, lit_side in (sides, sides[::-1]):
+            left, right = item.left, item.comparators[0]
+            pairs = [(left, right), (right, left)]
+            if isinstance(item.ops[0], ast.In | ast.NotIn):
+                # Only a list holds whole values: "bill" in $a.kind looks for a part of the text.
+                pairs = [(left, right)] if isinstance(right, ast.List | ast.Tuple) else []
+            for ref_side, lit_side in pairs:
                 spec = types.get(_ref_key(ref_side))
                 if spec is None or spec.enum is None:
                     continue
@@ -821,6 +826,15 @@ class _Compiler:
                         (*scope.loc, name, "input"),
                         name,
                     )
+                elif spec.default is not None and problems(spec.default, spec):
+                    self.report(
+                        "bad_default",
+                        f"Node '{name}' does not pass '{key}', and the default {label} has for it "
+                        f"does not match its type {spec.kind}.",
+                        "Change that default or its type, or pass a value.",
+                        (*scope.loc, name, "input"),
+                        name,
+                    )
                 continue
             produced = self.value_type(given[key], name, scope, f"node '{name}' input")
             if not compatible(produced, spec):
@@ -866,8 +880,9 @@ class _Compiler:
                 name,
             )
             return
-        if tool.input_schema is not None and isinstance(spec.input, Mapping):
-            self._check_inputs(tool.input_schema, spec.input, name, scope, f"tool '{spec.tool}'")
+        given = {} if spec.input is None else spec.input
+        if tool.input_schema is not None and isinstance(given, Mapping):
+            self._check_inputs(tool.input_schema, given, name, scope, f"tool '{spec.tool}'")
         pn.output_type = object_of(tool.output_schema) if tool.output_schema else None
 
     def http_node(self, name: str, spec: HttpNode, scope: _Scope, pn: PlanNode) -> None:
@@ -1116,6 +1131,7 @@ class _Compiler:
                 types=inner.types,
                 outer_types=inner.outer_types,
                 outer_all=inner.outer_all,
+                item=inner.item,
                 loop_input=inner.loop_input,
                 loop_types=inner.loop_types,
             )
@@ -1212,7 +1228,9 @@ class _Compiler:
             flow.model_dump(exclude={"nodes"}), "workflow's settings", ("description",)
         )
         for name, field_spec in flow.inputs.items():
-            if field_spec.default is not None and problems(field_spec.default, field_spec):
+            if field_spec.default is None:
+                continue
+            if problems(field_spec.default, field_spec):
                 self.report(
                     "bad_default",
                     f"Input '{name}' default does not match its type {field_spec.kind}.",
@@ -1220,6 +1238,12 @@ class _Compiler:
                     ("inputs", name),
                     None,
                 )
+                continue
+            try:
+                ensure_json(field_spec.default, f"Input '{name}' default")
+            except RunError as error:  # .nan or .inf: a run with it could not be saved
+                fix = "Use plain values. A number may not be .nan or .inf."
+                self.report("bad_default", error.message, fix, ("inputs", name), None)
         return CompileResult(plan, self.diagnostics)
 
     def outputs(self, scope: _Scope, plan: Plan) -> dict[str, Any]:

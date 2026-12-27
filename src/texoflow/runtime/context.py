@@ -20,9 +20,10 @@ from collections.abc import (
     Awaitable,
     Callable,
     Iterable,
+    Iterator,
     Mapping,
 )
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field, replace
 from functools import cache, partial
 from pathlib import Path
@@ -41,12 +42,19 @@ from texoflow.project import (
     opt_in_fix,
 )
 from texoflow.providers._sdk import DEFAULT_URLS
-from texoflow.providers.base import ChatRequest, ChatResponse, Provider, ProviderError, Usage
+from texoflow.providers.base import (
+    ChatRequest,
+    ChatResponse,
+    Provider,
+    ProviderError,
+    Usage,
+    cut_off_call,
+)
 from texoflow.providers.fake import FakeProvider, Recorder, Replayer
 from texoflow.providers.pricing import FREE, Price, is_local, price_for
 from texoflow.runtime.budget import Budget
 from texoflow.runtime.checkpoints import MemoryStore, RunStore
-from texoflow.runtime.schema import problems
+from texoflow.runtime.schema import input_with_defaults, problems
 from texoflow.runtime.templates import render as render  # noqa: PLC0414 - others import it here
 from texoflow.runtime.values import copy_json, ensure_json, whole_text
 from texoflow.security.net import Resolver
@@ -233,9 +241,7 @@ class Providers:
 
         Zero for the providers that cost nothing: fakes, replays and servers on this computer.
         """
-        while isinstance(provider, Recorder):
-            provider = provider.provider
-        if isinstance(provider, FakeProvider | Replayer):
+        if isinstance(_answering(provider), FakeProvider | Replayer):
             return 0.0
         unset = LONGEST_OUTPUT_TOKENS if longest else EXPECTED_OUTPUT_TOKENS
         return self._price(ref).cost(_expected_usage(request, answer, unset))
@@ -266,7 +272,7 @@ class Providers:
 
     def get(self, ref: ModelRef) -> Provider:
         if ref.provider in self.named:
-            return self.named[ref.provider]
+            return self._recorded(self.named[ref.provider])
         if self.default is not None:
             return self._recorded(self.default)
         session = self._session()
@@ -395,6 +401,13 @@ def _warn_no_usage(provider: str, model: str) -> None:
         provider,
         model,
     )
+
+
+def _answering(provider: Provider) -> Provider:
+    """Who answers in the end: the provider behind the recorders around it."""
+    while isinstance(provider, Recorder):
+        provider = provider.provider
+    return provider
 
 
 async def _close(provider: Provider) -> None:
@@ -631,6 +644,67 @@ class Runtime:
         return frozenset(self._texts)
 
 
+class RunClock:
+    """The workflow's ``timeout_s``. It measures the work, not how long a person takes to answer.
+
+    It stands still while all steps that run wait for a person. As soon as another one works it
+    goes on, with the time that was left, so a question never gives a slow step more time.
+    """
+
+    def __init__(self) -> None:
+        self._limit: asyncio.Timeout | None = None
+        self._left: float | None = None
+        """What was left when the clock was stopped; None while it goes."""
+        self._running: frozenset[str] = frozenset()
+        self._asking: set[str] = set()
+
+    def start(self, limit: asyncio.Timeout) -> None:
+        self._limit = limit
+
+    def steps(self, running: Iterable[str]) -> None:
+        """Which steps of the workflow itself run now (a loop or a map counts as one step)."""
+        self._running = frozenset(running)
+        self._set()
+
+    @contextmanager
+    def person(self, step: str) -> Iterator[None]:
+        """``step`` waits for a person, and leaves the other steps time to work."""
+        self._asking.add(step)
+        self._set()
+        try:
+            yield
+        finally:
+            self._asking.discard(step)
+            self._set()
+
+    @contextmanager
+    def standstill(self) -> Iterator[None]:
+        """An ordinary function asks a person: no step goes on until it returns."""
+        loop = asyncio.get_running_loop()
+        since = loop.time()
+        try:
+            yield
+        finally:
+            limit = self._limit
+            when = None if limit is None or limit.expired() else limit.when()
+            if limit is not None and when is not None:
+                limit.reschedule(when + loop.time() - since)
+
+    def _set(self) -> None:
+        limit = self._limit
+        if limit is None or limit.expired():
+            return
+        now = asyncio.get_running_loop().time()
+        when = limit.when()
+        if self._running and self._running <= self._asking:
+            if when is not None:
+                self._left = when - now
+                limit.reschedule(None)
+        elif self._left is not None:
+            limit.reschedule(now + self._left)
+            self._left = None
+
+
 @dataclass
 class RunContext:
     """One run in progress."""
@@ -644,6 +718,7 @@ class RunContext:
     approve: ApproveCallback | None = None
     decisions: dict[str, Decision] = field(default_factory=dict)
     """Approvals given when resuming, by node id."""
+    clock: RunClock = field(default_factory=RunClock)
     on_spend: Callable[[], None] | None = None
     """Called after every paid call (saves the run's spend, so a crash cannot reset it)."""
     threads_started: set[str] = field(default_factory=set)
@@ -722,6 +797,8 @@ class RunContext:
             self._call_ended = asyncio.Event()
             if self.on_spend is not None:
                 self.on_spend()
+        if response.cut_off:
+            _check_cut_off(request, response, node)
         return _plain_response(response)
 
     def _cost(
@@ -733,6 +810,8 @@ class RunContext:
         node: str | None,
     ) -> float:
         """What an answered call cost; an estimate if the answer does not say."""
+        if isinstance(_answering(provider), Replayer):
+            return 0.0  # paid when it was recorded
         providers = self.runtime.providers
         # Some gateways send null, no usage at all (which arrives here as zero tokens), or numbers
         # that cannot be right. A wrong count must not make a call free.
@@ -779,7 +858,10 @@ class RunContext:
         tool node). A tool with a ``texo`` parameter receives a ``ToolContext`` bound to it.
         """
         config = self.runtime.tools.config(name)
+        if arguments is None and config.input_schema:
+            arguments = {}  # no input: is that all right for the fields it declares?
         _check_tool_input(name, config, arguments, node)
+        arguments = input_with_defaults(arguments, config.input_schema, f"tool '{name}'")
         function = self.runtime.tools.function(name)
         extra: dict[str, Any] = {}
         if _wants_context(function):
@@ -829,6 +911,30 @@ class RunContext:
         return ensure_json(result, f"Tool '{name}' result")
 
 
+def _check_cut_off(request: ChatRequest, response: ChatResponse, node: str | None) -> None:
+    """What to do with an answer that ends at the model's length limit.
+
+    Half a tool call is not run. Half a text is still of use, so the run goes on with it. Half an
+    answer in JSON does not fit its schema, which ``check_reply`` finds.
+    """
+    if response.tool_calls:
+        raise cut_off_call(whole_text(response.tool_calls[-1].name))
+    if not response.text.strip():
+        raise ProviderError(
+            f"{request.model} reached its length limit before it wrote anything.",
+            "Give it less to read or to think about, or use a model that allows longer answers.",
+            code="cut_off",
+        )
+    if request.output_schema is None:
+        log.warning(
+            "texoflow: the answer of %s%s was cut off at the model's length limit; the run goes on "
+            "with the part there is. Ask for less at a time, or use a model that allows longer "
+            "answers.",
+            request.model,
+            f" in step '{node}'" if node else "",
+        )
+
+
 def _plain_response(response: ChatResponse) -> ChatResponse:
     """A model's answer as text and values that can be saved, shown and sent on."""
     calls = tuple(
@@ -843,11 +949,12 @@ def _plain_response(response: ChatResponse) -> ChatResponse:
 
 
 def template_variables(value: Any) -> dict[str, Any]:
-    """Names a template can use: the fields of a mapping input, plus ``input`` itself."""
+    """Names a template can use: the fields of a mapping input, plus ``input`` for all of it
+    (unless one of the fields has that name)."""
     variables: dict[str, Any] = {}
     if isinstance(value, Mapping):
         variables.update({str(k): v for k, v in value.items()})
-    variables["input"] = value
+    variables.setdefault("input", value)
     return variables
 
 

@@ -136,6 +136,61 @@ def test_async_approve_callback_with_a_note(make_flow: FlowFactory) -> None:
     assert result.nodes["check"].output["note"] == "too rude"
 
 
+@pytest.mark.parametrize(("note", "read"), [(None, None), ("", None), ("too rude", "too rude")])
+def test_a_note_can_be_read_whether_or_not_there_is_one(
+    make_flow: FlowFactory, note: str | None, read: str | None
+) -> None:
+    flow = make_flow(
+        APPROVAL.replace("ok: $check.approved", "ok: $check.approved, note: $check.note")
+    )
+    waiting = flow.run(draft="Hi").run_id
+    done = flow.resume(waiting, approved=True, note=note).raise_for_status()
+    assert done.nodes["send"].output["note"] == read
+    at_once = flow.run(draft="Hi", approve=lambda _: Decision(approved=True, note=note))
+    assert at_once.raise_for_status().nodes["send"].output["note"] == read
+
+
+def test_an_answer_without_a_note_passes_none_on(make_flow: FlowFactory) -> None:
+    """A function that takes only the two others would fail on a third argument."""
+    seen: list[Any] = []
+
+    def web_search(approved: bool, value: str) -> dict[str, Any]:
+        seen.append((approved, value))
+        return {"results": []}
+
+    flow = make_flow(
+        """
+        nodes:
+          ask: {type: human_approval, input: Hello}
+          use: {type: tool, tool: web_search, input: $ask}
+          say: {type: branch, cases: [{when: $ask.note == null, goto: end}], default: end}
+          end: {type: transform, set: {all: $ask}}
+        edges: [[ask, use], [use, say], [say, end]]
+        """,
+        tools={"web_search": web_search},
+    )
+    done = flow.resume(flow.run().run_id, approved=True).raise_for_status()
+    assert seen == [(True, "Hello")]
+    assert done.nodes["end"].output == {"all": {"approved": True, "value": "Hello"}}
+
+
+def test_a_note_can_be_read_in_a_run_that_goes_on_after_a_failure(make_flow: FlowFactory) -> None:
+    """The answer then comes from the saved run."""
+    flow = make_flow(
+        """
+        nodes:
+          ask: {type: human_approval, input: Hello}
+          shaky: {type: llm, model: fast, prompt: Hi}
+          end: {type: transform, set: {note: $ask.note}}
+        edges: [[ask, shaky], [shaky, end]]
+        """,
+        provider=FakeProvider([ProviderError("busy"), "ok"]),
+    )
+    failed = flow.run(approve=lambda _: True)
+    assert failed.status == "failed"
+    assert flow.resume(failed.run_id).raise_for_status().nodes["end"].output == {"note": None}
+
+
 @pytest.mark.parametrize("answer", ["yes", 1, None, [True]])
 def test_only_true_approves(make_flow: FlowFactory, answer: object) -> None:
     flow = make_flow(APPROVAL)

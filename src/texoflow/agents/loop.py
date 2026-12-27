@@ -18,7 +18,7 @@ from texoflow.providers.base import ChatRequest, Message, ToolCall, ToolSpec
 from texoflow.runtime.budget import Budget
 from texoflow.runtime.context import RunContext, as_text
 from texoflow.runtime.replies import check_reply, repair_message, schema_failure
-from texoflow.runtime.schema import object_schema, problems
+from texoflow.runtime.schema import input_with_defaults, object_schema, problems
 from texoflow.security.permissions import Grant
 from texoflow.security.untrusted import with_note, wrap
 from texoflow.spec.agent import AgentBody
@@ -265,12 +265,12 @@ class _Loop:
             if self.agent.output_schema is None:
                 self.result.output = {"text": response.text}
                 return self.result
-            checked = check_reply(response.text, self.agent.output_schema)
+            checked = check_reply(response, self.agent.output_schema)
             if checked.ok:
                 self.result.output = checked.value
                 return self.result
             if repaired:
-                raise schema_failure(self.node, checked.problems, f"Agent '{self.agent.name}'")
+                raise schema_failure(self.node, checked, f"Agent '{self.agent.name}'")
             repaired = True
             messages.append(Message(role="assistant", content=response.text))
             messages.append(repair_message(checked.problems))
@@ -304,6 +304,7 @@ async def run_agent(
 
     Its tools reach only what both the caller's grant and the agent's own permissions allow.
     """
+    value = input_with_defaults(value, agent.input_schema, f"agent '{agent.name}'")
     ref = model or ctx.runtime.providers.resolve(agent.model)
     own_steps = Steps(
         limit=agent.limits.max_steps or DEFAULT_MAX_STEPS, agent=agent.name, parent=steps

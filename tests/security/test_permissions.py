@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import sys
 from pathlib import Path
@@ -126,6 +127,34 @@ def test_file_patterns() -> None:
     assert not path_matches("other/a.md", ["data/**"])
 
 
+@pytest.mark.parametrize("pattern", ["./data", "./data/", ".\\data", "././data", "./data/**"])
+def test_a_pattern_may_start_at_the_project_folder(pattern: str) -> None:
+    grant = Grant.of(perms(files={"read": [pattern]}))
+    assert grant.allows_file("data/sub/a.md", "read")
+    assert not grant.allows_file("database/a.md", "read")
+    assert not grant.allows_file("a.md", "read")
+    assert not grant.allows_file("data/a.md", "write")
+
+
+def test_wildcards_after_the_project_folder_mean_the_same() -> None:
+    assert path_matches("a.md", ["./*.md"])
+    assert not path_matches("data/a.md", ["./*.md"])
+
+
+@pytest.mark.parametrize("pattern", [".", "./"])
+def test_the_project_folder_itself_is_all_that_is_ever_allowed(
+    make_flow: FlowFactory, builtins: Path, pattern: str
+) -> None:
+    """The same as ``**``: run history and keys stay closed."""
+    result = read_folder(make_flow, "data", f"['{pattern}']")
+    assert "hello notes" in str(result.raise_for_status().nodes["call"].output)
+    (builtins / ".texo" / "mine.md").write_text("earlier runs", encoding="utf-8")
+    closed = tool_flow("read_file", "{path: .texo/mine.md}", f"  files: {{read: ['{pattern}']}}")
+    blocked = make_flow(closed).run()
+    assert blocked.status == "failed"
+    assert "is never available to flows" in (blocked.error or "")
+
+
 def test_write_permission_implies_read() -> None:
     grant = Grant.of(perms(files={"write": ["out"]}))
     assert grant.allows_file("out/a.md", "read")
@@ -189,6 +218,27 @@ def test_fetch_url_is_blocked_for_other_hosts(make_flow: FlowFactory, builtins: 
     kinds = [e.kind for e in events if e.node == "call"]
     assert "permission_denied" in kinds
     assert kinds.index("permission_denied") < kinds.index("node_failed")
+
+
+def test_a_tools_request_keeps_the_query_in_its_address(
+    make_flow: FlowFactory, builtins: Path
+) -> None:
+    async def read_url(url: str, texo: ToolContext) -> Any:
+        return await texo.fetch(url, params={"q": "x"})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = b'\xef\xbb\xbf{"asked": "' + request.url.raw_path + b'"}'  # with a byte order mark
+        return httpx.Response(200, content=body, headers={"Content-Type": "application/json"})
+
+    flow = make_flow(
+        tool_flow(
+            "read_url", "{url: 'https://docs.example.com/a?v=2'}", "  network: [docs.example.com]"
+        ),
+        tools={"read_url": read_url},
+        http_transport=httpx.MockTransport(handler),
+    )
+    output = flow.run().raise_for_status().nodes["call"].output
+    assert output["json"] == {"asked": "/a?v=2&q=x"}
 
 
 def test_read_file_inside_the_grant(make_flow: FlowFactory, builtins: Path) -> None:
@@ -287,6 +337,21 @@ def test_write_file_needs_write_permission(make_flow: FlowFactory, builtins: Pat
     ).run()
     allowed.raise_for_status()
     assert (builtins / "data" / "out.md").read_text(encoding="utf-8") == "hi"
+
+
+def test_write_file_keeps_windows_line_ends_as_they_are(
+    make_flow: FlowFactory, builtins: Path
+) -> None:
+    text = "one\r\ntwo\n\r\nthree"
+    flow = make_flow(
+        tool_flow(
+            "write_file",
+            f"{{path: data/out.md, text: {json.dumps(text)}}}",
+            "  files: {write: [data]}",
+        )
+    )
+    flow.run().raise_for_status()
+    assert (builtins / "data" / "out.md").read_bytes() == text.encode()
 
 
 def test_unlabelled_tool_may_not_read_files(make_flow: FlowFactory, builtins: Path) -> None:

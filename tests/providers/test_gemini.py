@@ -9,7 +9,7 @@ import httpx2
 import pytest
 
 from tests.providers.conftest import Server
-from texoflow.providers.base import ChatRequest, Message, ProviderError, ToolSpec
+from texoflow.providers.base import ChatRequest, Message, ProviderError, ToolSpec, Usage
 from texoflow.providers.gemini import GeminiProvider
 
 KEY = "AIzaTest-0123456789abcdefghijklmnopqrstu"
@@ -181,6 +181,40 @@ async def test_a_lost_connection_is_retryable(server: Server, error: type[Except
     with pytest.raises(ProviderError, match="could not be reached") as caught:
         await provider(server).complete(ask())
     assert caught.value.retryable
+
+
+@pytest.mark.parametrize(
+    ("blocked", "why"),
+    [
+        ({"candidates": [{"finishReason": "SAFETY"}]}, "SAFETY"),
+        ({"candidates": [{"finishReason": "RECITATION", "content": {}}]}, "RECITATION"),
+        ({"promptFeedback": {"blockReason": "PROHIBITED_CONTENT"}}, "PROHIBITED_CONTENT"),
+    ],
+)
+async def test_a_blocked_answer_is_an_error(
+    server: Server, blocked: dict[str, Any], why: str
+) -> None:
+    server.answer({**blocked, "usageMetadata": {"promptTokenCount": 9}})
+    with pytest.raises(ProviderError, match=why) as caught:
+        await provider(server).complete(ask())
+    assert "different model" in caught.value.fix
+    assert not caught.value.retryable
+    assert caught.value.usage == Usage(9, 0)  # it was paid for
+
+
+async def test_a_broken_function_call_may_be_tried_again(server: Server) -> None:
+    server.answer(answer(finish="MALFORMED_FUNCTION_CALL"))
+    with pytest.raises(ProviderError, match="MALFORMED_FUNCTION_CALL") as caught:
+        await provider(server).complete(ask())
+    assert caught.value.retryable
+
+
+@pytest.mark.parametrize("finish", ["STOP", "MAX_TOKENS", "FINISH_REASON_UNSPECIFIED"])
+async def test_an_empty_answer_that_was_not_blocked(server: Server, finish: str) -> None:
+    server.answer(answer(finish=finish))
+    response = await provider(server).complete(ask())
+    assert response.text == ""
+    assert response.cut_off is (finish == "MAX_TOKENS")
 
 
 async def test_empty_answer(server: Server) -> None:

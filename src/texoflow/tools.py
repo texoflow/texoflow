@@ -125,7 +125,7 @@ class ToolContext:
         result: dict[str, Any] = {"status": got.status, "headers": got.headers, "text": text}
         if "json" in got.headers.get("content-type", ""):
             with contextlib.suppress(ValueError, RecursionError):
-                result["json"] = json.loads(text)
+                result["json"] = json.loads(text.removeprefix("\ufeff"))
         plain = ensure_json(result, f"The response to tool '{self.tool}'", outside=True)
         masked: dict[str, Any] = redact_value(plain)  # a server may send back the key it got
         return masked
@@ -266,7 +266,8 @@ class ToolContext:
                 node=self.node,
             )
         real.parent.mkdir(parents=True, exist_ok=True)
-        real.write_text(text, encoding="utf-8")
+        # Line ends of Windows in the text stay as they are: written again, \r\n becomes \r\r\n.
+        real.write_text(text, encoding="utf-8", newline="" if "\r" in text else None)
 
     def _prompt_files(self) -> set[str]:
         """Prompt and instructions files of the project: writing one would steer a later call,

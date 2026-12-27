@@ -112,9 +112,16 @@ def _glob_matches(pattern: str, path: str) -> bool:
 
 
 def path_matches(relative: str, patterns: tuple[str, ...] | list[str]) -> bool:
-    """Whether a project-relative POSIX path matches any pattern (a folder grants its contents)."""
+    """Whether a project-relative POSIX path matches any pattern (a folder grants its contents).
+
+    ``./data`` is ``data``, and ``.`` is the project folder: the same as ``**``.
+    """
     for pattern in patterns:
         clean = pattern.strip("/")
+        while clean.startswith("./"):
+            clean = clean[2:].strip("/")
+        if clean == ".":
+            clean = "**"
         if not any(c in clean for c in "*?"):
             if relative == clean or relative.startswith(clean + "/"):
                 return True

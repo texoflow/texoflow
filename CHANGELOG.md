@@ -9,39 +9,82 @@ will say so here.
 
 ## [0.1.1] - 2026-12-28
 
-Repairs only.
+Repairs only. Workflow files need no change. If one has `.` in its file permissions, look at it: `.` allowed
+nothing before, and now allows the whole project folder.
 
-### Fixed
+### Fixed in workflows
 
-- Studio: a step you had moved could jump back for a moment right after saving. The saved file was right.
 - A value such as `-_` or `0x_` in a file is reported as a mistake. It ended the program with a crash before. The
   message for a date that does not exist, such as `2026-13-01`, now names the line.
-- Studio: unticking the last tool of an agent step left the step with all of its agent's tools. It now has none,
+- `{{ order.items }}` in a prompt or template is the field `items`. It was Python's own method of that name, and
+  the model got text like `<built-in method items ...>`; the same with `values`, `keys`, `copy`, `get`, `pop`
+  and `update`. An input field called `input` can be read too.
+- An answer that was cut off at the model's length limit no longer passes for a whole one. Half a tool call is
+  not run; before, a tool could write an empty file. Cut-off JSON gives an error that says so. A cut-off text
+  goes on as before, with a warning.
+- An answer that Gemini or OpenAI's content filter held back is an error. The step ended with an empty text and
+  counted as done.
+- `query:` on an `http` step is added to a query that the `url` already has. It took its place before, so
+  `?api-version=2` was not sent; the same for `params=` in a tool's `texo.fetch`.
+- JSON that starts with a byte order mark, as some Windows servers send it, is read. So are tool arguments that
+  a model server sends as an object and not as text.
+- On Windows, `write_file` and `texo.write_text` doubled the blank lines of a text that already had Windows line
+  ends.
+- The time a person takes to answer an approval in the terminal, or in an `approve=` function, no longer counts
+  for the workflow's `timeout_s`. A run could fail right after a "yes" that took longer than the limit.
+- A `default:` in the `input_schema` of a tool, or of an agent in a workflow, is used when the field is left out.
+  Before, the tool failed for a missing argument, and the agent never saw it. A default that does not fit its
+  own type is a mistake.
+- A `tool` step without `input:` runs when the tool needs nothing, and `texo lint` names what is missing when it
+  does. Before, it always failed.
+- A workflow with `checkpoints=False` that runs in several threads at once could fail with "dictionary changed
+  size during iteration", and two threads could both continue the same run.
+- `$ask.note` of an approval is empty when the person wrote no note. It ended the run before.
+- A `default:` of `.nan` or `.inf` on an input is reported as a mistake. It ended the program with a crash.
+- Playing back a recording costs nothing. It was charged like a real call and used up the limit for the day. And
+  `record=` also records providers given by name, with `providers={...}`.
+- File permissions may start with `./`, and `.` is the whole project folder, like `**`. They were accepted and then
+  allowed nothing. Keys, run history and code stay closed as before.
+- An input that held a stored key stayed readable in the run history on this computer when the key was first used
+  later in the run. It is masked now, as everywhere else.
+- The run history of a router no longer shows "None" as the reason when the model gave none.
+
+### Fixed in the Studio
+
+- A step you had moved could jump back for a moment right after saving. The saved file was right.
+- Unticking the last tool of an agent step left the step with all of its agent's tools. It now has none,
   as `tools: []` says in the file. A button gives the step its agent's tools again.
-- Studio: "Save to library" could open the half-written agent of another step with the same name, in another
+- "Save to library" could open the half-written agent of another step with the same name, in another
   workflow or already removed, and then put that agent into this step. Each step's form is now its own.
-- Studio: a new workflow file, or a template you had added, could take the place of the open workflow. The open
+- A new workflow file, or a template you had added, could take the place of the open workflow. The open
   one now stays open until you choose another.
-- Studio: a text such as `3 ideas for a title`, `[draft] A title` or `"42"` as the input of a step counted as
+- A text such as `3 ideas for a title`, `[draft] A title` or `"42"` as the input of a step counted as
   broken JSON. Opening the step was enough to block Run and Save. It stays the text it is.
-- Studio: an input without a type that starts with a text, such as `greeting: {default: hello}`, was filled in
+- An input without a type that starts with a text, such as `greeting: {default: hello}`, was filled in
   without its quotes, so Run was refused.
-- Studio: a run that waited for an approval in an older version of the workflow came back at every reload, in
+- A run that waited for an approval in an older version of the workflow came back at every reload, in
   front of newer runs, though no answer could continue it. It now shows only while nothing has run since.
-- Studio: when two files had the same `name:`, a run of the second one could not be approved or continued.
+- When two files had the same `name:`, a run of the second one could not be approved or continued.
+- Notices about unsaved changes go away once the changes are saved, the cost of a trial or a draft is
+  written as an amount such as `$0.0005`, a workflow without inputs or outputs says "None yet", and a step named
+  `node` keeps its name.
+
+### Fixed in the commands
+
+- `texo lint` no longer refuses four things that work: a field of an object that declares none, such as
+  `$ask.headers.etag`; an `enum` that mixes texts, numbers or `null`; a part of an enum's value, as in
+  `"bill" in $sort.kind`; and `$item` in the `until` of a loop inside a `map`.
 - `texo doctor` with a file instead of a folder said "no API keys found" without reading it; it is refused now.
   With a folder of a project it reads that folder. It read the whole project before, up to its limit.
 - `texo run -i level=2` works for an input whose type follows from `enum`, `items` or `properties`; it was
   refused as text before. `--input-file` reads files written by Windows PowerShell.
+- `texo run` prints the whole id of a run. The short one it printed was refused by `--resume`.
 - `texo test` runs cases in which no model is asked without a recording; they could never pass before.
   With the name of a workflow it also finds test files that name the workflow in `flow:`.
 - `texo init` says so when a file is in the way of a folder. A template no longer breaks a `texo.toml` with
   `tools = {}` in it, and adds its tools to one saved by Windows PowerShell.
 - `texo lint` lists and counts a mistake in an agent once, not once for every workflow. `texo agents new con`
   says that Windows keeps this name for a device.
-- Studio: notices about unsaved changes go away once the changes are saved, the cost of a trial or a draft is
-  written as an amount such as `$0.0005`, a workflow without inputs or outputs says "None yet", and a step named
-  `node` keeps its name.
 
 ## [0.1.0] - 2026-12-26
 

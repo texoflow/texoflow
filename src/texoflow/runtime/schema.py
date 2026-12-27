@@ -27,6 +27,9 @@ def json_schema(spec: FieldSpec) -> dict[str, Any]:
         out["description"] = spec.description
     if spec.enum is not None:
         out["enum"] = list(spec.enum)
+        if kind == "any" and spec.type is None and len(spec.enum) > 1:
+            kinds = [FieldSpec(enum=[v]).kind if v is not None else "null" for v in spec.enum]
+            out["type"] = list(dict.fromkeys(kinds))
     if spec.items is not None:
         out["items"] = json_schema(spec.items)
     if spec.properties is not None:
@@ -69,7 +72,10 @@ def _check(value: Any, spec: FieldSpec, path: str, found: list[str]) -> None:
     if kind != "any" and not _TYPE_CHECKS[kind](value):
         found.append(f"{path} should be {kind}, got {_describe(value)}")
         return
-    if spec.enum is not None and value not in spec.enum:
+    # In Python True == 1, which an enum with both kinds of value would let through.
+    if spec.enum is not None and not any(
+        value == v and isinstance(value, bool) is isinstance(v, bool) for v in spec.enum
+    ):
         options = ", ".join(json.dumps(v) for v in spec.enum)
         shown = json.dumps(redact_value(value))[:60]  # redact first: a cut hides a key
         found.append(f"{path} should be one of {options}, got {shown}")
@@ -104,11 +110,11 @@ def _describe(value: Any) -> str:
     return "an object"
 
 
-def with_defaults(value: Any, spec: FieldSpec) -> Any:
+def with_defaults(value: Any, spec: FieldSpec, *, nulls: bool = True) -> Any:
     """A checked value with every declared field in it, at any depth.
 
     A field that was left out gets its default. An optional one without a default gets null, so a
-    later step can always read it.
+    later step can always read it; without ``nulls`` it stays out.
     """
     if value is None and not spec.required:
         value = copy_json(spec.default)
@@ -116,15 +122,37 @@ def with_defaults(value: Any, spec: FieldSpec) -> Any:
         filled = {k: v for k, v in value.items() if k not in spec.properties}
         for name, field_spec in spec.properties.items():
             if name in value:
-                filled[name] = with_defaults(value[name], field_spec)
-            elif field_spec.default is not None or not field_spec.required:
-                filled[name] = with_defaults(copy_json(field_spec.default), field_spec)
+                filled[name] = with_defaults(value[name], field_spec, nulls=nulls)
+            elif field_spec.default is not None or (nulls and not field_spec.required):
+                filled[name] = with_defaults(copy_json(field_spec.default), field_spec, nulls=nulls)
         return filled
     if isinstance(value, list) and spec.items is not None:
-        return [with_defaults(item, spec.items) for item in value]
+        return [with_defaults(item, spec.items, nulls=nulls) for item in value]
     if spec.kind == "integer" and isinstance(value, float):
         return int(value)  # 3.0 is a whole number in JSON
     return value
+
+
+def input_with_defaults(value: Any, fields: Mapping[str, FieldSpec] | None, whose: str) -> Any:
+    """What a tool or an agent is given, with the defaults of its ``input_schema``.
+
+    A default comes from the project's own files, but has to fit like any other value. An input
+    that does not fit is returned as it is: finding that is up to the caller.
+    """
+    if not fields or not isinstance(value, Mapping):
+        return value
+    spec = object_of(dict(fields))
+    if problems(value, spec):
+        return value
+    filled = with_defaults(value, spec, nulls=False)
+    found = problems(filled, spec)
+    if found:
+        raise RunError(
+            f"A default in the input_schema of {whose} does not fit: {'; '.join(found[:3])}.",
+            "Change the default, or the type of that field.",
+            code="bad_default",
+        )
+    return filled
 
 
 def parse_json_reply(text: str) -> Any:

@@ -209,7 +209,7 @@ Output: `{text}` with `template`, the named values with `set`.
 
 Pause until a person approves (CLI, Studio or callback). Never auto-approved.
 
-Output: `{approved, value}`, and `note` if the person wrote one.
+Output: `{approved, value}`, and `note` if the person wrote one. Without one, `$step.note` is empty.
 
 | Field | Type | Default | What it is |
 | --- | --- | --- | --- |
@@ -286,7 +286,7 @@ A smaller number is always stricter, and the strictest limit that applies wins.
 | --- | --- | --- | --- |
 | `max_steps` | whole number, 1 to 200 |  | Model calls. An agent has 8 unless it says otherwise. |
 | `max_cost_usd` | number, 0 or more |  | Spending in US dollars. |
-| `timeout_s` | number, above 0 to 86,400 |  | Seconds. |
+| `timeout_s` | number, above 0 to 86,400 |  | Seconds. The time a person takes to answer an approval does not count. |
 | `max_delegations` | whole number, 0 to 50 |  | Hand-offs from one agent to another. |
 
 ## Permissions

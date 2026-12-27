@@ -54,6 +54,59 @@ def test_transform_template_is_sandboxed(make_flow: FlowFactory) -> None:
     assert flow.run(items=["a", "b"]).outputs == {"text": "2 items: a, b"}
 
 
+@pytest.mark.parametrize("name", ["items", "values", "keys", "copy", "get", "pop", "update"])
+def test_a_template_reads_a_field_before_pythons_method(make_flow: FlowFactory, name: str) -> None:
+    fake = FakeProvider(["ok"])
+    flow = make_flow(
+        f"""
+        nodes:
+          order: {{type: transform, set: {{order: {{{name}: [a, b]}}}}}}
+          each:
+            type: transform
+            input: $order
+            template: "{{% for x in order.{name} %}}<{{{{ x }}}}>{{% endfor %}}"
+          ask: {{type: llm, model: fast, input: $order, prompt: "Sum up: {{{{ order.{name} }}}}"}}
+        edges: [[order, each], [order, ask]]
+        """,
+        provider=fake,
+    )
+    result = flow.run().raise_for_status()
+    assert result.nodes["each"].output == {"text": "<a><b>"}
+    assert fake.calls[0].messages[-1].content == "Sum up: ['a', 'b']"
+
+
+def test_a_template_can_still_go_through_an_objects_fields(make_flow: FlowFactory) -> None:
+    flow = make_flow(
+        """
+        nodes:
+          order: {type: transform, set: {order: {id: 7, open: true}}}
+          list:
+            type: transform
+            input: $order
+            template: "{% for name, value in order.items() %}{{ name }}={{ value }} {% endfor %}"
+        edges: [[order, list]]
+        """
+    )
+    assert flow.run().raise_for_status().nodes["list"].output == {"text": "id=7 open=True "}
+
+
+def test_a_template_reads_a_field_called_input(make_flow: FlowFactory) -> None:
+    flow = make_flow(
+        """
+        nodes:
+          own: {type: transform, input: {input: hello, name: x}, template: "{{ input }} {{ name }}"}
+          all: {type: transform, input: {name: x}, template: "{{ input.name }}"}
+          text: {type: transform, input: hello, template: "{{ input }}"}
+        """
+    )
+    nodes = flow.run().raise_for_status().nodes
+    assert [nodes[n].output for n in ("own", "all", "text")] == [
+        {"text": "hello x"},
+        {"text": "x"},
+        {"text": "hello"},
+    ]
+
+
 def test_template_cannot_reach_python_internals(make_flow: FlowFactory) -> None:
     flow = make_flow(
         """

@@ -83,9 +83,11 @@ async def run_approval(call: NodeCall) -> Any:
             run_id=ctx.run_id, node=call.id, message=_message(spec, call.id), value=value
         )
         try:
-            answer = ctx.approve(request)
+            with ctx.clock.standstill():
+                answer = ctx.approve(request)
             if inspect.isawaitable(answer):
-                answer = await answer
+                with ctx.clock.person(call.id):
+                    answer = await answer
         except Exception as exc:
             raise RunError(
                 f"The approve callback failed: {type(exc).__name__}: {redact(str(exc))[:300]}",

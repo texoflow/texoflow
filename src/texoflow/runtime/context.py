@@ -58,6 +58,7 @@ from texoflow.runtime.schema import input_with_defaults, problems
 from texoflow.runtime.templates import render as render  # noqa: PLC0414 - others import it here
 from texoflow.runtime.values import copy_json, ensure_json, whole_text
 from texoflow.security.net import Resolver
+from texoflow.security.own_code import run_from_text
 from texoflow.security.permissions import Grant, always_blocked
 from texoflow.security.redact import OWN_KEYS, key_kind, log, redact, redact_value
 from texoflow.security.secrets import (
@@ -525,6 +526,7 @@ class Tools:
     def _import(self, name: str, config: ToolConfig) -> Any:
         """Import a tool's module, package by package, checking each one before its code runs."""
         root = str(self.project.root)
+        run_from_text(self.project.root)
         if root not in sys.path:
             # Appended, not prepended: a project file can never shadow the standard library.
             sys.path.append(root)

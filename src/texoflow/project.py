@@ -22,6 +22,7 @@ from pydantic import Field, ValidationError, field_validator, model_validator
 
 from texoflow.errors import Diagnostic, SpecError
 from texoflow.providers.pricing import is_local
+from texoflow.security.own_code import own_module_file
 from texoflow.spec.agent import AgentSpec
 from texoflow.spec.common import Identifier, SpecModel, check_secret_name
 from texoflow.spec.explain import explain
@@ -430,18 +431,8 @@ class Project:
         return resolved if resolved.is_relative_to(self.root.resolve()) else None
 
     def module_file(self, module: str) -> Path | None:
-        """The project file behind a dotted module name, or None if the project has none.
-
-        Only the exact place counts: a virtual environment inside the project holds installed
-        packages, not project files.
-        """
-        root = self.root.resolve()
-        *folders, name = module.split(".")
-        folder = root.joinpath(*folders)
-        for path in (folder / name / "__init__.py", folder / f"{name}.py"):
-            if path.is_file() and path.resolve().is_relative_to(root):
-                return path
-        return None
+        """The project file behind a dotted module name, or None if the project has none."""
+        return own_module_file(self.root.resolve(), module)
 
     def needs_opt_in(self, tool: ToolConfig, *, loading: bool = False) -> bool:
         """Whether a tool's module is installed somewhere, not in the project, and not allowed.

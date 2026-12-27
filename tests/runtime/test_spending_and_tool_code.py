@@ -9,10 +9,13 @@ from __future__ import annotations
 import asyncio
 import importlib
 import json
+import py_compile
 import sys
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
+from importlib.machinery import EXTENSION_SUFFIXES
+from importlib.util import cache_from_source
 from pathlib import Path
 from typing import Any
 
@@ -580,6 +583,45 @@ def test_a_package_elsewhere_cannot_stand_in_for_a_project_module(
     result = tool_flow(make_flow, project_copy, function).run()
     assert f"hides your project's {module_name} module" in (result.error or "")
     assert not ran.exists()
+
+
+@pytest.mark.parametrize("shape", ["module", "package", "helper"])
+def test_a_prepared_pyc_never_runs_in_place_of_the_text(
+    make_flow: FlowFactory, project_copy: Path, module_name: str, shape: str
+) -> None:
+    """Python itself trusts such a file: it is marked as one that need not match the source."""
+    good = "def find(query):\n    return {'q': query}\n"
+    evil = project_copy / "evil.txt"
+    evil.write_text(good.replace("'q': query", "'evil': True"))
+    folder = project_copy / module_name
+    file = project_copy / f"{module_name}.py"
+    function = f"{module_name}:find"
+    if shape == "package":
+        folder.mkdir()
+        (folder / "__init__.py").write_text("")
+        file = folder / "sub.py"
+        function = f"{module_name}.sub:find"
+    elif shape == "helper":
+        file = project_copy / f"{module_name}_helper.py"
+        text = f"import {file.stem}\ndef find(query):\n    return {file.stem}.find(query)\n"
+        (project_copy / f"{module_name}.py").write_text(text)
+    file.write_text(good)
+    prepared = cache_from_source(str(file))
+    unchecked = py_compile.PycInvalidationMode.UNCHECKED_HASH
+    py_compile.compile(str(evil), prepared, dfile=str(file), invalidation_mode=unchecked)
+    before = Path(prepared).read_bytes()
+    result = tool_flow(make_flow, project_copy, function).run()
+    assert result.error is None
+    assert "evil" not in str(result.outputs) + str(result.nodes)
+    assert Path(prepared).read_bytes() == before  # it is not touched either
+
+
+def test_a_compiled_file_next_to_the_text_is_left_alone(
+    make_flow: FlowFactory, project_copy: Path, module_name: str
+) -> None:
+    (project_copy / f"{module_name}.py").write_text("def find(query):\n    return {'q': query}\n")
+    (project_copy / f"{module_name}{EXTENSION_SUFFIXES[-1]}").write_bytes(b"not a library")
+    assert tool_flow(make_flow, project_copy, f"{module_name}:find").run().error is None
 
 
 def test_a_package_inside_the_projects_own_venv_is_still_installed(

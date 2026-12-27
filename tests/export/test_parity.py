@@ -120,6 +120,52 @@ def test_branches(kind: str, urgent: bool, ran: str, both: Both, town: Town) -> 
     assert "elif pick ==" in done.text
 
 
+@pytest.mark.parametrize("go", ["a", "b", "neither"])
+def test_reading_a_step_that_a_branch_left_out_through_a_merge(
+    go: str, both: Both, town: Town
+) -> None:
+    path = town.flow(
+        """
+        inputs: {go: {type: string}}
+        outputs:
+          a: {type: any, from: $m.a.text}
+          b: {type: any, from: $m.b.text}
+          whole: {type: any, from: $m}
+          set: {type: any, from: $set}
+          filled: {type: any, from: $filled.text}
+          no_b: {type: any, from: $no_b}
+        nodes:
+          start: {type: branch, cases: [{when: $inputs.go == "neither", goto: end}], default: pick}
+          end: {type: transform, set: {}}
+          pick: {type: branch, cases: [{when: $inputs.go == "a", goto: a}], default: b}
+          a: {type: transform, input: {x: 1}, template: A}
+          b: {type: transform, input: {x: 1}, template: B}
+          m: {type: merge}
+          set: {type: transform, set: {a: $m.a, b: $m.b.text}}
+          filled: {type: transform, input: {b: $m.b.text}, template: "{{ b }}"}
+          is_a: {type: branch, cases: [{when: $m.b.text == null, goto: no_b}], default: other}
+          no_b: {type: transform, set: {k: 1}}
+          other: {type: transform, set: {k: 2}}
+        edges:
+          - [start, end]
+          - [start, pick]
+          - [pick, a]
+          - [pick, b]
+          - [a, m]
+          - [b, m]
+          - [m, set]
+          - [m, filled]
+          - [m, is_a]
+          - [is_a, no_b]
+          - [is_a, other]
+        """
+    )
+    outputs = both(path, go=go).outputs
+    assert outputs["a"] == ("A" if go == "a" else None)
+    assert outputs["b"] == ("B" if go == "b" else None)
+    assert outputs["whole"] == (None if go == "neither" else {go: {"text": go.upper()}})
+
+
 def test_a_branch_behind_a_branch(both: Both, town: Town) -> None:
     path = town.flow(
         """

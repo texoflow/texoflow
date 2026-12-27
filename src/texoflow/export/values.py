@@ -100,6 +100,8 @@ class Step:
     """The variable that holds it, if there is one."""
     only: str | None = None
     """When the variable holds only this field of the result (``text``)."""
+    may_lack: frozenset[str] = frozenset()
+    """Fields that the result only has if a branch led to their step. Without, they are null."""
 
 
 @dataclass
@@ -218,6 +220,9 @@ class Scope:
         if step.variable is not None and step.only in {None, *ref.path[:1]}:
             self.may_be_unset(ref.root)
             rest = ref.path if step.only is None else ref.path[1:]
+            if rest and rest[0] in step.may_lack:
+                found = Value(Code(f"({step.variable} or {{}}).get({quoted(rest[0])})"))
+                return found.at(rest[1:])
             return Value(Code(step.variable)).at(rest)
         condition = self.condition(self.guards[ref.root])
         return Value(Code(f"({step.value.at(ref.path).code} if {condition} else None)"))

@@ -348,6 +348,34 @@ def test_parallel_and_merge(make_flow: FlowFactory) -> None:
     assert outputs["listed"] == [{"text": "seen: legal"}, {"text": "seen: money"}]
 
 
+MERGED = """
+inputs: {go: {type: string}}
+outputs:
+  a: {type: any, from: $m.a.text}
+  b: {type: any, from: $m.b.text}
+  m: {type: any, from: $m}
+nodes:
+  pick: {type: branch, cases: [{when: $inputs.go == "a", goto: a}], default: b}
+  a: {type: transform, input: {x: 1}, template: A}
+  b: {type: transform, input: {x: 1}, template: B}
+  m: {type: merge}
+  ok: {type: human_approval, input: $m}
+  last: {type: transform, set: {b: $m.b.text, a: $m.a}}
+edges: [[pick, a], [pick, b], [a, m], [b, m], [m, ok], [ok, last]]
+"""
+
+
+def test_a_skipped_step_is_null_through_a_merge(make_flow: FlowFactory) -> None:
+    """As it is when it is read directly, also after the run was paused and saved."""
+    flow = make_flow(MERGED)
+    paused = flow.run(go="a")
+    assert paused.pending
+    done = flow.resume(paused.run_id, approved=True)
+    assert done.outputs == {"a": "A", "b": None, "m": {"a": {"text": "A"}}}
+    assert done.nodes["last"].output == {"b": None, "a": {"text": "A"}}
+    assert done.nodes["m"].output == {"a": {"text": "A"}}
+
+
 def test_merge_leaves_out_skipped_branches(make_flow: FlowFactory) -> None:
     flow = make_flow(
         """

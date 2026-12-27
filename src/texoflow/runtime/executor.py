@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -29,7 +29,7 @@ from texoflow.runtime.checkpoints import NodeRecord
 from texoflow.runtime.context import ApprovalRequest, RunContext, tools_in_threads
 from texoflow.runtime.values import Scope, ensure_json
 from texoflow.security.redact import redact, redact_value
-from texoflow.spec.nodes import BranchNode, HumanApprovalNode, ToolNode
+from texoflow.spec.nodes import BranchNode, HumanApprovalNode, MergeNode, ToolNode
 
 Recorder = Callable[[NodeRecord], None]
 TOOL_END_WAIT_S = 30.0
@@ -230,22 +230,29 @@ class Executor:
         return await _Scheduler(self, ctx, plan, scope, budget, record).run(done or {})
 
 
-class _Answer(dict[str, Any]):
-    """What a person answered. ``$ask.note`` reads as null when there is no note, and ``$ask``
-    passes on only what there is."""
+class _Output(dict[str, Any]):
+    """An output in which some fields may be missing: ``$ask.note`` without a note, or ``$merge.b``
+    when a branch left ``b`` out. Read by name they are null; the whole has only what there is."""
+
+    def __init__(self, output: dict[str, Any], may_lack: Iterable[str]) -> None:
+        super().__init__(output)
+        self.may_lack = frozenset(may_lack)
 
     def __contains__(self, key: object) -> bool:
-        return key == "note" or super().__contains__(key)
+        return key in self.may_lack or super().__contains__(key)
 
     def __missing__(self, key: str) -> None:
-        if key != "note":
+        if key not in self.may_lack:
             raise KeyError(key)
 
 
 def _readable(node: PlanNode, output: Any) -> Any:
     """A step's output as the steps after it read it."""
-    if isinstance(node.spec, HumanApprovalNode) and isinstance(output, dict):
-        return _Answer(output)
+    if isinstance(output, dict):
+        if isinstance(node.spec, HumanApprovalNode):
+            return _Output(output, ["note"])
+        if isinstance(node.spec, MergeNode):
+            return _Output(output, node.preds)
     return output
 
 

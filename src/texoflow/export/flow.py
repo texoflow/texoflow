@@ -323,8 +323,13 @@ class FlowWriter:
                     lines.append(lay_out(call(f"{name}.append", whole), indent=deeper))
                 else:
                     lines.append(assignment(f"{name}[{quoted(pred)}]", whole, deeper))
-        spec_type = FieldSpec(type="array") if as_list else object_of(types)
-        scope.steps[node.id] = Step(Value(Code(name), spec_type), name)
+        if as_list:
+            scope.steps[node.id] = Step(Value(Code(name), FieldSpec(type="array")), name)
+            return lines
+        may_lack = frozenset(preds) - set(always)
+        fields = {pred: Value(Code(f"{name}.get({quoted(pred)})")) for pred in may_lack}
+        whole_value = Value(Code(name), object_of(types), fields or None)
+        scope.steps[node.id] = Step(whole_value, name, may_lack=may_lack)
         return lines
 
     def approval(self, node: PlanNode, scope: Scope, indent: str) -> list[str]:

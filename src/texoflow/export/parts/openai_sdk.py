@@ -7,7 +7,7 @@ from typing import Any
 
 from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 
-from texoflow.export.parts.common import StepFailed, answered
+from texoflow.export.parts.common import StepFailed, answered, warn_of_half
 
 
 @dataclass(frozen=True)
@@ -78,6 +78,8 @@ async def answer_to(model: Model, request: dict[str, Any]) -> tuple[Any, bool]:
             raise StepFailed("The answer was held back (by a content filter).")
         if reason == "length":
             raise StepFailed("The model reached its length limit before it wrote anything.")
+    if reason == "content_filter" and (message.content or "").strip():
+        warn_of_half(model.name, "was ended by a content filter")
     return message, reason == "length"
 
 

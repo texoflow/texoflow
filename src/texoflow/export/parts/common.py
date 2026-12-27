@@ -170,10 +170,9 @@ async def answered(request: Awaitable[Any]) -> Any:
         raise StepFailed(f"The model did not answer ({kind}).", again=may_pass(error)) from error
 
 
-def warn_of_half(whose: str) -> None:
+def warn_of_half(whose: str, why: str = "was cut off at its length limit") -> None:
     """Half a text is still of use, so the run goes on with it."""
-    message = f"The answer of {whose} was cut off at its length limit. The run goes on with it."
-    print(f"Warning: {message}", file=sys.stderr)
+    print(f"Warning: The answer of {whose} {why}. The run goes on with it.", file=sys.stderr)
 
 
 # ---------------------------------------------------------------- answers in a fixed form

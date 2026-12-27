@@ -720,6 +720,91 @@ def test_no_note_is_null(both: Both, town: Town) -> None:
     assert both(path, approve=True).outputs["note"] is None
 
 
+def test_what_is_missing_is_null_in_a_template(both: Both, town: Town) -> None:
+    """The note of an approval, and a step that a branch left out, by their names alone."""
+    path = town.flow(
+        """
+        inputs: {n: {type: integer}}
+        outputs:
+          plain: {type: string, from: $plain.text}
+          words: {type: string, from: $words.text}
+          asked: {type: string, from: $asked.text}
+          joined: {type: string, from: $joined.text}
+          said: {type: string, from: $said.text}
+        nodes:
+          ask: {type: human_approval, input: {a: 1}}
+          plain: {type: transform, input: $ask, template: "{{ value.a }} [{{ note }}]"}
+          words:
+            type: transform
+            input: {class: $inputs.n, from: $ask.approved}
+            template: "{{ class }} {{ from }}"
+          asked:
+            type: transform
+            input: $ask
+            template: "{% if note %}{{ note }}{% else %}no note{% endif %} {{ input | json }}"
+          size: {type: branch, cases: [{when: $inputs.n > 5, goto: big}], default: small}
+          big: {type: transform, set: {x: big}}
+          small: {type: transform, set: {x: small}}
+          both: {type: merge}
+          joined:
+            type: transform
+            input: $both
+            template: "{% if big %}{{ big.x }}{% endif %}{% if small %}{{ small.x }}{% endif %}"
+          said: {type: llm, model: fast, input: $both, prompt: "Say {% if big %}yes{% endif %}."}
+        edges:
+          - [ask, plain]
+          - [ask, asked]
+          - [ask, words]
+          - [size, big]
+          - [size, small]
+          - [big, both]
+          - [small, both]
+          - [both, joined]
+          - [both, said]
+        """
+    )
+    done = both(path, approve=True, n=9).outputs
+    assert done["plain"] == "1 [None]"
+    assert done["words"] == "9 True"
+    assert done["asked"] == 'no note {"approved": true, "value": {"a": 1}}'
+    assert done["joined"] == "big"
+    assert both(path, approve=True, n=1).outputs["joined"] == "small"
+
+
+def test_a_step_called_node_outside_a_map(both: Both, town: Town) -> None:
+    """A map calls its own step that too, and that one cannot read itself."""
+    path = town.flow(
+        """
+        inputs: {tags: {type: array, items: {type: string}}}
+        outputs:
+          a: {type: any, from: $plain}
+          b: {type: any, from: $asked}
+          c: {type: any, from: $deep}
+        nodes:
+          node: {type: transform, set: {word: hey}}
+          plain:
+            type: map
+            over: $inputs.tags
+            node: {type: transform, set: {tag: $item, word: $node.word}}
+          asked:
+            type: map
+            over: $inputs.tags
+            node: {type: llm, model: fast, prompt: Go., input: {tag: $item, word: $node.word}}
+          deep:
+            type: map
+            over: $inputs.tags
+            node:
+              type: loop
+              max_rounds: 1
+              nodes: {x: {type: transform, set: {word: $node.word}}}
+        edges: [[node, plain], [node, asked], [node, deep]]
+        """
+    )
+    done = both(path, tags=["x", "y"]).outputs
+    assert done["a"] == [{"tag": "x", "word": "hey"}, {"tag": "y", "word": "hey"}]
+    assert [one["x"] for one in done["c"]] == [{"word": "hey"}] * 2
+
+
 def test_an_output_step_behind_a_branch(both: Both, town: Town) -> None:
     path = town.flow(
         """

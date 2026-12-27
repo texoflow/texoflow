@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, sdk-export] # sdk-export: version 0.2.0, until it is merged
+    branches: [main]
   pull_request:
   schedule:
     - cron: "17 5 * * 1" # Mondays: new advisories show up without a push

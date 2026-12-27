@@ -49,7 +49,11 @@ will say so here.
 - `texo run -i mode=1` gives the number 1 if the input can be one of `[auto, 1]`. It gave the text "1".
 - Part of an answer that a provider's safety filter let through is still used, but with a warning.
 - A model server that sends `null` as the arguments of a tool that takes none no longer ends the step.
-- A run with a step that takes more than 10 minutes no longer looks like one whose program has crashed.
+- A run with a step that takes more than 10 minutes, or that waits that long for an answer in the terminal, no longer
+  looks like one whose program has crashed.
+- `{{ note }}` in a template with `input: $ask` is empty when the person wrote no note, as `$ask.note` is. It was an error.
+  The same goes for a step that a branch left out, in the input from a merge.
+- A step in a `map` can read an outer step that is called `node`.
 - A tool that had started in one step could keep a failed tool in another step from being tried again.
 - Removing or changing a step in the Studio could delete the comment above the next step in the file, and a new last step
   could end up below a comment that belongs to what follows. Comments stay with what they stand above.
@@ -63,7 +67,7 @@ will say so here.
 - A project's own tools always run from their `.py` files, the text that you can read and that Texo Flow checks for
   changes. Python prefers a compiled file next to them, and a project from somebody else could bring one with other code.
 
-## [0.1.1] - 2026-12-28
+## [0.1.1] - 2026-12-27
 
 Repairs only. Workflow files need no change. If one has `.` in its file permissions, look at it: `.` allowed
 nothing before, and now allows the whole project folder.

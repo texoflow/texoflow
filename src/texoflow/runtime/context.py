@@ -15,6 +15,7 @@ import inspect
 import json
 import math
 import sys
+import threading
 from collections.abc import (
     AsyncIterator,
     Awaitable,
@@ -23,7 +24,7 @@ from collections.abc import (
     Iterator,
     Mapping,
 )
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from functools import cache, partial
 from pathlib import Path
@@ -53,7 +54,7 @@ from texoflow.providers.base import (
 from texoflow.providers.fake import FakeProvider, Recorder, Replayer
 from texoflow.providers.pricing import FREE, Price, is_local, price_for
 from texoflow.runtime.budget import Budget
-from texoflow.runtime.checkpoints import MemoryStore, RunStore
+from texoflow.runtime.checkpoints import STALE_AFTER_S, MemoryStore, RunStore
 from texoflow.runtime.schema import input_with_defaults, problems
 from texoflow.runtime.templates import render as render  # noqa: PLC0414 - others import it here
 from texoflow.runtime.values import copy_json, ensure_json, whole_text
@@ -779,6 +780,30 @@ class RunContext:
     _call_ended: asyncio.Event = field(default_factory=asyncio.Event)
     _threads: ThreadPoolExecutor | None = None
 
+    @contextmanager
+    def person_asked(self) -> Iterator[None]:
+        """An ordinary function asks a person, and nothing else goes on until it returns.
+
+        That time does not count for the workflow's timeout. The event loop stands still too, so
+        a thread says that the run is alive: a run that is quiet for long could be continued
+        elsewhere, as if its program had crashed.
+        """
+        answered = threading.Event()
+
+        def say_so() -> None:
+            while self.on_spend is not None and not answered.wait(STALE_AFTER_S / 4):
+                with suppress(Exception):  # the next step to be saved says what is wrong
+                    self.on_spend()
+
+        thread = threading.Thread(target=say_so, name="texoflow-alive", daemon=True)
+        thread.start()
+        try:
+            with self.clock.standstill():
+                yield
+        finally:
+            answered.set()
+            thread.join()  # it must not write any more once the run goes on
+
     async def in_thread(self, call: Callable[[], Any]) -> Any:
         """Run a plain tool function in a thread that belongs to this run.
 
@@ -1014,11 +1039,12 @@ def _plain_response(response: ChatResponse) -> ChatResponse:
     return replace(response, text=whole_text(response.text), tool_calls=calls)
 
 
-def template_variables(value: Any) -> dict[str, Any]:
+def template_variables(value: Any, empty: Iterable[str] = ()) -> dict[str, Any]:
     """Names a template can use: the fields of a mapping input, plus ``input`` for all of it
-    (unless one of the fields has that name)."""
+    (unless one of the fields has that name). Fields in ``empty`` are null if they are missing."""
     variables: dict[str, Any] = {}
     if isinstance(value, Mapping):
+        variables.update(dict.fromkeys(empty))
         variables.update({str(k): v for k, v in value.items()})
     variables.setdefault("input", value)
     return variables
@@ -1031,15 +1057,18 @@ def as_text(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2)
 
 
-def prompt_with_input(prompt: str, value: Any, what: str, *, untrusted: bool = False) -> str:
+def prompt_with_input(
+    prompt: str, value: Any, what: str, *, untrusted: bool = False, empty: Iterable[str] = ()
+) -> str:
     """A prompt with its input: filled in when it uses {{ }}, otherwise appended.
 
-    With ``untrusted``, every piece of the input is wrapped in ``<untrusted>`` tags.
+    With ``untrusted``, every piece of the input is wrapped in ``<untrusted>`` tags. ``empty``
+    names fields that are null in a template if the input lacks them.
     """
     if "{{" in prompt or "{%" in prompt:
         if untrusted:
             value = wrap_strings(value, "input")
-        return render(prompt, template_variables(value), what)
+        return render(prompt, template_variables(value, empty), what)
     if value is None:
         return prompt
     text = wrap(as_text(value), "input") if untrusted else as_text(value)

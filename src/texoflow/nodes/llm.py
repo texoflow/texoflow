@@ -10,7 +10,7 @@ from texoflow.providers.base import ChatRequest, Message
 from texoflow.runtime.context import prompt_with_input
 from texoflow.runtime.replies import structured
 from texoflow.runtime.schema import object_schema
-from texoflow.runtime.values import resolve
+from texoflow.runtime.values import left_empty, resolve
 from texoflow.security.untrusted import with_note
 from texoflow.spec.nodes import LlmNode
 
@@ -30,7 +30,11 @@ async def run_llm(call: NodeCall) -> Any:
     if system:
         messages.append(Message(role="system", content=system))
     prompt = prompt_with_input(
-        runtime.text(spec.prompt), value, f"Node '{call.id}' prompt", untrusted=untrusted
+        runtime.text(spec.prompt),
+        value,
+        f"Node '{call.id}' prompt",
+        untrusted=untrusted,
+        empty=left_empty(spec.input, call.scope),
     )
     messages.append(Message(role="user", content=prompt))
     request = ChatRequest(

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -16,10 +18,12 @@ from texoflow import Agent, workflow
 from texoflow.errors import RunError, SpecError
 from texoflow.project import Project
 from texoflow.providers import ChatResponse, FakeProvider
+from texoflow.runtime import context
 from texoflow.runtime.checkpoints import MemoryStore
-from texoflow.runtime.context import Event
+from texoflow.runtime.context import ApprovalRequest, Decision, Event
 from texoflow.security import redact
 
+ASK = "nodes: {ask: {type: human_approval, input: hi}}\n"
 ONE = "nodes:\n  a: {type: llm, model: fast, prompt: Hello}\n"
 LOCAL = """
 nodes:
@@ -278,3 +282,60 @@ def test_a_long_step_shows_signs_of_life(
 
     assert make_flow(ONE, provider=Paid(slow), store=store).run().ok
     assert len(set(seen)) > 1
+
+
+def test_a_person_who_takes_long_is_no_crash(
+    make_flow: FlowFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ordinary ``approve`` function stops the event loop, but not the signs of life."""
+    monkeypatch.setattr(context, "STALE_AFTER_S", 0.04)
+    seen: list[float] = []
+
+    def slow(request: ApprovalRequest) -> bool:
+        for _ in range(5):
+            time.sleep(0.05)
+            seen.append(flow.runtime.store.recent()[0].updated)
+        return True
+
+    flow = make_flow(ASK)
+    assert flow.run(approve=slow).ok
+    assert len(set(seen)) > 1
+    assert not [t for t in threading.enumerate() if t.name == "texoflow-alive"]
+
+
+def test_the_signs_of_life_end_with_a_failed_question(make_flow: FlowFactory) -> None:
+    def broken(request: ApprovalRequest) -> bool:
+        raise ValueError("no")
+
+    result = make_flow(ASK).run(approve=broken)
+    assert "The approve callback failed" in (result.error or "")
+    assert not [t for t in threading.enumerate() if t.name == "texoflow-alive"]
+
+
+def test_a_note_in_a_template(make_flow: FlowFactory) -> None:
+    flow = make_flow(
+        """
+        outputs: {t: {type: string, from: $t.text}}
+        nodes:
+          ask: {type: human_approval, input: hi}
+          t: {type: transform, input: $ask, template: "{{ note or '-' }}"}
+        edges: [[ask, t]]
+        """
+    )
+    assert flow.run(approve=lambda _: Decision(approved=True, note="fine")).outputs == {"t": "fine"}
+    assert flow.run(approve=lambda _: True).outputs == {"t": "-"}
+    waiting = flow.run().run_id
+    assert flow.resume(waiting, approved=True).outputs == {"t": "-"}
+
+
+def test_a_misspelled_name_in_a_template_is_still_an_error(make_flow: FlowFactory) -> None:
+    flow = make_flow(
+        """
+        outputs: {t: {type: string, from: $t.text}}
+        nodes:
+          ask: {type: human_approval, input: hi}
+          t: {type: transform, input: $ask, template: "{{ noet }}"}
+        edges: [[ask, t]]
+        """
+    )
+    assert "noet" in (flow.run(approve=lambda _: True).error or "")

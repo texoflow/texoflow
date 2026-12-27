@@ -143,6 +143,18 @@ def copy_json(value: Any) -> Any:
     return value
 
 
+def left_empty(value: Any, scope: Scope) -> frozenset[str]:
+    """Fields that the step named by ``value`` could have given, such as the ``note`` of ``$ask``.
+
+    One that is missing reads as null by name, but is not in the copy that ``resolve`` makes.
+    """
+    ref = parse_ref(value) if isinstance(value, str) and not value.startswith("$$") else None
+    if ref is None or ref.path:
+        return frozenset()
+    fields: frozenset[str] = getattr(scope.root(ref.root), "may_lack", frozenset())
+    return fields
+
+
 def resolve(value: Any, scope: Scope) -> Any:
     """Replace every reference inside ``value`` with its run-time value."""
     if isinstance(value, str):

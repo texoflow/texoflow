@@ -1157,7 +1157,7 @@ class _Compiler:
         item: FieldSpec | bool | None = over.items if over is not None and over.items else True
         inner = _Scope(
             loc=(*scope.loc, name),
-            ids=["node"],
+            ids=[],  # the step cannot read itself: $node is a step outside with that name
             item=item,
             outer_types=scope.seen_inside(name),
             outer_all={*scope.outer_all, *scope.ids},

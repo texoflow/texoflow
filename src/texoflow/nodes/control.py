@@ -9,7 +9,7 @@ from texoflow.compile.expr import evaluate_condition
 from texoflow.errors import RunError
 from texoflow.nodes.base import ApprovalPending, NodeCall, Rejected
 from texoflow.runtime.context import ApprovalRequest, Decision, render, template_variables
-from texoflow.runtime.values import ExprScope, resolve
+from texoflow.runtime.values import ExprScope, left_empty, resolve
 from texoflow.security.redact import redact
 from texoflow.spec.nodes import (
     BranchNode,
@@ -67,7 +67,8 @@ async def run_transform(call: NodeCall) -> Any:
     spec = cast(TransformNode, call.pn.spec)
     value = resolve(spec.input, call.scope)
     if spec.template is not None:
-        text = render(spec.template, template_variables(value), f"Transform '{call.id}' template")
+        names = template_variables(value, left_empty(spec.input, call.scope))
+        text = render(spec.template, names, f"Transform '{call.id}' template")
         return {"text": text}
     return resolve(spec.set, call.scope)
 
@@ -83,7 +84,7 @@ async def run_approval(call: NodeCall) -> Any:
             run_id=ctx.run_id, node=call.id, message=_message(spec, call.id), value=value
         )
         try:
-            with ctx.clock.standstill():
+            with ctx.person_asked():
                 answer = ctx.approve(request)
             if inspect.isawaitable(answer):
                 with ctx.clock.person(call.id):

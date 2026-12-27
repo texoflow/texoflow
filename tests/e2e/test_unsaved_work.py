@@ -137,13 +137,25 @@ def test_a_workflow_that_cannot_be_loaded_says_so(open_studio: Open, studio_root
     page = open_studio(studio_root, path="/?flow=support_triage")
     expect(step(page, "Classify")).to_be_visible()
     body = json.dumps({"error": {"message": "It is locked.", "fix": "Wait."}})
-    page.route(
-        "**/api/flows/weekly_brief",
-        lambda route: route.fulfill(status=500, content_type="application/json", body=body),
-    )
-    # The rest answers later than the workflow, and must not wipe its problem.
+    refused: list[str] = []
+
+    def refuse(route: Route) -> None:
+        route.fulfill(status=500, content_type="application/json", body=body)
+        refused.append(route.request.url)
+
+    page.route("**/api/flows/weekly_brief", refuse)
     page.goto(page.url.replace("support_triage", "weekly_brief"))
-    expect(page.locator(".middle").get_by_role("alert")).to_contain_text("It is locked.")
+    problem = page.locator(".middle").get_by_role("alert")
+    expect(problem).to_contain_text("It is locked.")
+    # The page loads everything once more when it is connected. The rest answers later than the
+    # workflow, and must not wipe its problem.
+    for _ in range(100):
+        if len(refused) > 1:
+            break
+        page.wait_for_timeout(50)
+    assert len(refused) == 2
+    page.wait_for_timeout(300)
+    expect(problem).to_contain_text("It is locked.")
     page.unroute("**/api/flows/weekly_brief")
     page.get_by_role("button", name="Try again").click()
     expect(step(page, "Approve")).to_be_visible()

@@ -7,6 +7,7 @@ behind a branch stand in an ``if``. A loop becomes a small function with a ``for
 
 from __future__ import annotations
 
+import keyword
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -27,6 +28,7 @@ from texoflow.export.code import (
     docstring,
     flat,
     lay_out,
+    listing,
     literal,
     mapping,
     one_line,
@@ -494,7 +496,14 @@ class FlowWriter:
         if simple is None:
             whole = value.expression
             function = "render_untrusted" if untrusted else "render"
-            return call(function, self.material.text(template, wish), whole)
+            known = value.type.properties if value.type is not None else None
+            empty = sorted(set(value.fields or {}) - set(known or {}))  # null if they are missing
+            return call(
+                function,
+                self.material.text(template, wish),
+                whole,
+                *([listing(Text(name) for name in empty)] if empty else []),
+            )
         text, places = simple
         if not places:
             return self.material.text(text, wish)
@@ -541,7 +550,11 @@ class FlowWriter:
                 if found.type is None or found.type.kind != "string":
                     return None
                 code = flat(call("wrap", found.expression, Text("input")))
-            name = code if code.isidentifier() else part.replace(".", "_")
+            name = part.replace(".", "_")
+            if code.isidentifier() and not keyword.iskeyword(code):
+                name = code
+            elif keyword.iskeyword(name):  # a field may be called "class"
+                name += "_"
             if places.setdefault(name, code) != code:
                 return None
             out.append(f"{{{name}}}")
@@ -695,6 +708,7 @@ class FlowWriter:
             f"{scope.path}{node.id}.",
             body,
             outer=scope,
+            single=True,
             inputs=scope.inputs,
             item=Value(Code(item), certain(items)),
             loop=scope.loop,
@@ -708,9 +722,7 @@ class FlowWriter:
         if isinstance(step.spec, _AT_ONCE):
             inner.steps["node"] = Step(Value(Code("None")), self.names.new(f"{node.id}_result"))
             lines = self.plain(step, inner, deeper)
-            result = lay_out(
-                inner.reference(Ref("node")).expression, indent=deeper, before="return "
-            )
+            result = lay_out(inner.result().expression, indent=deeper, before="return ")
             kind = inner.steps["node"].value.type
         else:
             done = self.work(step, inner, deeper, alone=True)

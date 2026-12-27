@@ -12,7 +12,7 @@ from google import genai
 from google.genai import types
 from google.genai.client import AsyncClient
 
-from texoflow.export.parts.common import StepFailed, answered
+from texoflow.export.parts.common import StepFailed, answered, warn_of_half
 
 
 @dataclass(frozen=True)
@@ -72,6 +72,9 @@ def in_form(settings: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
     return settings | form
 
 
+FILTERED = {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII"}
+
+
 async def parts_of_answer(
     model: Model, messages: list[dict[str, Any]], settings: dict[str, Any]
 ) -> tuple[list[types.Part], bool]:
@@ -85,6 +88,8 @@ async def parts_of_answer(
     parts = (first.content.parts or []) if first and first.content else []
     reason: Any = first.finish_reason if first else None
     cut_off = reason == types.FinishReason.MAX_TOKENS
+    if text_in(parts).strip() and str(getattr(reason, "value", reason)) in FILTERED:
+        warn_of_half(model.name, "was ended by a safety filter")
     if not text_in(parts).strip() and not any(part.function_call for part in parts):
         if cut_off:
             raise StepFailed("The model reached its length limit before it wrote anything.")

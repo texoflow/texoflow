@@ -1,5 +1,7 @@
 # Export to Python
 
+This needs Texo Flow 0.2.0 or later. `texo --version` says which one you have.
+
 `texo export` writes a workflow as one ordinary Python file. The file uses your provider's own SDK and runs
 without Texo Flow. It is yours: read it, change it, put it in another program.
 

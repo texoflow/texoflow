@@ -116,6 +116,8 @@ class Scope:
     guard: Guard = None
     """The condition the code being written now stands under."""
     outer: Scope | None = None
+    single: bool = False
+    """The one step of a map, called ``node``. It cannot read itself: ``$node`` is one outside."""
     inputs: Value | None = None
     item: Value | None = None
     loop: Value | None = None
@@ -206,11 +208,15 @@ class Scope:
                 raise ValueError(f"{ref} cannot be used here.")
             return value.at(ref.path)
         scope: Scope | None = self
-        while scope is not None and ref.root not in scope.plan.nodes:
+        while scope is not None and (scope.single or ref.root not in scope.plan.nodes):
             scope = scope.outer
         if scope is None:  # pragma: no cover - the compiler refuses such a reference
             raise ValueError(f"There is no step for {ref}.")
         return scope._step(ref)
+
+    def result(self) -> Value:
+        """What the one step of a map gave."""
+        return self._step(Ref("node"))
 
     def _step(self, ref: Ref) -> Value:
         """What a step gave, or None where the step may have been left out."""

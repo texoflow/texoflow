@@ -14,6 +14,7 @@ from tests.export.conftest import AGENTS, SDKS, Town, imported
 from texoflow import load
 from texoflow.cli.scaffold import add_template, templates
 from texoflow.errors import SpecError, TexoError
+from texoflow.export import file
 from texoflow.export.check import losses, reasons_to_stop, target_of
 from texoflow.export.file import export_workflow
 from texoflow.export.targets import TARGETS, target_named
@@ -45,16 +46,19 @@ def ruff(*arguments: str) -> subprocess.CompletedProcess[str]:
 
 @EVERY_SDK
 @pytest.mark.parametrize("name", sorted(templates()))
-def test_templates_read_well(name: str, sdk: str, town: Town) -> None:
+def test_templates_read_well(
+    name: str, sdk: str, town: Town, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The part of each file that is about its workflow, for a person to look at in a change.
 
     Run with TEXO_UPDATE=1 to write the files anew, then read the difference.
     """
     add_template(town.root, name)
+    monkeypatch.setattr(file, "__version__", "1.2.3")  # its length decides where lines end
     exported = town.export(town.root / "workflows" / f"{name}.flow.yaml")
     own = exported.text.partition(HELPERS)[0].rstrip() + "\n"
     own = own.replace(town.server.url.removesuffix("/"), "http://127.0.0.1:1")
-    own = own.replace(own.split("Written by Texo Flow ")[1].split()[0], "VERSION", 1)
+    own = own.replace("Written by Texo Flow 1.2.3 ", "Written by Texo Flow VERSION ", 1)
     expected = EXPECTED / f"{name}_{sdk}.txt"
     if os.environ.get("TEXO_UPDATE"):
         expected.parent.mkdir(exist_ok=True)

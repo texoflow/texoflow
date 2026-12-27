@@ -11,7 +11,7 @@ from collections.abc import Callable
 import pytest
 
 from tests.export.conftest import Both, Town
-from tests.export.protocols import Answer, Asked, answer
+from tests.export.protocols import PROTOCOLS, Answer, Asked, answer
 from texoflow import load
 
 Fails = Callable[..., tuple[str, str]]
@@ -59,6 +59,28 @@ def test_a_text_goes_on_with_a_warning(
         assert "Half a sen" in json.dumps(done.outputs)
         assert sum("cut off at" in record.getMessage() for record in caplog.records) == 1
         assert "Warning: The answer of small was cut off at its" in capsys.readouterr().err
+
+
+def test_a_text_that_a_filter_ended_goes_on_with_a_warning(
+    both: Both,
+    both_fail: Fails,
+    town: Town,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    town.server.rules.append(lambda _: answer("Half a sen", ended="blocked"))
+    worker(town)
+    for flow in (TEXT, AGENT):
+        if (
+            town.server.protocol is PROTOCOLS["anthropic"]
+        ):  # it declines as a whole, whatever it wrote before
+            both_fail(town.flow(flow), text="x")
+            continue
+        caplog.clear()
+        done = both(town.flow(flow), text="x")
+        assert "Half a sen" in json.dumps(done.outputs)
+        assert sum("safety filter" in record.getMessage() for record in caplog.records) == 1
+        assert capsys.readouterr().err.count("The answer of small was ended by a") == 1
 
 
 @pytest.mark.parametrize("kind", ["llm", "agent"])

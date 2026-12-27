@@ -33,8 +33,8 @@ DB_NAME = "runs.sqlite"
 STALE_AFTER_S = 600.0
 """A run still marked ``running`` with no write for this long is taken to be from a dead process.
 
-Every node result and every paid model call refreshes ``updated``, so a live run never looks
-stale unless one step runs for this long without calling a model."""
+A live run refreshes ``updated`` with every step and paid call, and now and then in between,
+however long a step or a person takes."""
 
 KEPT_SPEND_S = 2 * 86_400
 """How long the cost of a run that is gone is kept. The daily limit looks back to midnight."""

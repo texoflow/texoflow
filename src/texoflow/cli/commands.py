@@ -214,7 +214,7 @@ def report(result: RunResult, flow: str, *, as_json: bool, hint: str | None = No
         out.status(
             result.status,
             style,
-            f"{escape(flow)}  [muted]run {result.run_id[:12]}  "
+            f"{escape(flow)}  [muted]run {result.run_id}  "
             f"${result.cost_usd:.4f}  {result.duration_s:.1f} s[/muted]",
         )
         for name, value in result.outputs.items():

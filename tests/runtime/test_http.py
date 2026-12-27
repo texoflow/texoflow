@@ -9,6 +9,8 @@ import pytest
 
 from tests.runtime.conftest import FlowFactory
 from texoflow.errors import PermissionDenied
+from texoflow.runtime.checkpoints import SqliteStore
+from texoflow.security import redact
 from texoflow.security.permissions import host_allowed
 from texoflow.security.secrets import Secrets
 
@@ -215,6 +217,22 @@ def test_auth_secret_is_sent_but_never_stored(make_flow: FlowFactory) -> None:
     assert SECRET_VALUE not in json.dumps([n.__dict__ for n in result.nodes.values()])
     database = (flow.project.root / ".texo" / "runs.sqlite").read_bytes()
     assert SECRET_VALUE.encode() not in database
+
+
+def test_an_input_with_a_key_is_masked_once_the_key_is_known(make_flow: FlowFactory) -> None:
+    """The run is saved when it starts; the key is looked up only when a step sends it."""
+    redact.forget_all()
+    flow = make_flow(
+        "inputs: {pasted: {type: string}}\n"
+        + _flow(_node(url="https://api.example.com/x", auth="{secret: hooks}")),
+        http_transport=httpx.MockTransport(lambda r: httpx.Response(204)),
+        secrets={"hooks": SECRET_VALUE},
+    )
+    result = flow.run(pasted=f"my key: {SECRET_VALUE}")
+    assert result.status == "completed"
+    saved = SqliteStore(flow.project.root / ".texo" / "runs.sqlite").get(result.run_id)
+    assert saved is not None
+    assert saved.inputs == {"pasted": "my key: [secret:hooks]"}
 
 
 def test_auth_header_scheme(make_flow: FlowFactory) -> None:

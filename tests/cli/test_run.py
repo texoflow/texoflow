@@ -42,6 +42,14 @@ def test_run_pauses_then_resumes_with_approval(texo: Texo, triage: Path) -> None
     assert "reply: Hi Priya" in second.stdout
 
 
+def test_the_printed_id_can_be_used(texo: Texo, triage: Path) -> None:
+    first = texo("run", "support_triage", "-i", f"ticket={TICKET}", "--replay", REC)
+    match = re.search(r"\brun ([0-9a-f]+) ", first.stdout)
+    assert match, first.stdout
+    again = texo("run", "support_triage", "--resume", match[1], "--reject", "--replay", REC)
+    assert f"--resume {match[1]} --approve --seal" in again.stdout, again.stderr
+
+
 def test_run_by_path_with_json_output(texo: Texo, triage: Path) -> None:
     first = texo(
         "run",

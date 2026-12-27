@@ -280,10 +280,11 @@ class SqliteStore:
     def update(self, record: RunRecord) -> None:
         with self._connect() as conn:
             conn.execute(
-                "UPDATE runs SET status = ?, outputs = ?, cost_usd = ?, error = ?, pending = ?, "
-                "updated = ? WHERE run_id = ?",
+                "UPDATE runs SET status = ?, inputs = ?, outputs = ?, cost_usd = ?, error = ?, "
+                "pending = ?, updated = ? WHERE run_id = ?",
                 (
                     record.status,
+                    _dump(record.inputs),  # masked again: more secrets are known by now
                     None if record.outputs is None else _dump(record.outputs),
                     record.cost_usd,
                     _error(record.error),

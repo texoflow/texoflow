@@ -92,20 +92,20 @@ def test_theme_follows_the_system_and_remembers_a_choice(
     open_studio: Open, studio_root: Path
 ) -> None:
     page = open_studio(studio_root, path=FLOW, scheme="dark")
-    loaded = page.get_by_role("button", name="Checks passed")  # the bar moves until it is there
+    loaded = page.get_by_role("button", name="Checks passed")
     expect(loaded).to_be_visible()
     expect(page.get_by_role("radio", name="Same as system")).to_be_checked()
     dark = background(page)
     page.emulate_media(color_scheme="light")
     light = background(page)
     assert dark != light
-    page.get_by_role("radio", name="Dark theme").check(force=True)
+    page.get_by_role("radio", name="Dark theme").check()
     assert background(page) == dark
     page.reload()
     expect(loaded).to_be_visible()
     expect(page.get_by_role("radio", name="Dark theme")).to_be_checked()
     assert background(page) == dark
-    page.get_by_role("radio", name="Same as system").check(force=True)
+    page.get_by_role("radio", name="Same as system").check()
     assert background(page) == light
 
 

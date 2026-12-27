@@ -78,7 +78,7 @@ def test_workflow(open_studio: Open, studio_root: Path, scheme: str) -> None:
     page.get_by_role("tab", name="Steps").click()
     step(page, "Plan").click()
     shoot(page, "04-step", scheme, both=False)
-    page.get_by_label("Outline").check(force=True)
+    page.get_by_label("Outline").check()
     shoot(page, "05-outline", scheme)
 
 
@@ -203,14 +203,14 @@ def test_outline_editor(open_studio: Open, studio_root: Path, scheme: str) -> No
     page = open_studio(studio_root, path="/?flow=review_loop", scheme=scheme)
     step(page, "Review").click()
     shoot(page, "22-loop-inspector", scheme, inspector=True)
-    page.get_by_role("radio", name="Outline").check(force=True)
+    page.get_by_role("radio", name="Outline").check()
     page.get_by_role("button", name="Draft critic Agent").click()
     shoot(page, "23-outline-step", scheme)
     page.get_by_role("button", name="Draft critic Agent").click()
     page.get_by_role("button", name="Add step to Review").click()
     shoot(page, "24-outline-add", scheme, both=False)
     page.goto(page.url.replace("review_loop", "support_triage"))
-    page.get_by_role("radio", name="Outline").check(force=True)
+    page.get_by_role("radio", name="Outline").check()
     page.get_by_role("button", name="Route Router").click()
     shoot(page, "25-outline-router", scheme, both=False)
 
@@ -248,7 +248,7 @@ def test_keyboard_help_and_zoom(open_studio: Open, studio_root: Path, scheme: st
     # 200% zoom on a 1440 x 900 window.
     page.set_viewport_size({"width": 720, "height": 450})
     page.screenshot(path=SCREENS / f"31-zoom-canvas-{scheme}-720.png")
-    page.get_by_role("radio", name="Outline").check(force=True)
+    page.get_by_role("radio", name="Outline").check()
     page.get_by_role("button", name="Plan Model call").click()
     page.screenshot(path=SCREENS / f"32-zoom-outline-{scheme}-720.png")
 
@@ -288,9 +288,9 @@ def test_guide_running(open_studio: Open, studio_root: Path) -> None:
 def test_guide_editing(open_studio: Open, studio_root: Path) -> None:
     provider = PacedProvider([DRAFT])
     page = open_studio(studio_root, provider, path="/?flow=weekly_brief", scale=2)
-    page.get_by_role("radio", name="Outline").check(force=True)
+    page.get_by_role("radio", name="Outline").check()
     picture(page, "outline-light")
-    page.get_by_role("radio", name="Canvas").check(force=True)
+    page.get_by_role("radio", name="Canvas").check()
     page.get_by_role("button", name="Show library").click()
     page.get_by_role("button", name="New agent").click()
     form = page.get_by_role("form", name="New agent")

@@ -54,7 +54,7 @@ def test_canvas_and_outline(open_studio: Open, studio_root: Path, scheme: str) -
     step(page, "Plan").click()
     check(page)
     page.get_by_role("tab", name="Steps").click()
-    page.get_by_role("radio", name="Outline").check(force=True)
+    page.get_by_role("radio", name="Outline").check()
     check(page)
     page.get_by_role("tab", name="Templates").click()
     expect(page.get_by_role("button", name="Hide inspector")).to_have_count(0)
@@ -64,12 +64,12 @@ def test_canvas_and_outline(open_studio: Open, studio_root: Path, scheme: str) -
 def test_outline_editor(open_studio: Open, studio_root: Path, scheme: str) -> None:
     add_template(studio_root, "review_loop")
     page = open_studio(studio_root, path="/?flow=review_loop", scheme=scheme)
-    page.get_by_role("radio", name="Outline").check(force=True)
+    page.get_by_role("radio", name="Outline").check()
     page.get_by_role("button", name="Draft critic Agent").click()
     page.get_by_role("button", name="Add step to Review").click()
     check(page)
     page.goto(page.url.replace("review_loop", "support_triage"))
-    page.get_by_role("radio", name="Outline").check(force=True)
+    page.get_by_role("radio", name="Outline").check()
     page.get_by_role("button", name="Route Router").click()
     check(page)
 

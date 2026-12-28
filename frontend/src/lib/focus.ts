@@ -10,9 +10,18 @@ function focusIsLost(): boolean {
   return document.activeElement === document.body || document.activeElement === null;
 }
 
-/** Move the focus once the page has changed, if it was lost by then. */
+/**
+ * Move the focus once the page has changed, if it was lost by then. When it finds a place before
+ * that, the request is over: a busy browser runs timers late, and it could be lost again by then
+ * for another reason, which has a request of its own.
+ */
 export function whenLost(find: () => HTMLElement | null | undefined): void {
-  window.setTimeout(() => {
+  const settled = () => {
+    window.clearTimeout(timer);
+  };
+  document.addEventListener("focusin", settled, { once: true });
+  const timer = window.setTimeout(() => {
+    document.removeEventListener("focusin", settled);
     if (focusIsLost()) {
       find()?.focus();
     }

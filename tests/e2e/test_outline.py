@@ -128,6 +128,34 @@ def test_a_problem_inside_a_loop_marks_the_step_and_leads_to_it(
     expect(outline.get_by_role("button", name="Draft writer Agent")).not_to_contain_text("Error")
 
 
+TIMERS_WAIT = """
+() => {
+  const [later, stop] = [window.setTimeout.bind(window), window.clearTimeout.bind(window)];
+  const held = new Map();
+  let holding = true;
+  window.setTimeout = (run, wait, ...rest) => {
+    if (wait || !holding) return later(run, wait, ...rest);
+    const id = -1 - held.size;
+    held.set(id, run);
+    return id;
+  };
+  window.clearTimeout = (id) => (held.has(id) ? held.set(id, () => {}) : stop(id));
+  document.addEventListener("submit", () => {
+    later(() => { holding = false; for (const id of held.keys()) held.get(id)(); });
+  });
+}
+"""
+
+
+def test_a_new_step_has_the_focus_on_a_busy_computer(open_studio: Open, studio_root: Path) -> None:
+    """A browser handles keys before timers, so what opening the form left behind can run late."""
+    page = open_studio(studio_root, path="/?flow=weekly_brief")
+    outline = outline_of(page)
+    page.evaluate(TIMERS_WAIT)
+    add(page, outline.get_by_role("button", name="Add step", exact=True), "Branch")
+    expect(outline.get_by_role("button", name="Decide Branch")).to_be_focused()
+
+
 def test_a_branch_joins_the_steps_it_chooses(open_studio: Open, studio_root: Path) -> None:
     page = open_studio(studio_root, path="/?flow=weekly_brief")
     outline = outline_of(page)

@@ -198,19 +198,19 @@ calls = []
 def slow(text):
     calls.append(text)
     if len(calls) == 1:
-        time.sleep(0.6)
+        time.sleep(2)
     return len(calls)
 
 async def slow_async(text):
     calls.append(text)
     if len(calls) == 1:
-        await asyncio.sleep(0.6)
+        await asyncio.sleep(2)
     return len(calls)
 
 def leaves(text):
     raise SystemExit(3)
 """
-STEP = "{type: tool, tool: TOOL, timeout_s: 0.2, input: {text: x}}"
+STEP = "{type: tool, tool: TOOL, timeout_s: 0.8, input: {text: x}}"
 RETRY = "retry: {attempts: 2, backoff_s: 0}"
 STEPS = {
     "step": STEP.replace("}}", "}, RETRY}"),

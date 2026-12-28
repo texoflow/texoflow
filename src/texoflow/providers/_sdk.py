@@ -102,7 +102,9 @@ def provider_error(exc: Exception, provider: str, *, local: bool = False) -> Pro
     timeout = "Timeout" in name or "DeadlineExceeded" in name
     # The OpenAI and Anthropic SDKs wrap connection failures; Gemini's passes on httpx2's own.
     connection = "Connection" in name or name in _CONNECTION_ERRORS
-    if status in {401, 403}:
+    # Gemini answers 400 for a wrong key, and says so only in the details.
+    wrong_key = status == 400 and "API_KEY_INVALID" in str(getattr(exc, "details", ""))
+    if status in {401, 403} or wrong_key:
         return ProviderError(
             f"{provider} refused the API key ({status}).",
             "Check the key, then store it again with: texo secrets set <name>",
@@ -141,6 +143,15 @@ def provider_error(exc: Exception, provider: str, *, local: bool = False) -> Pro
     detail = f" ({status})" if status else ""
     return ProviderError(
         f"{provider} call failed: {name}{detail}.", "Try again, or check the provider."
+    )
+
+
+def not_an_answer(provider: str) -> ProviderError:
+    """For a reply that says "all is well" but is not what this API answers, such as a web page."""
+    return ProviderError(
+        f"{provider} sent something that is not a model's answer.",
+        "Check the provider's base_url in texo.toml: it may be the address of a web page. For "
+        "servers that speak OpenAI's API it usually ends in /v1.",
     )
 
 

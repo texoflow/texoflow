@@ -48,9 +48,11 @@ class _OwnFinder(MetaPathFinder):
         self, fullname: str, path: Sequence[str] | None, target: ModuleType | None = None
     ) -> ModuleSpec | None:
         """Where a module of a project comes from; None leaves everything else to Python."""
-        files = [found for root in self.roots if (found := own_module_file(root, fullname))]
-        if not files:
+        *folders, name = fullname.split(".")
+        homes = [root.joinpath(*folders) for root in self.roots]
+        if not any((home / name).is_dir() or any(home.glob(f"{name}.*")) for home in homes):
             return None
+        files = [found for root in self.roots if (found := own_module_file(root, fullname))]
         spec = PathFinder.find_spec(fullname, path, target)
         if spec is None or not spec.has_location:
             return None
@@ -64,6 +66,14 @@ class _OwnFinder(MetaPathFinder):
                     loader=_FromText(fullname, str(file)),
                     submodule_search_locations=inside,
                 )
+        places = {origin.parent, Path(spec.origin or "").parent}  # a link may lead elsewhere
+        in_project = any(places & {home, home / name} for home in homes)
+        if in_project and (files or origin.suffix == ".pyc"):
+            raise ImportError(
+                f"Python would load {origin.name} for '{fullname}', which is not the text of the "
+                f"module. Delete {origin}, or rename it",
+                name=fullname,
+            )
         return None
 
 

@@ -338,7 +338,34 @@ def _safe_events(loader: YAML, text: str, file: Path | None) -> list[Event]:
             line = event.start_mark.line + 1 if event.start_mark else None
             code = "too_deep" if depth > MAX_NESTING else "unsafe_yaml"
             raise SpecError([Diagnostic(problem[0], problem[1], file=file, line=line, code=code)])
+    _keep_both_comments(events)
     return events
+
+
+def _keep_both_comments(events: list[Event]) -> None:
+    """Hand the comment above a one-line item (``- [a, b]  # why``) to the item before it.
+
+    The library keeps one comment for such an item. With another one beside it, the one above
+    would be lost, unless it stands with the item before, where the library writes it too.
+    """
+    open_at: list[int] = []
+    for at, event in enumerate(events):
+        if isinstance(event, CollectionStartEvent):
+            open_at.append(at)
+        elif isinstance(event, CollectionEndEvent):
+            first = open_at.pop()
+            start = events[first]
+            above = start.comment[1] if start.flow_style and start.comment else None
+            before = events[first - 1]
+            if (
+                above
+                and event.comment
+                and isinstance(before, CollectionEndEvent)
+                and before.comment is None
+            ):
+                text = "".join(" " * token.start_mark.column + token.value for token in above)
+                before.comment = [CommentToken(f"\n{text}", above[0].start_mark, None), None]
+                start.comment = None
 
 
 def parse_yaml(text: str, file: Path | None = None) -> CommentedMap:
@@ -517,22 +544,27 @@ def merge_into(tree: CommentedMap, data: Mapping[str, Any]) -> None:
 def _merge_map(tree: CommentedMap, data: Mapping[str, Any]) -> list[str]:
     """Returns the comment lines at its end that belong to what comes after ``tree``."""
     keys, left = list(tree), []
+    names = {key: _text(str(key)) for key in keys}  # YAML reads the key 1 as a number
     for key, following in zip(keys, [*keys[1:], None], strict=True):
-        if key not in data:
+        name = names[key]
+        if name not in data:
             below = _cut_below(tree, key, tree.lc.col)
             del tree[key]
-        elif _same(to_plain(tree[key]), data[key]):
+        elif _same(to_plain(tree[key]), data[name]):
             continue
         else:
-            below = _update(tree, key, data[key])
+            below = _update(tree, key, data[name])
         if following is None:
             left = below
         else:
             _put_above(tree, following, below)
-    if keys and keys[-1] in tree and data.keys() - set(keys):  # more is added after the last one
+    if (
+        keys and keys[-1] in tree and data.keys() - set(names.values())
+    ):  # more is added after the last one
         left += _cut_below(tree, keys[-1], (tree.lc.col or 0) - 1)
+    known = set(names.values())
     for key, new in data.items():
-        if key not in tree:
+        if key not in known:
             tree[key] = to_tree(new)
     return left
 
@@ -567,7 +599,20 @@ def _cut_below(tree: CommentedMap | CommentedSeq, key: Any, column: int | None) 
     value = tree[key]
     if isinstance(value, (CommentedMap, CommentedSeq)) and value and not value.fa.flow_style():
         last = list(value)[-1] if isinstance(value, CommentedMap) else len(value) - 1
-        return _cut_below(value, last, column)
+        below = _cut_below(value, last, column)
+        # What stands below a last item in one line is kept with the list, not with the item.
+        at = next(
+            (
+                at
+                for at, token in enumerate(value.ca.end)
+                if token.value.strip() and token.start_mark.column <= (column or 0)
+            ),
+            len(value.ca.end),
+        )
+        for token in value.ca.end[at:]:
+            below += [" " * token.start_mark.column + line for line in token.value.splitlines()]
+        value.ca.end = value.ca.end[:at]
+        return below
     place = 2 if isinstance(tree, CommentedMap) else 0
     slots = tree.ca.items.get(key)
     token = slots[place] if slots else None

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 import time
@@ -20,6 +19,7 @@ from texoflow.cli.commands import (
     _value_text,
     find_project,
     plural,
+    resolve_flow,
 )
 from texoflow.cli.output import escape
 from texoflow.errors import RunError, TexoError
@@ -42,6 +42,8 @@ def _history(project: Project) -> SqliteStore | None:
 
 def _saved_name(project: Project, flow: str) -> str:
     """The name that runs of a workflow are saved under: its ``name:``, not that of its file."""
+    if flow.endswith(FLOW_SUFFIX):  # given by path, as ``texo run`` takes it too
+        return load_flow(resolve_flow(flow, project)).model.name
     file = project.root / "workflows" / f"{flow}{FLOW_SUFFIX}"
     if not re.fullmatch(r"[\w -]+", flow) or not file.is_file():
         return flow  # perhaps a workflow that is gone: its runs are still there
@@ -85,7 +87,7 @@ def runs_show(run_id: str, *, as_json: bool) -> int:
             "steps": [asdict(step) for step in steps],
         }
         # Stored keys were masked when it was saved. Here, so is all that looks like a key.
-        _print_json(json.loads(redact(json.dumps(data))))
+        _print_json(_without_keys(data))
         return EXIT_OK
     out.status(
         run.status,
@@ -109,6 +111,18 @@ def runs_show(run_id: str, *, as_json: bool) -> int:
     return EXIT_OK
 
 
+def _without_keys(value: Any) -> Any:
+    """``value`` with all that looks like a key masked, text by text: written as JSON, a letter
+    such as an umlaut turns into a code, and a key next to it no longer looks like one."""
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, dict):
+        return {_without_keys(name): _without_keys(inner) for name, inner in value.items()}
+    if isinstance(value, list | tuple):
+        return [_without_keys(inner) for inner in value]
+    return value
+
+
 def runs_rm(run_ids: Sequence[str], *, older_than: str | None, yes: bool) -> int:
     """``texo runs rm``: delete some runs, or all that are older than an age."""
     if bool(run_ids) == (older_than is not None):
@@ -119,15 +133,17 @@ def runs_rm(run_ids: Sequence[str], *, older_than: str | None, yes: bool) -> int
         )
     project = find_project()
     if older_than is None:
-        for run_id in run_ids:
-            store, run = _find(project, run_id)
+        wanted = list(dict.fromkeys(run_ids))
+        for run_id in wanted:  # all of them first: a mistake in one id deletes nothing
+            store, _ = _find(project, run_id)
+        for run_id in wanted:
             if not store.remove([run_id]):
                 raise RunError(
-                    f"Run {run.run_id} is at work, so it was not deleted.",
+                    f"Run {run_id} is at work, so it was not deleted.",
                     "Wait until it has ended, or stop it first.",
                     code="run_active",
                 )
-        out.say(f"Deleted {plural(len(run_ids), 'run')}.")
+        out.say(f"Deleted {plural(len(wanted), 'run')}.")
         return EXIT_OK
     before = time.time() - _seconds(older_than)
     history = _history(project)

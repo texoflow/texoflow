@@ -214,7 +214,7 @@ def _get(base: Any, key: str, expr: Expr) -> Any:
     if base is None:
         return None
     if isinstance(base, Mapping):
-        if key not in base:
+        if key not in base and key not in getattr(base, "may_lack", ()):
             raise ExprError(
                 f"No field '{key}' while evaluating {expr.source!r}.",
                 "Check the field name against the node's output.",

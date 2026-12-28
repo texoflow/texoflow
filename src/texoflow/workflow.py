@@ -58,7 +58,7 @@ from texoflow.runtime.schema import problems, with_defaults
 from texoflow.runtime.values import Scope, ensure_json, resolve
 from texoflow.security.net import Resolver
 from texoflow.security.permissions import Grant
-from texoflow.security.redact import redact_value
+from texoflow.security.redact import redact, redact_value
 from texoflow.security.secrets import Secrets, SecretSource, source_from
 from texoflow.spec.agent import AgentBody
 from texoflow.spec.fields import object_of
@@ -539,6 +539,7 @@ class Workflow:
             alive.cancel()
             ctx.close()
         nodes = _masked_again(store, run_id)
+        error = error and redact(error)
         pending = [replace(request) for request in pending]  # makes its value again, masked
         store.update(ended(status, error))
         ctx.emit("run_finished", status=status, cost_usd=budget.spent)
@@ -616,11 +617,16 @@ def _masked_again(store: RunStore, run_id: str) -> dict[str, NodeRecord]:
     """The saved steps of a run that has just ended, with all the secrets masked it used.
 
     A secret is known, and masked, from the moment a step first uses it. A step before that can
-    have had the same text in its output.
+    have had the same text in its output, or in its error.
     """
     saved = store.nodes(run_id)
     masked = {
-        node_id: replace(node, output=redact_value(node.output), meta=redact_value(node.meta))
+        node_id: replace(
+            node,
+            output=redact_value(node.output),
+            meta=redact_value(node.meta),
+            error=node.error and redact(node.error),
+        )
         for node_id, node in saved.items()
     }
     if masked != saved:

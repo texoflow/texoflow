@@ -93,6 +93,15 @@ def _call(
 
         if _reader_gone(exc):
             raise typer.Exit(code=0) from None
+        if isinstance(exc, OSError) and exc.filename is not None:
+            _fail(
+                TexoError(
+                    f"'{exc.filename}' could not be used: {exc.strerror}.",
+                    "Check that you may read and write there, and that the disk has room.",
+                    code="file",
+                ),
+                say,
+            )
         _fail(
             TexoError(
                 f"Unexpected error: {redact(type(exc).__name__)}{_place(exc)}.",
@@ -155,7 +164,7 @@ def run(  # noqa: PLR0917 - Typer maps each parameter to one command-line option
     approve: bool = typer.Option(
         None,
         "--approve/--reject",
-        help="With --resume: answer the approval the run is waiting at. "
+        help="With --resume or --demo: answer the approval the run is waiting at. "
         "(In a terminal you are asked instead.)",
         show_default=False,
     ),
@@ -183,6 +192,24 @@ def run(  # noqa: PLR0917 - Typer maps each parameter to one command-line option
     from texoflow.cli.scaffold import DEMO_TEMPLATE  # noqa: PLC0415
 
     if demo:
+        unused = {
+            "--input-file": input_file,
+            "--resume": resume,
+            "--seal": seal,
+            "--note": note,
+            "--record": record,
+            "--replay": replay,
+        }
+        given = [option for option, value in unused.items() if value is not None]
+        if given:
+            _fail(
+                TexoError(
+                    f"A demo does not take {' or '.join(given)}.",
+                    "Leave it out. To keep a run and go on with it, run a workflow of a project: "
+                    "texo run <name>.",
+                    code="usage",
+                )
+            )
         _call(commands.demo, flow or DEMO_TEMPLATE, inputs=inputs, approve=approve, as_json=as_json)
     if not flow:
         _fail(TexoError("Name the workflow to run.", "Use: texo run <name>, or texo run --demo."))
@@ -272,7 +299,7 @@ def export(
 
 @app.command()
 def doctor(
-    path: Path = typer.Argument(None, help="Folder to check (default: here)."),
+    path: Path = typer.Argument(None, help="Folder to check (default: the whole project)."),
 ) -> None:
     """Check your setup and local model servers, and scan the project for leaked API keys."""
     from texoflow.cli.doctor import doctor as run_doctor  # noqa: PLC0415

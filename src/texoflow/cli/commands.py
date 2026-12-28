@@ -365,7 +365,8 @@ def run(
         provider=Replayer(replay) if replay is not None else None,
         record=record,
     )
-    name = path.name.removesuffix(FLOW_SUFFIX)
+    # By path, it may be in another project, where its name alone would not be found.
+    name = flow_name if flow_name.endswith(FLOW_SUFFIX) else path.name.removesuffix(FLOW_SUFFIX)
     # --approve/--reject answer only the approval the run waits at now; later ones are asked
     # in a terminal, or pause again.
     ask = approver(None)
@@ -709,7 +710,7 @@ def agents_list() -> int:
             d.model.name,
             d.model.model,
             ", ".join(d.model.tools) or "-",
-            d.model.description,
+            " ".join(d.model.description.split()),
         ]
         for agent_id, d in sorted(project.agents().items())
     ]

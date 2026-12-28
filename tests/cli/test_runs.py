@@ -215,3 +215,63 @@ def test_warnings_are_shown_with_the_run(texo: Texo, project: Path) -> None:
     assert "warning" in shown
     assert "write: The answer was cut off." in shown
     assert "a1a1" not in shown
+
+
+@pytest.mark.parametrize(
+    "value", ["密钥sk-abcdefghij1234567890abcd", "üsk-abcdefghij1234567890abcd"]
+)
+def test_json_masks_a_key_next_to_any_letter(texo: Texo, project: Path, value: str) -> None:
+    run_id = started(texo, "cards", "-i", f"who={value}")
+    shown = texo("runs", "show", run_id, "--json").stdout
+    assert "abcdefghij1234567890" not in shown
+    assert "[redacted]" in json.loads(shown)["inputs"]["who"]
+
+
+def test_json_with_a_private_key_in_pieces(texo: Texo, project: Path) -> None:
+    run_id = started(texo, "cards", "-i", "who=x")
+    pieces = {"a": "-----BEGIN RSA PRIVATE KEY-----\nMII", "b": ["-----END RSA PRIVATE KEY-----"]}
+    store(project).save_node(run_id, NodeRecord(node_id="write", status="completed", output=pieces))
+    assert json.loads(texo("runs", "show", run_id, "--json").stdout)["steps"]
+
+
+def test_a_mistake_in_one_id_deletes_nothing(texo: Texo, project: Path) -> None:
+    run_id = started(texo, "cards", "-i", "who=x")
+    assert texo("runs", "rm", run_id, "f" * 32).exit_code == 1
+    assert len(listed(texo)) == 1
+    assert texo("runs", "rm", run_id, run_id).exit_code == 0
+    assert listed(texo) == []
+
+
+def test_runs_of_a_workflow_given_by_path(texo: Texo, project: Path) -> None:
+    started(texo, "cards", "-i", "who=x")
+    assert len(listed(texo, "workflows/cards.flow.yaml")) == 1
+
+
+def test_a_workflow_run_by_path_is_continued_by_path(
+    texo: Texo, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(exist_ok=True)
+    monkeypatch.chdir(elsewhere)
+    path = (project / "workflows" / "asks.flow.yaml").as_posix()
+    result = texo("run", path)
+    assert f"{path} --resume" in " ".join(result.output.split())
+
+
+def test_a_demo_names_the_options_it_does_not_take(texo: Texo, project: Path) -> None:
+    result = texo("run", "--demo", "--resume", "x")
+    assert result.exit_code == 1
+    assert "--resume" in result.output
+
+
+def test_a_file_that_cannot_be_written_is_no_bug(
+    texo: Texo, workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(self: Path, *_: object, **__: object) -> None:
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "write_text", refuse)
+    result = texo("init", "new")
+    assert result.exit_code == 1
+    assert "could not be used" in result.output
+    assert "report" not in result.output

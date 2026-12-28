@@ -186,6 +186,14 @@ def check_run_id(run_id: str) -> str:
     return run_id
 
 
+def _set_up(conn: sqlite3.Connection) -> None:
+    """Settings that SQLite forgets with each connection."""
+    conn.execute("PRAGMA foreign_keys = ON")
+    # What is deleted or replaced is overwritten in the file as well: a run's steps are saved
+    # again when a secret in them becomes known, and somebody may delete a customer's data.
+    conn.execute("PRAGMA secure_delete = ON")
+
+
 @dataclass
 class _Held:
     """The connection that one run keeps open and saves through."""
@@ -219,7 +227,7 @@ class SqliteStore:
             if not self._ready or not self.path.exists():  # .texo/ may be deleted at any time
                 self._create()
             with closing(sqlite3.connect(self.path, timeout=LOCK_WAIT_S)) as conn:
-                conn.execute("PRAGMA foreign_keys = ON")
+                _set_up(conn)
                 with conn:
                     yield conn
 
@@ -265,7 +273,7 @@ class SqliteStore:
             conn = sqlite3.connect(self.path, timeout=LOCK_WAIT_S, check_same_thread=False)
         with closing(conn):
             with self._explained():
-                conn.execute("PRAGMA foreign_keys = ON")
+                _set_up(conn)
                 # SQLite opens the log at the first read. Reading to the end leaves no transaction.
                 conn.execute("SELECT 1 FROM runs LIMIT 1").fetchall()
                 held = _Held(self, conn, self.path.stat())
@@ -473,7 +481,6 @@ class SqliteStore:
         """
         now, removed = time.time(), 0
         with self._connect() as conn:
-            conn.execute("PRAGMA secure_delete = ON")  # overwrite it in the file as well
             for run_id in run_ids:
                 emptied = conn.execute(
                     "UPDATE runs SET flow = 'deleted', fingerprint = ?, status = 'completed', "

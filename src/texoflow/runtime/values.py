@@ -96,7 +96,7 @@ def _step(value: Any, part: str, ref: Ref) -> Any:
     if value is None:
         return None  # a skipped node (or an empty $loop.last) reads as null all the way down
     if isinstance(value, Mapping):
-        if part not in value:
+        if part not in value and part not in getattr(value, "may_lack", ()):
             fields = ", ".join(sorted(str(k) for k in value)[:20])
             raise RunError(
                 f"{ref} has no field '{part}' at run time (it has: {fields or 'no fields'}).",

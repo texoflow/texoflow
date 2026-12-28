@@ -321,18 +321,25 @@ class Workspace:
                 doc = new_document(validate(kind.model, dict(data), path), path)
             else:
                 path = self._existing(kind, name)
-                if _revision(path) != revision:
-                    raise ConflictError(
-                        f"{kind.folder}/{path.name} changed on disk after you opened it.",
-                        "Reload it to see the new version, then make your change again.",
-                        code="changed_on_disk",
-                    )
+                self._unchanged(kind, path, revision)
                 tree = parse_yaml(read_text(path), path)
                 exact = _exact(dict(data), to_plain(tree), path)
                 doc = Document(path, validate(kind.model, exact, path), tree)
             text = doc.to_text()
             self._check_text(kind, text, path)
+            if revision is not None:  # another program may have saved it in the meantime
+                self._unchanged(kind, path, revision)
             atomic_write(path, text)
+
+    @staticmethod
+    def _unchanged(kind: _Kind, path: Path, revision: str) -> None:
+        """Refuse to go on if the file is not the one that the page knows."""
+        if _revision(path) != revision:
+            raise ConflictError(
+                f"{kind.folder}/{path.name} changed on disk after you opened it.",
+                "Reload it to see the new version, then make your change again.",
+                code="changed_on_disk",
+            )
 
     def _new_path(self, kind: _Kind, name: str) -> Path:
         """The path of a new file, if its name is allowed and not taken."""

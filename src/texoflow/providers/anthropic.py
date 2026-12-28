@@ -15,6 +15,7 @@ from texoflow.providers._sdk import (
     NO_KEY,
     OwnsClient,
     missing_extra,
+    not_an_answer,
     provider_error,
     refuse_env_headers,
     safe_client,
@@ -149,6 +150,8 @@ class AnthropicProvider(OwnsClient):
             response = await self._client.messages.create(**self._arguments(request))
         except self._errors as exc:
             raise provider_error(exc, self.name) from None
+        if not isinstance(getattr(response, "content", None), list):
+            raise not_an_answer(self.name)
         raw = response.usage
         usage = Usage(raw.input_tokens, raw.output_tokens) if raw else Usage()
         if response.stop_reason == "refusal":

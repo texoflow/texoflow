@@ -18,6 +18,7 @@ from texoflow.providers._sdk import (
     NO_KEY,
     OwnsClient,
     missing_extra,
+    not_an_answer,
     provider_error,
     safe_client,
 )
@@ -174,6 +175,8 @@ class GeminiProvider(OwnsClient):
             )
         except self._errors as exc:
             raise provider_error(exc, self.name) from None
+        except json.JSONDecodeError:
+            raise not_an_answer(self.name) from None
         texts: list[str] = []
         calls: list[ToolCall] = []
         candidates = response.candidates or []

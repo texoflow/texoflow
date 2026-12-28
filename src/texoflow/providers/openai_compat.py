@@ -21,6 +21,7 @@ from texoflow.providers._sdk import (
     NO_KEY,
     OwnsClient,
     missing_extra,
+    not_an_answer,
     parse_arguments,
     provider_error,
     refuse_env_headers,
@@ -97,6 +98,7 @@ class OpenAICompatProvider(OwnsClient):
                 strip_headers=() if self._is_openai else ("openai-organization", "openai-project"),
             )
         )
+        self._answer: type = openai.types.chat.ChatCompletion
         self._client = openai.AsyncOpenAI(
             api_key=api_key or NO_KEY,
             base_url=address,
@@ -160,6 +162,8 @@ class OpenAICompatProvider(OwnsClient):
                     f"For an agent with tools or delegates, use {TOOL_MODELS}.",
                 ) from None
             raise provider_error(exc, self.name, local=is_local(self.base_url)) from None
+        if not isinstance(response, self._answer):
+            raise not_an_answer(self.name)
         raw = response.usage
         usage = Usage(raw.prompt_tokens, raw.completion_tokens) if raw else Usage()
         try:
@@ -174,6 +178,8 @@ class OpenAICompatProvider(OwnsClient):
             raise ProviderError(f"{self.name} returned no answer.", "Try again.", retryable=True)
         choice = response.choices[0]
         message = choice.message
+        if message is None:
+            raise not_an_answer(self.name)
         refusal = getattr(message, "refusal", None)
         if refusal and not message.content and not message.tool_calls:
             raise ProviderError(

@@ -75,7 +75,7 @@ from texoflow.spec.fields import object_of
 from texoflow.spec.yamlio import read_text
 
 if TYPE_CHECKING:
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import Future, ThreadPoolExecutor
 
 MAX_TOOL_ERROR_CHARS = 300
 MAX_TOOL_THREADS = 32
@@ -710,20 +710,20 @@ class RunClock:
             self._left = None
 
 
-_THREADS: contextvars.ContextVar[tuple[list[str], ...]] = contextvars.ContextVar(
+_THREADS: contextvars.ContextVar[tuple[list[Future[Any]], ...]] = contextvars.ContextVar(
     "texoflow_threads", default=()
 )
 
 
 @contextmanager
-def tools_in_threads() -> Iterator[list[str]]:
+def tools_in_threads() -> Iterator[list[Future[Any]]]:
     """The plain (not async) tools that are called while this is open, however far inside.
 
     Their threads cannot be stopped, so a step or an agent that called one is never tried again
     after a timeout: the tool would run twice at the same time. Each step keeps a list of its own,
     because steps in different loops and maps can have the same id.
     """
-    started: list[str] = []
+    started: list[Future[Any]] = []
     token = _THREADS.set((*_THREADS.get(), started))
     try:
         yield started
@@ -815,8 +815,10 @@ class RunContext:
             from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415 - lazy
 
             self._threads = ThreadPoolExecutor(MAX_TOOL_THREADS, thread_name_prefix="texoflow-tool")
-        context = contextvars.copy_context()
-        return await asyncio.get_running_loop().run_in_executor(self._threads, context.run, call)
+        work = self._threads.submit(contextvars.copy_context().run, call)
+        for started in _THREADS.get():
+            started.append(work)
+        return await asyncio.wrap_future(work)
 
     def close(self) -> None:
         """Let go of the tool threads when the run ends. One that still works is not waited for."""
@@ -1003,8 +1005,6 @@ class RunContext:
                 # A thread cannot be stopped: if this node times out, it must not be retried
                 # while the first call may still be running (it could repeat a side effect).
                 self.threads_started.add(node or name)
-                for started in _THREADS.get():
-                    started.append(name)
                 result = await self.in_thread(call)
                 if inspect.isawaitable(result):
                     result = await result

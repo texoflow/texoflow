@@ -19,7 +19,7 @@ import contextlib
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from texoflow.compile.plan import Plan, PlanNode
 from texoflow.errors import BudgetError, ExprError, PermissionDenied, RunError, TexoError
@@ -29,7 +29,17 @@ from texoflow.runtime.checkpoints import NodeRecord
 from texoflow.runtime.context import ApprovalRequest, RunContext, tools_in_threads, warnings_in
 from texoflow.runtime.values import Scope, ensure_json
 from texoflow.security.redact import redact, redact_value
-from texoflow.spec.nodes import BranchNode, HumanApprovalNode, MergeNode, ToolNode
+from texoflow.spec.nodes import (
+    BranchNode,
+    HumanApprovalNode,
+    LoopNode,
+    MapNode,
+    MergeNode,
+    ToolNode,
+)
+
+if TYPE_CHECKING:
+    from concurrent.futures import Future
 
 Recorder = Callable[[NodeRecord], None]
 TOOL_END_WAIT_S = 30.0
@@ -132,7 +142,7 @@ class Executor:
         scope: Scope,
         parent: Budget,
         effort: Effort,
-        started: list[str],
+        started: list[Future[Any]],
     ) -> Outcome:
         """The attempts of one step: with its model, then with its fallback model."""
         spec = pn.spec
@@ -167,9 +177,11 @@ class Executor:
                     raise error
                 if not error.retryable or attempt == attempts - 1:
                     break
+                await self._threads_end(started, error)
                 ctx.emit("node_retry", pn.id, attempt=effort.attempts, error=error.message)
                 await asyncio.sleep(backoff * (2**attempt))
             if index + 1 < len(models) and error is not None:
+                await self._threads_end(started, error)
                 ctx.emit(
                     "node_retry",
                     pn.id,
@@ -186,7 +198,19 @@ class Executor:
             )
         raise error
 
-    async def _once(self, call: NodeCall, started: list[str]) -> Any:
+    @staticmethod
+    async def _threads_end(started: list[Future[Any]], error: RunError) -> None:
+        """Wait for the tools a failed attempt left behind, before the step is tried again.
+
+        When one item of a map fails, the tools of the others go on in their threads. A second
+        attempt beside them would run the same call twice at once. If one does not end, the step
+        fails with the error it has.
+        """
+        at_work = [asyncio.wrap_future(call) for call in started if not call.done()]
+        if at_work and (await asyncio.wait(at_work, timeout=TOOL_END_WAIT_S))[1]:
+            raise error
+
+    async def _once(self, call: NodeCall, started: list[Future[Any]]) -> Any:
         """One attempt, within the step's time limit."""
         handler = HANDLERS[call.pn.spec.type]
         timeout = call.pn.spec.timeout_s
@@ -240,14 +264,12 @@ class Executor:
 
 class _Output(dict[str, Any]):
     """An output in which some fields may be missing: ``$ask.note`` without a note, or ``$merge.b``
-    when a branch left ``b`` out. Read by name they are null; the whole has only what there is."""
+    when a branch left ``b`` out. Read by name they are null; the whole has only what there is, and
+    ``in`` answers for the whole."""
 
     def __init__(self, output: dict[str, Any], may_lack: Iterable[str]) -> None:
         super().__init__(output)
         self.may_lack = frozenset(may_lack)
-
-    def __contains__(self, key: object) -> bool:
-        return key in self.may_lack or super().__contains__(key)
 
     def __missing__(self, key: str) -> None:
         if key not in self.may_lack:
@@ -261,6 +283,11 @@ def _readable(node: PlanNode, output: Any) -> Any:
             return _Output(output, ["note"])
         if isinstance(node.spec, MergeNode):
             return _Output(output, node.preds)
+        if isinstance(node.spec, LoopNode) and node.body is not None:
+            steps = node.body.nodes
+            return {k: _readable(steps[k], v) if k in steps else v for k, v in output.items()}
+    if isinstance(output, list) and isinstance(node.spec, MapNode) and node.body is not None:
+        return [_readable(node.body.nodes["node"], item) for item in output]
     return output
 
 

@@ -335,6 +335,8 @@ async def _send(
             transport=transport,
             follow_redirects=False,  # a redirect could lead to a host outside the allowlist
             timeout=timeout_s,
+            # Reading the known certificates takes a moment, and only https needs them.
+            verify=parsed.scheme == "https",
             trust_env=False,  # no proxies or .netrc credentials picked up from the environment
         ) as client,
         client.stream(

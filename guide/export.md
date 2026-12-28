@@ -28,6 +28,7 @@ This is the workflow of the `review_loop` template. A writer and a critic take t
 ```python
 async def run(*, brief: str) -> dict[str, Any]:
     """Draft a text, then revise it until the critic approves (three rounds at most)."""
+    brief = of_type(brief, "string", "The input 'brief'")
     async with open_models() as models, asyncio.timeout(300):
 
         async def review_rounds() -> dict[str, Any]:
@@ -70,7 +71,8 @@ python review_loop_openai.py --brief "A short text about knitting."
 
 If the workflow uses tools of your own, keep the file in the project folder: it imports your functions.
 
-In a program, call `run` with the workflow's inputs:
+In a program, call `run` with the workflow's inputs. An input whose name the file needs itself, such as `models`
+or `json`, has a number there: `models_2`. On the command line it keeps its name.
 
 ```python
 import asyncio
@@ -107,13 +109,18 @@ you know that server.
 
 ## What it leaves out
 
-The list depends on the workflow. These are the most important:
+The command lists everything that applies to your workflow. These are the most important:
 
 - **Nothing is saved.** A run that breaks off starts again from the beginning.
 - **Costs are not counted,** and there is no spending limit. Set one in your provider's settings.
 - **Nobody checks your changes.** Texo Flow refuses a workflow that mixes untrusted text, private data and a way
   out. It does not look at the file again.
 - **An approval cannot wait** until tomorrow, or be answered in the Studio.
+- **Limits of the whole workflow are not applied,** except its time limit: `max_steps` and `max_delegations`
+  count for each agent only.
+- **Keys are not masked.** If a server sends a key back in its answer, it stands in the outputs.
+- **Your own files are less protected.** A changed tool is used as it is, and a tool that writes files may also
+  replace a prompt.
 - **Private addresses are not checked.** The file reaches only the hosts the workflow lists, but does not
   notice when such a name leads into your own network.
 
@@ -125,7 +132,8 @@ answer, the hosts and folders that ready-made tools may use, and the marks aroun
 An export is refused when the file would do something else than the workflow:
 
 - a step uses a model that the SDK does not reach;
-- a tool's function takes `texo` as a parameter, or is not written in your project;
+- a tool's function takes `texo` as a parameter, is not written in your project, or is in a module that Python
+  cannot import by name, such as `lambda.py`;
 - an `http` step calls a host that is not in `permissions.network`.
 
 Each reason comes with a way to solve it.

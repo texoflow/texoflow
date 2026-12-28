@@ -144,7 +144,9 @@ permissions:
   network: [api.search.example.com]
 ```
 
-The methods of `texo` follow these permissions, and refuse whatever the labels do not mention. A tool that
+The methods of `texo` follow these permissions, and refuse whatever the labels do not mention: `fetch` needs
+`outbound = true` and `output_trust = "untrusted"`, and `read_text`, `read_folder` and `secret` need
+`reads_private = true`. A tool that
 never uses `texo` can do whatever Python can, and Texo Flow cannot check it, so set its labels with care.
 
 ### Ready-made tools

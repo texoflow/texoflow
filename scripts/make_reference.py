@@ -112,7 +112,8 @@ ABOUT = {
     "Limits.max_steps": "Model calls. An agent has 8 unless it says otherwise.",
     "Limits.max_cost_usd": "Spending in US dollars. 0 allows only models that cost nothing.",
     "Limits.timeout_s": "Seconds. The time a person takes to answer an approval does not count.",
-    "Limits.max_delegations": "Hand-offs from one agent to another.",
+    "Limits.max_delegations": "Hand-offs from one agent to another. An agent has 4 "
+    "unless it says otherwise, and they go at most 3 agents deep.",
     "Permissions.network": "Hosts, such as `api.example.com` or `*.example.com`.",
     "Permissions.private_network": "Let those hosts be private or local addresses.",
     "Permissions.files": "Files in the project.",

@@ -287,7 +287,7 @@ A smaller number is always stricter, and the strictest limit that applies wins.
 | `max_steps` | whole number, 1 to 200 |  | Model calls. An agent has 8 unless it says otherwise. |
 | `max_cost_usd` | number, 0 or more |  | Spending in US dollars. 0 allows only models that cost nothing. |
 | `timeout_s` | number, above 0 to 86,400 |  | Seconds. The time a person takes to answer an approval does not count. |
-| `max_delegations` | whole number, 0 to 50 |  | Hand-offs from one agent to another. |
+| `max_delegations` | whole number, 0 to 50 |  | Hand-offs from one agent to another. An agent has 4 unless it says otherwise, and they go at most 3 agents deep. |
 
 ## Permissions
 

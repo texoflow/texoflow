@@ -239,7 +239,7 @@ class _FileWriter:
         return ["async def run(", *inside, ") -> dict[str, Any]:", *about]
 
     def _checked_inputs(self) -> list[str]:
-        """Inputs are checked. Null stands for an optional one that is left out: it has its default."""
+        """Inputs are checked. Null for an optional one means that it was left out."""
         lines = []
         for name, field in self.workflow.spec.inputs.items():
             variable = self.inputs[name]

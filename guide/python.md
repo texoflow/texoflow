@@ -201,6 +201,9 @@ It gives the answers in the order you list them, and keeps what it was asked in 
 
 ## Providers and connections
 
+Calls of a provider that you pass are priced like the one it stands for in `texo.toml`. If your provider knows what
+a call cost, or that it is free, let it set `cost_usd` in its `ChatResponse`.
+
 Texo Flow does not use `HTTPS_PROXY` and similar settings, so that nothing in the environment can redirect
 your requests. If you need a proxy, pass your own client as described below.
 

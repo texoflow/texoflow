@@ -13,6 +13,9 @@ Nothing yet.
 
 A trial of 0.2.0, on TestPyPI only.
 
+**Look at your workflows with `texo lint`.** Two mistakes that were ignored before now stop a workflow from loading:
+an output's `default:` that does not fit its type, and an input that a tool does not take.
+
 ### Added
 
 - `texo export` writes a workflow as an ordinary Python file that runs without Texo Flow. The file uses the
@@ -46,6 +49,7 @@ A trial of 0.2.0, on TestPyPI only.
 - `texo lint` reports an input that a tool does not take, such as a misspelled one, as a mistake. It warns when a step's
   address is on a host that `permissions.network` does not allow; a run would refuse it.
 - An agent file with a mistake is reported once. Before, every step that uses the agent was reported too.
+- `texo runs rm` deletes nothing if one of the ids does not exist.
 - `texo doctor` says when a secret that a step uses is not allowed for that step's host, with the command that allows it.
 
 ### Fixed
@@ -63,6 +67,14 @@ A trial of 0.2.0, on TestPyPI only.
 - A tool that had started in one step could keep a failed tool in another step from being tried again.
 - Removing or changing a step in the Studio could delete the comment above the next step in the file, and a new last step
   could end up below a comment that belongs to what follows. Comments stay with what they stand above.
+- The comment above an item of a list no longer gets lost when the item has another one beside it.
+- The Studio does not overwrite a file that another program saves in the same moment.
+- When an item of a `map` failed, the step could be tried again while a tool of another item was still at work. It waits
+  for that tool now.
+- A server that answers with something else than a model's answer, such as a web page, gives an error that says to
+  check the `base_url`. Gemini's answer to a wrong key says that the key was refused.
+- `texo doctor` could call a model server on your own computer absent although it was running.
+- `texo --demo` refuses options that it would ignore, and a file that cannot be read or written gives a plain message.
 - An address with a port above 65535 gives an error that says so.
 - A step that a branch left out reads as empty through a `merge` step too, as `$merge.step.text`. It ended the run before.
 
@@ -72,6 +84,10 @@ A trial of 0.2.0, on TestPyPI only.
   as soon as the run ends.
 - A project's own tools always run from their `.py` files, the text that you can read and that Texo Flow checks for
   changes. Python prefers a compiled file next to them, and a project from somebody else could bring one with other code.
+  This holds for the modules they import from the project too, and for exported files.
+- `texo runs show --json` masks keys also where a letter such as `é` stands next to them, and the errors of steps are
+  masked once more at the end of a run.
+- Values that are replaced in the run history are overwritten in the file. They could be left in its unused parts.
 
 ## [0.1.1] - 2026-12-27
 

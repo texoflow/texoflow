@@ -74,7 +74,9 @@ used for another one. Nothing approves itself: without an answer, the run stays 
   `texo secrets allow`. Changing a workflow or `texo.toml` is not enough to send it elsewhere. This does
   not hold for keys [your program or CI passes in](python.md#secrets-on-a-server).
 - A key that looks like another company's is not sent to a model provider, whatever its name says.
-- A model provider's key is never given to a tool or an `http` step.
+- A model provider's key is never given to a tool or an `http` step, unless you allowed that step's host for it.
+- A model provider's address comes from `texo.toml`. `permissions.network` is for steps and tools, and does not
+  limit it: look at `[providers]` in a project that you got from somebody else.
 - Values are masked in errors, logs, saved runs and results.
 - `texo doctor` asks the model servers on your own computer whether they are ready. It sends them no key, and
   asks no other computer.

@@ -55,7 +55,7 @@ texo run [flow] [options]
 | `--input`, `-i` | An input as name=value (repeat). Non-text inputs are JSON. |
 | `--input-file` | A JSON file with the inputs. |
 | `--demo` | Run a template on recorded answers: no API key, no cost. |
-| `--approve`, `--reject` | With --resume: answer the approval the run is waiting at. (In a terminal you are asked instead.) |
+| `--approve`, `--reject` | With --resume or --demo: answer the approval the run is waiting at. (In a terminal you are asked instead.) |
 | `--resume` | Continue a paused or failed run by id. |
 | `--seal` | With --approve or --reject: the code shown with the value, so the answer counts for that value only. |
 | `--note` | A note to keep with your approval. |
@@ -142,7 +142,7 @@ texo doctor [path]
 
 | | |
 | --- | --- |
-| `path` | Folder to check (default: here). |
+| `path` | Folder to check (default: the whole project). |
 
 ## texo templates
 

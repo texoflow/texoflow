@@ -35,7 +35,8 @@ step uses the same loop.
 | `agents/` | The `Agent` class, the tool loop, the router |
 | `providers/` | One adapter for each kind of model provider, prices, and the fake provider |
 | `security/` | Permissions, secrets, requests, masking, untrusted text |
-| `cli/` | The `texo` command. `__init__.py` reads options, `commands.py` does the work. |
+| `export/` | Workflows as Python files. `parts/` holds the functions that are copied into such a file. |
+| `cli/` | The `texo` command. `__init__.py` reads options; `commands.py` and the files beside it do the work. |
 | `studio/` | The Studio's server. The page itself is in `frontend/`. |
 | `advisor/`, `templates/` | The three-question wizard, and the starter projects |
 
@@ -117,8 +118,10 @@ script. The tests find the template by themselves.
 
 | Folder in `tests/` | What it covers |
 | --- | --- |
-| `spec/`, `compile/`, `runtime/`, `providers/`, `cli/`, `studio/`, `templates/` | The part with the same name |
+| `spec/`, `compile/`, `runtime/`, `providers/`, `cli/`, `studio/`, `templates/`, `export/`, `advisor/` | The part with the same name |
 | `security/` | What must not be possible. A fixed security problem gets its test here. |
+| `adversarial/` | Odd input: huge or broken files, strange characters, attempts to mislead a model |
+| `perf/` | That it stays fast |
 | `e2e/` | The Studio in a real browser. Pictures are saved in `.texo/screens/`. |
 | `live/` | Real model providers. Skipped unless `TEXO_LIVE=1` is set; they cost money. |
 | `test_guide.py` | Every example in this guide loads, and every link leads somewhere |

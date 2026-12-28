@@ -52,7 +52,7 @@ two reference pages of the guide. After a change to a template, run `uv run pyth
 - Error messages that say what went wrong and how to fix it.
 - No new dependency without asking first. Texo Flow stays small on purpose.
 - No `eval`, `exec`, `pickle`, unsafe YAML loading or shell commands.
-- Tests never call a real model. Use `FakeProvider`.
+- Tests outside `tests/live` never call a real model. Use `FakeProvider`.
 - In the Studio, colours come from `frontend/src/theme/tokens.css`, and everything works with a keyboard.
 
 Add a line to `CHANGELOG.md` if people who use Texo Flow would notice the change.

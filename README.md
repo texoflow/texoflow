@@ -27,7 +27,7 @@ The demo sorts a customer's ticket, hands it to the right agent and stops before
 because a person has to approve it. The model answers come from a recording, so it costs nothing:
 
 ```text
-paused  support_triage  run c809c77fc478  $0.0000  0.0 s
+paused  support_triage  run c809c77fc4784a0fb1d3a52b0e6f7d91  $0.0000  0.0 s
 Waiting for a person at 'approve': Send this reply to the customer?
 It would pass on:
   | Hi Priya, thank you for letting us know, and sorry about the double charge on INV-2041. ...
@@ -37,6 +37,7 @@ Run in a terminal, it asks you. Now look at what `texo init` made:
 
 ```text
 texo.toml                                 which models to use, and spending limits
+.gitignore                                keeps the run history out of Git
 agents/billing_agent.agent.yaml           an agent: a task, a model, what it returns
 agents/tech_agent.agent.yaml
 prompts/classify.md                       a prompt the workflow uses

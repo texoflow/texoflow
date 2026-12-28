@@ -25,7 +25,9 @@ class OwnModules(MetaPathFinder):
     def find_spec(self, fullname: str, path: Any, target: Any = None) -> ModuleSpec | None:
         *folders, name = fullname.split(".")
         home = ROOT.joinpath(*folders)
-        if not (home / name).is_dir() and not any(home.glob(f"{name}.*")):
+        # Not with glob(): it may import a module itself, and so ask this again.
+        entries = list(home.iterdir()) if home.is_dir() else []
+        if not any(entry.name.partition(".")[0] == name for entry in entries):
             return None
         spec = PathFinder.find_spec(fullname, path, target)
         if spec is None or not spec.has_location or not spec.origin:

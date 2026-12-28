@@ -30,6 +30,17 @@ def own_module_file(root: Path, module: str) -> Path | None:
     return None
 
 
+def _holds(folder: Path, module: str) -> bool:
+    """Whether a folder has anything that could be this module.
+
+    Not with ``Path.glob``: it may import a module of Python itself, which would ask this again.
+    """
+    try:
+        return any(entry.name.partition(".")[0] == module for entry in folder.iterdir())
+    except OSError:
+        return False
+
+
 class _FromText(SourceFileLoader):
     """Compiles a module each time. It neither reads nor writes ``__pycache__``."""
 
@@ -50,7 +61,7 @@ class _OwnFinder(MetaPathFinder):
         """Where a module of a project comes from; None leaves everything else to Python."""
         *folders, name = fullname.split(".")
         homes = [root.joinpath(*folders) for root in self.roots]
-        if not any((home / name).is_dir() or any(home.glob(f"{name}.*")) for home in homes):
+        if not any(_holds(home, name) for home in homes):
             return None
         files = [found for root in self.roots if (found := own_module_file(root, fullname))]
         spec = PathFinder.find_spec(fullname, path, target)

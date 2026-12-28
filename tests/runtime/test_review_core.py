@@ -5,6 +5,7 @@ from __future__ import annotations
 import py_compile
 import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -225,5 +226,5 @@ nodes: {bad: {type: tool, tool: t, input: {t: $inputs.t}}, use: {type: tool, too
     for text in (result.error, result.nodes["bad"].error, saved.error):
         assert "cannot read" in (text or "")
         assert KEY not in (text or "")
-    with sqlite3.connect(tmp_path / ".texo" / "runs.sqlite") as conn:
+    with closing(sqlite3.connect(tmp_path / ".texo" / "runs.sqlite")) as conn:
         assert KEY not in "".join(conn.iterdump())

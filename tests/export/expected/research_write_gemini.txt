@@ -31,7 +31,7 @@ import copy
 import json
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any
 
@@ -124,6 +124,8 @@ async def open_models() -> AsyncIterator[dict[str, Model]]:
 
 async def run(*, topic: str, audience: str = "general readers") -> dict[str, Any]:
     """Gather notes on a topic, write a short article from them, then edit it."""
+    topic = of_type(topic, "string", "The input 'topic'")
+    audience = of_type(audience, "string", "The input 'audience'")
     async with open_models() as models, asyncio.timeout(300):
         research = await run_agent(models, RESEARCHER, {"topic": topic, "audience": audience})
         write = await run_agent(

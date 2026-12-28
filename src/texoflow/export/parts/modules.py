@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import sys
-from importlib.machinery import FileFinder, SourceFileLoader
+from importlib.abc import MetaPathFinder
+from importlib.machinery import ModuleSpec, PathFinder, SourceFileLoader
+from importlib.util import spec_from_file_location
 from pathlib import Path
 from typing import Any
 
@@ -17,10 +19,31 @@ class FromText(SourceFileLoader):
         return self.source_to_code(self.get_data(self.path), self.path)
 
 
-def only_text_from(*folders: str) -> None:
-    """From now on, modules in these folders of the project come from their text."""
-    for folder in [str(ROOT / name) for name in folders]:
-        sys.path_importer_cache[folder] = FileFinder(folder, (FromText, [".py"]))
+class OwnModules(MetaPathFinder):
+    """Loads every module of the project from its text. All others are left to Python."""
+
+    def find_spec(self, fullname: str, path: Any, target: Any = None) -> ModuleSpec | None:
+        *folders, name = fullname.split(".")
+        home = ROOT.joinpath(*folders)
+        if not (home / name).is_dir() and not any(home.glob(f"{name}.*")):
+            return None
+        spec = PathFinder.find_spec(fullname, path, target)
+        if spec is None or not spec.has_location or not spec.origin:
+            return None
+        origin = Path(spec.origin).resolve()
+        texts = [home / name / "__init__.py", home / f"{name}.py"]
+        texts = [text for text in texts if text.is_file()]
+        for text in texts:
+            if text.resolve().parent == origin.parent:  # it, or a compiled file next to it
+                inside = [str(text.parent)] if text.name == "__init__.py" else None
+                loader = FromText(fullname, str(text))
+                return spec_from_file_location(
+                    fullname, text, loader=loader, submodule_search_locations=inside
+                )
+        in_project = origin.parent in {home, home / name}
+        if in_project and (texts or origin.suffix == ".pyc"):
+            raise ImportError(f"Python would load {origin}, which nobody can read. Delete it.")
+        return None
 
 
 def only_from(module: str, file: str) -> None:

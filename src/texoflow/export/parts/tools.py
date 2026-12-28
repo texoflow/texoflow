@@ -5,8 +5,12 @@ from __future__ import annotations
 import asyncio
 import copy
 import inspect
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from texoflow.export.parts.common import StepFailed, complete, fitting, plain_json, problems
@@ -27,9 +31,39 @@ class Tool:
 class ToolFailed(StepFailed):
     """A function raised an error. Its text is for people: a model only learns its kind."""
 
-    def __init__(self, tool: Tool, error: Exception) -> None:
+    def __init__(self, tool: Tool, error: BaseException) -> None:
         super().__init__(f"Tool '{tool.name}' failed: {type(error).__name__}: {error}", again=True)
         self.for_model = f"Tool '{tool.name}' failed ({type(error).__name__})."
+
+
+class Functions:
+    """The plain functions that a step started. They run in threads, which nobody can stop."""
+
+    def __init__(self) -> None:
+        self.started: list[Future[Any]] = []
+
+    @contextmanager
+    def noted(self) -> Iterator[None]:
+        """Note every plain function that is called meanwhile, however deep inside the step."""
+        before = _NOTING.set((*_NOTING.get(), self))
+        try:
+            yield
+        finally:
+            _NOTING.reset(before)
+
+    async def ended(self) -> bool:
+        """Wait for those still at work, for half a minute at most. False if one goes on."""
+        at_work = [asyncio.wrap_future(call) for call in self.started if not call.done()]
+        try:
+            async with asyncio.timeout(30):
+                await asyncio.gather(*at_work, return_exceptions=True)
+        except TimeoutError:
+            return False
+        return True
+
+
+_NOTING: ContextVar[tuple[Functions, ...]] = ContextVar("noting", default=())
+_THREADS = ThreadPoolExecutor(32)
 
 
 async def call_tool(tool: Tool, given: Any, *, gives: dict[str, Any] | None = None) -> Any:
@@ -56,12 +90,16 @@ async def call_tool(tool: Tool, given: Any, *, gives: dict[str, Any] | None = No
         if inspect.iscoroutinefunction(tool.function):
             result = await tool.function(*unnamed, **named)
         else:
-            result = await asyncio.to_thread(tool.function, *unnamed, **named)
+            function = partial(tool.function, *unnamed, **named)
+            call = _THREADS.submit(copy_context().run, function)
+            for functions in _NOTING.get():
+                functions.started.append(call)
+            result = await asyncio.wrap_future(call)
             if inspect.isawaitable(result):
                 result = await result
     except StepFailed:
         raise
-    except Exception as error:
+    except (Exception, SystemExit) as error:  # sys.exit() ends the function, not the workflow
         raise ToolFailed(tool, error) from error
     try:
         plain = plain_json(result)

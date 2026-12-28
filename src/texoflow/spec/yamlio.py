@@ -23,7 +23,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, TypeVar, cast
 
 from pydantic import BaseModel, ValidationError
 from ruamel.yaml import YAML
@@ -354,7 +354,7 @@ def _keep_both_comments(events: list[Event]) -> None:
             open_at.append(at)
         elif isinstance(event, CollectionEndEvent):
             first = open_at.pop()
-            start = events[first]
+            start = cast(CollectionStartEvent, events[first])
             above = start.comment[1] if start.flow_style and start.comment else None
             before = events[first - 1]
             if (

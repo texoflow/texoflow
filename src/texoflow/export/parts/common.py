@@ -9,6 +9,7 @@ import os
 import re
 import sys
 from collections.abc import Awaitable, Callable, Coroutine
+from contextlib import nullcontext
 from typing import Any
 
 
@@ -25,8 +26,19 @@ class NoMoreTries(StepFailed):
 
 
 def or_default(value: Any, default: Any) -> Any:
-    """An output of the workflow. It is null when the step that it comes from was left out."""
+    """An input that was not given, or an output whose step was left out, has its default."""
     return default if value is None else value
+
+
+def of_type(value: Any, kind: str, what: str) -> Any:
+    """An input of the workflow, or an error if it is of another type."""
+    try:
+        value = plain_json(value)
+    except (TypeError, ValueError) as error:
+        raise StepFailed(f"{what} is not plain JSON data ({error}).") from None
+    if not _IS_KIND[kind](value):
+        raise StepFailed(f"{what} should be {kind}, got {_kind_of(value)}.")
+    return int(value) if kind == "integer" else value  # 3.0 is a whole number in JSON
 
 
 # ---------------------------------------------------------------- running steps
@@ -65,38 +77,47 @@ async def with_retries(
     times: int = 1,
     wait: float = 1.0,
     timeout: float | None = None,
-    after_timeout: bool = True,
+    functions: Any = None,
 ) -> Any:
     """``step()``, tried again when the error may pass (a busy server), waiting longer each time.
 
     With ``models``, ``step(model)``: the next model takes over when one keeps failing.
-    ``after_timeout=False`` is for steps that run plain Python functions. Those cannot be stopped:
-    after a timeout the first call may still be at work, and must not be made twice.
+    ``functions=Functions()`` is for steps that may run plain Python functions. Those cannot be
+    stopped: after a timeout, a step that started one is not tried again, and before any other
+    second try the first call has to be over.
     """
     choices: list[tuple[str, ...]] = [(model,) for model in models] or [()]
     for number, choice in enumerate(choices, 1):
         for attempt in range(1, times + 1):
             try:
-                return await _in_time(step(*choice), timeout, final=not after_timeout)
+                return await in_time(step(*choice), timeout, functions)
             except NoMoreTries:
                 raise
             except Exception as error:
-                if attempt == times or not may_pass(error):
-                    if number == len(choices):
-                        raise
+                last = attempt == times or not may_pass(error)
+                if last and number == len(choices):
+                    raise
+                if functions is not None and not await functions.ended():
+                    raise
+                if last:
                     break
             await asyncio.sleep(wait * 2 ** (attempt - 1))
     raise NoMoreTries("The step was not tried.")
 
 
-async def _in_time(work: Awaitable[Any], timeout: float | None, *, final: bool) -> Any:
+async def in_time(
+    work: Awaitable[Any], timeout: float | None, functions: Any = None, *, what: str = "The step"
+) -> Any:
     """The result of ``work``, or an error when it takes too long."""
     try:
         async with asyncio.timeout(timeout):
-            return await work
+            with functions.noted() if functions is not None else nullcontext():
+                return await work
     except TimeoutError:
-        message = "The step did not end in time."
-        raise (NoMoreTries(message) if final else StepFailed(message, again=True)) from None
+        message = f"{what} did not end in time."
+        if functions is not None and functions.started:
+            raise NoMoreTries(message) from None
+        raise StepFailed(message, again=True) from None
 
 
 def may_pass(error: Exception) -> bool:
@@ -119,7 +140,10 @@ def get(value: Any, *path: str) -> Any:
     for name in path:
         if value is None:
             return None
-        value = value[int(name)] if isinstance(value, list) else value[name]
+        try:
+            value = value[int(name)] if isinstance(value, list) else value[name]
+        except (LookupError, TypeError, ValueError):
+            raise StepFailed(f"There is no '{name}' in a {type(value).__name__}.") from None
     return value
 
 
@@ -135,8 +159,12 @@ def plain_json(value: Any) -> Any:
 
     What JSON cannot say, such as ``NaN``, is an error.
     """
-    text = json.dumps(value, ensure_ascii=False, allow_nan=False)
-    return json.loads(text.encode("utf-16", "surrogatepass").decode("utf-16", "replace"))
+    return json.loads(whole(json.dumps(value, ensure_ascii=False, allow_nan=False)))
+
+
+def whole(text: str) -> str:
+    """The text with a mark for half a character, which no file or request can hold."""
+    return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
 def as_text(value: Any) -> str:
@@ -219,7 +247,8 @@ def _read(text: str, schema: dict[str, Any]) -> tuple[Any, list[str]]:
 def fitting(value: Any, schema: dict[str, Any], what: str) -> Any:
     """``value`` with its defaults filled in, or an error if it does not fit the schema."""
     if wrong := problems(value, schema):
-        raise StepFailed(f"{what} does not fit its schema: {'; '.join(wrong[:3])}.")
+        listing = "; ".join(wrong[:3]).replace("the reply", "it")
+        raise StepFailed(f"{what} does not fit its schema: {listing}.")
     return complete(value, schema)
 
 

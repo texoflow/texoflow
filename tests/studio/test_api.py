@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.studio.conftest import MakeStudio, Studio
+from texoflow.studio.workspace import Workspace
 
 
 def test_the_project_overview_names_no_secret(studio: Studio) -> None:
@@ -88,6 +90,26 @@ def test_saving_keeps_comments_and_needs_the_current_revision(studio: Studio) ->
     stale = studio.send("PUT", "/api/flows/support_triage", body)
     assert stale.status_code == 409
     assert "changed on disk" in stale.json()["error"]["message"]
+
+
+def test_a_change_during_the_save_is_not_lost(
+    studio: Studio, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An editor can save the file while the Studio still checks its own version."""
+    path = studio.root / "workflows" / "support_triage.flow.yaml"
+    flow = studio.get("/api/flows/support_triage").json()
+    flow["spec"]["description"] = "Changed in the Studio."
+    check = Workspace._check_text
+
+    def slow_check(*arguments: Any) -> None:
+        check(*arguments)
+        path.write_text("# by hand\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
+
+    monkeypatch.setattr(Workspace, "_check_text", staticmethod(slow_check))
+    body = {"spec": flow["spec"], "revision": flow["revision"]}
+    answer = studio.send("PUT", "/api/flows/support_triage", body)
+    assert answer.status_code == 409
+    assert path.read_text(encoding="utf-8").startswith("# by hand\n")
 
 
 def test_a_draft_with_problems_can_be_saved_but_not_an_invalid_file(studio: Studio) -> None:

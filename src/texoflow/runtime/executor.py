@@ -207,8 +207,11 @@ class Executor:
         fails with the error it has.
         """
         at_work = [asyncio.wrap_future(call) for call in started if not call.done()]
-        if at_work and (await asyncio.wait(at_work, timeout=TOOL_END_WAIT_S))[1]:
-            raise error
+        try:
+            async with asyncio.timeout(TOOL_END_WAIT_S):
+                await asyncio.gather(*at_work, return_exceptions=True)
+        except TimeoutError:
+            raise error from None
 
     async def _once(self, call: NodeCall, started: list[Future[Any]]) -> Any:
         """One attempt, within the step's time limit."""

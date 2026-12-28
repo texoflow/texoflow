@@ -32,7 +32,7 @@ import copy
 import json
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any
 
@@ -149,6 +149,7 @@ async def run(*, contract: str) -> dict[str, Any]:
     """Three reviewers read a contract at once, each for one kind of risk; their findings are
     combined into one summary.
     """
+    contract = of_type(contract, "string", "The input 'contract'")
     async with open_models() as models, asyncio.timeout(300):
         legal, money, data = await together(
             run_agent(models, LEGAL_REVIEWER, {"contract": contract}, untrusted=True),

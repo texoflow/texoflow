@@ -98,7 +98,7 @@ class OpenAICompatProvider(OwnsClient):
                 strip_headers=() if self._is_openai else ("openai-organization", "openai-project"),
             )
         )
-        self._answer: type = openai.types.chat.ChatCompletion
+        self._answer: Any = openai.types.chat.ChatCompletion
         self._client = openai.AsyncOpenAI(
             api_key=api_key or NO_KEY,
             base_url=address,

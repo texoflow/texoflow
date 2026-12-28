@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from dataclasses import dataclass, field
 from typing import Any
@@ -11,16 +10,18 @@ from texoflow.export.parts.common import (
     NoMoreTries,
     StepFailed,
     as_text,
+    in_time,
     problems,
     read_answer,
     warn_of_half,
+    whole,
     with_defaults,
 )
 from texoflow.export.parts.openai_sdk import Model, from_person
 from texoflow.export.parts.openai_sdk_tools import chat_with_tools, from_tools
 from texoflow.export.parts.questions import correction
 from texoflow.export.parts.tool_calls import ToolCall
-from texoflow.export.parts.tools import Tool, ToolFailed, call_tool
+from texoflow.export.parts.tools import Functions, Tool, ToolFailed, call_tool
 from texoflow.security.untrusted import UNTRUSTED_NOTE, wrap
 
 
@@ -82,6 +83,21 @@ async def _work(
     max_steps: int,
     depth: int,
 ) -> None:
+    """What the agent does, within its time limit."""
+    rounds = _rounds(models, agent, given, work, model=model, max_steps=max_steps, depth=depth)
+    await in_time(rounds, agent.timeout, Functions(), what=f"Agent '{agent.name}'")
+
+
+async def _rounds(
+    models: dict[str, Model],
+    agent: Agent,
+    given: Any,
+    work: Work,
+    *,
+    model: Model,
+    max_steps: int,
+    depth: int,
+) -> None:
     """Calls the model until it gives an answer, running the functions it asks for."""
     question = agent.task if given is None else as_text(given)
     if work.untrusted and given is not None:
@@ -90,41 +106,38 @@ async def _work(
     offered = _offered(agent, depth)
     messages = [from_person(question)]
     corrected = False
-    async with asyncio.timeout(agent.timeout):
-        while True:
-            if work.steps >= max_steps:
-                raise NoMoreTries(f"Agent '{agent.name}' used all its {max_steps} steps.")
-            work.steps += 1
-            reply = await chat_with_tools(
-                model, messages, offered, system=system, schema=agent.answer
+    while True:
+        if work.steps >= max_steps:
+            raise NoMoreTries(f"Agent '{agent.name}' used all its {max_steps} steps.")
+        work.steps += 1
+        reply = await chat_with_tools(model, messages, offered, system=system, schema=agent.answer)
+        messages.append(reply.message)
+        if reply.calls:
+            results = []
+            for number, call in enumerate(reply.calls):
+                result = json.dumps({"error": _TOO_MANY})
+                if number < 16:
+                    left = max_steps - work.steps
+                    result = await _answer(models, agent, call, work, left=left, depth=depth)
+                results.append((call, result))
+            messages += from_tools(results)
+            continue
+        if agent.answer is None:
+            if reply.cut_off:
+                warn_of_half(model.name)
+            work.answer = {"text": whole(reply.text)}
+            return
+        form = agent.check or agent.answer
+        work.answer, wrong = read_answer(reply.text, form, cut_off=reply.cut_off)
+        if not wrong:
+            return
+        if corrected:
+            listing = "; ".join(wrong[:3])
+            raise StepFailed(
+                f"The answer of agent '{agent.name}' did not fit its schema, twice: {listing}."
             )
-            messages.append(reply.message)
-            if reply.calls:
-                results = []
-                for number, call in enumerate(reply.calls):
-                    result = json.dumps({"error": _TOO_MANY})
-                    if number < 16:
-                        left = max_steps - work.steps
-                        result = await _answer(models, agent, call, work, left=left, depth=depth)
-                    results.append((call, result))
-                messages += from_tools(results)
-                continue
-            if agent.answer is None:
-                if reply.cut_off:
-                    warn_of_half(model.name)
-                work.answer = {"text": reply.text}
-                return
-            form = agent.check or agent.answer
-            work.answer, wrong = read_answer(reply.text, form, cut_off=reply.cut_off)
-            if not wrong:
-                return
-            if corrected:
-                listing = "; ".join(wrong[:3])
-                raise StepFailed(
-                    f"The answer of agent '{agent.name}' did not fit its schema, twice: {listing}."
-                )
-            corrected = True
-            messages.append(from_person(correction(wrong)))
+        corrected = True
+        messages.append(from_person(correction(wrong)))
 
 
 _TOO_MANY = "Too many tool calls in one step; ask for this again. It was not run."

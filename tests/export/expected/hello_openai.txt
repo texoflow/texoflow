@@ -28,7 +28,7 @@ if __name__ == "__main__" and os.path.realpath(sys.path[0]) == os.path.dirname(
 import argparse
 import asyncio
 import json
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -59,6 +59,7 @@ async def open_models() -> AsyncIterator[dict[str, Model]]:
 
 async def run(*, text: str) -> dict[str, Any]:
     """Summarise a piece of text in one sentence."""
+    text = of_type(text, "string", "The input 'text'")
     async with open_models() as models, asyncio.timeout(60):
         summarise = await ask(models["fast"], with_input(SUMMARISE_PROMPT, text))
         return {"summary": summarise}

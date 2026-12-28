@@ -8,6 +8,7 @@ project's files, and refuses what it cannot follow, because the exported file ha
 from __future__ import annotations
 
 import ast
+import keyword
 from collections.abc import Iterator
 from dataclasses import dataclass
 from importlib.util import find_spec
@@ -37,6 +38,11 @@ def why_refused(project: Project, tool: ToolConfig) -> Refused | None:
         return Refused(
             f"'{tool.function}' has letters that Python may read as others.",
             "Use only plain letters, digits and '_' in the names of modules and functions.",
+        )
+    if odd := [part for part in module.split(".") if keyword.iskeyword(part)]:
+        return Refused(
+            f"'{odd[0]}' is a word of Python's own, so no file can import a module of that name.",
+            "Rename the module, and change the tool's function in texo.toml.",
         )
     found = _definition(project, tool, module, name)[0]
     if isinstance(found, Refused):

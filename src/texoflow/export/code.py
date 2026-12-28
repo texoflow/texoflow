@@ -216,6 +216,13 @@ def _pieces(text: str, width: int) -> list[str]:
 # ---------------------------------------------------------------- names
 
 
+_NOT_USED_IN_RUN = frozenset(
+    {"filter", "format", "hash", "help", "id", "input", "license", "map", "max", "min", "next",
+     "object", "open", "sum", "type"}
+)  # fmt: skip
+"""Python's functions that people like to name an input after, and that no ``run()`` calls."""
+
+
 class Names:
     """Gives every step, input and constant a Python name of its own."""
 
@@ -229,6 +236,10 @@ class Names:
         name = next(n for options in (clean, numbered) for n in options if n not in self.taken)
         self.taken.add(name)
         return name
+
+    def argument(self, wish: str) -> str:
+        """A name for an input of ``run()``. There it may hide a function of Python's own."""
+        return wish if wish in _NOT_USED_IN_RUN else self.new(wish)
 
 
 def _identifier(text: str) -> str:

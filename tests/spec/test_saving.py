@@ -264,3 +264,46 @@ def test_a_line_break_does_not_hide_in_a_name(name: str) -> None:
         check_identifier(name)
     with pytest.raises(ValueError, match="invalid"):
         check_secret_name(name)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "e:\n  - [a, b]\n  # KEEP\n  - [b, c]  # beside\nl: 1\n",
+        "e:\n  - [a, b]  # x\n  # KEEP\n  - [b, c]  # beside\n  - [c, d]\nl: 1\n",
+        "e:\n  - {when: a, agent: b}\n  # KEEP\n  - {when: c, agent: d}  # beside\nl: 1\n",
+        "e:\n  # KEEP\n  - [b, c]  # beside\n  - [c, d]\n",
+        "e:\n  - x: 1\n  # KEEP\n  - [b, c]  # beside\nl: 1\n",
+    ],
+)
+def test_a_comment_above_and_one_beside_an_item(text: str) -> None:
+    saved = dump_tree(parse_yaml(text))
+    assert "# KEEP" in saved
+    assert to_plain(parse_yaml(saved)) == to_plain(parse_yaml(text))
+
+
+EDGES = "edges:\n  - [a, b]\n  - [b, c]\n# KEEP\nlimits: {max_cost_usd: 1}\n"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda data: data["edges"].pop(),
+        lambda data: data["edges"].pop(0),
+        lambda data: data["edges"].append(["a", "c"]),
+        lambda data: data["edges"].__setitem__(1, ["a", "c"]),
+        lambda data: data.pop("edges"),
+        lambda data: data.__setitem__("edges", []),
+    ],
+)
+def test_a_comment_below_the_edges_belongs_to_what_follows(change: Any) -> None:
+    saved, data = edited(EDGES, change)
+    assert "# KEEP\nlimits:" in saved
+    assert to_plain(parse_yaml(saved)) == data
+
+
+def test_a_key_that_is_a_number_keeps_its_place_and_comments() -> None:
+    text = "input:\n  # code 1 is special\n  1: one  # beside\n  z: old\n"
+    tree = parse_yaml(text)
+    merge_into(tree, {"input": {"1": "one", "z": "new"}})  # JSON only has text as keys
+    assert dump_tree(tree) == text.replace("old", "new")

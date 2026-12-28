@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from texoflow.export.parts.common import StepFailed, as_text, read_answer, warn_of_half
+from texoflow.export.parts.common import (
+    StepFailed,
+    as_text,
+    read_answer,
+    warn_of_half,
+    whole,
+)
 from texoflow.export.parts.openai_sdk import Model, chat, chat_for_json, from_model, from_person
 from texoflow.security.untrusted import wrap
 
@@ -17,7 +23,7 @@ async def ask(
     text, cut_off = await chat(model, messages, system=system, temperature=temperature)
     if cut_off:
         warn_of_half(model.name)
-    return text
+    return whole(text)
 
 
 async def ask_for_json(
@@ -43,7 +49,7 @@ async def ask_for_json(
         value, wrong = read_answer(text, check or schema, cut_off=cut_off)
         if not wrong:
             return value
-        messages += [from_model(text), from_person(correction(wrong))]
+        messages += [from_model(whole(text)), from_person(correction(wrong))]
     raise StepFailed(f"The answer did not fit its schema, twice: {'; '.join(wrong[:3])}.")
 
 

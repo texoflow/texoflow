@@ -21,6 +21,7 @@ from texoflow.export.check import (
 from texoflow.export.code import (
     INDENT,
     Code,
+    Expression,
     Names,
     Text,
     call,
@@ -75,7 +76,7 @@ if __name__ == "__main__" and os.path.realpath(sys.path[0]) == os.path.dirname(
     os.path.realpath(__file__)
 ):
     del sys.path[0]"""
-_LOADING = ("FromText", "only_text_from")
+_LOADING = ("FromText", "OwnModules")
 """The parts that must stand before the project's own modules are imported."""
 MARK = "Written by Texo Flow"
 """Stands in the docstring of every exported file: only such files are ever replaced."""
@@ -169,7 +170,7 @@ class _FileWriter:
         self.flow = FlowWriter(
             self.material, workflow.spec.permissions, known=known, time_limit=self.time_limit
         )
-        self.inputs = {name: self.names.new(name) for name in workflow.spec.inputs}
+        self.inputs = {name: self.names.argument(name) for name in workflow.spec.inputs}
 
     @property
     def notes(self) -> Notes:
@@ -238,26 +239,31 @@ class _FileWriter:
         return ["async def run(", *inside, ") -> dict[str, Any]:", *about]
 
     def _checked_inputs(self) -> list[str]:
-        """Inputs with a form of their own are checked, and get the defaults inside them."""
+        """Inputs are checked. Null stands for an optional one that is left out: it has its default."""
         lines = []
         for name, field in self.workflow.spec.inputs.items():
             variable = self.inputs[name]
-            optional = field.default is not None or not field.required
-            if isinstance(field.default, list | dict):
-                default = lay_out(
-                    literal(field.default), indent=INDENT * 2, before=f"{variable} = "
-                )
-                lines += [f"{INDENT}if {variable} is None:", default]
-            if field.enum is None and field.items is None and field.properties is None:
+            value: Expression = Code(variable)
+            null_is_default = field.default is not None and (
+                not field.required or isinstance(field.default, list | dict)
+            )
+            if null_is_default:
+                value = call("or_default", value, literal(field.default))
+            if field.kind == "any":
+                if null_is_default:
+                    lines.append(assignment(variable, value, INDENT))
                 continue
-            schema = schema_for_checking(field.model_copy(update={"default": None}))
-            constant = self.material.constant(f"{name}_input", literal(schema))
-            check = call("fitting", Code(variable), constant, Text(f"The input '{name}'"))
+            what = Text(f"The input '{name}'")
+            value = call("of_type", value, Text(field.kind), what)
+            if field.enum is not None or field.items is not None or field.properties is not None:
+                schema = schema_for_checking(field.model_copy(update={"default": None}))
+                constant = self.material.constant(f"{name}_input", literal(schema))
+                value = call("fitting", value, constant, what)
             deeper = INDENT
-            if optional and not isinstance(field.default, list | dict):
+            if field.default is None and not field.required:
                 lines.append(f"{INDENT}if {variable} is not None:")
                 deeper = INDENT * 2
-            lines.append(assignment(variable, check, deeper))
+            lines.append(assignment(variable, value, deeper))
         return lines
 
     # ------------------------------------------------------------ the other parts
@@ -431,13 +437,11 @@ class _FileWriter:
         modules = self.material.modules
         if not modules:
             return [f"ROOT = {self._root()}"] if "ROOT" in copied.definitions else []
-        folders = {".", *(Path(file).parent.as_posix() for file in modules.values())}
-        only_text = call("only_text_from", *map(Text, sorted(folders)))
         return [
             f"ROOT = {self._root()}",
             "sys.path.append(str(ROOT))  # the project's own modules, last of all",
             *(f"\n\n{copied.definitions[name].text}" for name in _LOADING),
-            f"\n\n{lay_out(only_text)}",
+            "\n\nsys.meta_path.insert(sys.meta_path.index(PathFinder), OwnModules())",
         ]
 
     def _own_folder(self) -> Iterable[Loss]:

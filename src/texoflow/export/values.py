@@ -15,12 +15,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from texoflow.compile.expr import _LITERAL_NAMES, Expr, _chain
-from texoflow.compile.plan import Plan
+from texoflow.compile.plan import Plan, PlanNode
 from texoflow.export.code import Code, Expression, Text, call, flat, listing, literal, quoted
 from texoflow.export.code import mapping as dictionary
 from texoflow.spec.common import Ref, parse_ref
 from texoflow.spec.fields import FieldSpec, object_of
-from texoflow.spec.nodes import BranchNode
+from texoflow.spec.nodes import BranchNode, HumanApprovalNode, LoopNode, MapNode, MergeNode
 
 Guard = frozenset[tuple[str, str]] | None
 """When a step runs: always (None), or when one of these branches chose this target."""
@@ -100,8 +100,6 @@ class Step:
     """The variable that holds it, if there is one."""
     only: str | None = None
     """When the variable holds only this field of the result (``text``)."""
-    may_lack: frozenset[str] = frozenset()
-    """Fields that the result only has if a branch led to their step. Without, they are null."""
 
 
 @dataclass
@@ -206,13 +204,40 @@ class Scope:
             value = fixed[ref.root]
             if value is None:  # pragma: no cover - the compiler refuses such a reference
                 raise ValueError(f"{ref} cannot be used here.")
+            if found := self._round_before(ref):
+                node, path = found
+                return _read(value.at(ref.path[:2]), node, path, sure=False)
             return value.at(ref.path)
+        return self._home(ref)._step(ref)
+
+    def _home(self, ref: Ref) -> Scope:
+        """The graph that the step of a reference belongs to: this one, or one around it."""
         scope: Scope | None = self
         while scope is not None and (scope.single or ref.root not in scope.plan.nodes):
             scope = scope.outer
         if scope is None:  # pragma: no cover - the compiler refuses such a reference
             raise ValueError(f"There is no step for {ref}.")
-        return scope._step(ref)
+        return scope
+
+    def _round_before(self, ref: Ref) -> tuple[PlanNode, tuple[str, ...]] | None:
+        """For ``$loop.last.<step>...``: the step, and where in its result."""
+        if ref.root != "loop" or ref.path[:1] != ("last",) or len(ref.path) < 2:
+            return None
+        scope = self
+        while scope.single and scope.outer is not None:  # a map inside the loop
+            scope = scope.outer
+        node = scope.plan.nodes.get(ref.path[1])
+        return (node, ref.path[2:]) if node is not None else None
+
+    def may_lack(self, value: Any) -> frozenset[str]:
+        """The names that are null if they are missing from the value of this reference."""
+        ref = parse_ref(value) if isinstance(value, str) else None
+        if ref is None or ref.root in {"inputs", "item"}:
+            return frozenset()
+        if ref.root == "loop":
+            found = self._round_before(ref)
+            return _may_lack(*found) if found else frozenset()
+        return _may_lack(self._home(ref).plan.nodes[ref.root], ref.path)
 
     def result(self) -> Value:
         """What the one step of a map gave."""
@@ -221,18 +246,19 @@ class Scope:
     def _step(self, ref: Ref) -> Value:
         """What a step gave, or None where the step may have been left out."""
         step = self.steps[ref.root]
+        node = self.plan.nodes[ref.root]
         self.use(ref.root)
         if self.ran(ref.root):
-            return step.value.at(ref.path)
+            return _read(step.value, node, ref.path)
         if step.variable is not None and step.only in {None, *ref.path[:1]}:
             self.may_be_unset(ref.root)
-            rest = ref.path if step.only is None else ref.path[1:]
-            if rest and rest[0] in step.may_lack:
-                found = Value(Code(f"({step.variable} or {{}}).get({quoted(rest[0])})"))
-                return found.at(rest[1:])
-            return Value(Code(step.variable)).at(rest)
+            variable = Value(Code(step.variable))
+            if step.only is not None:
+                return variable.at(ref.path[1:])
+            return _read(variable, node, ref.path)
         condition = self.condition(self.guards[ref.root])
-        return Value(Code(f"({step.value.at(ref.path).code} if {condition} else None)"))
+        whole = _read(step.value, node, ref.path)
+        return Value(Code(f"({whole.code} if {condition} else None)"))
 
     def value(self, value: Any) -> Value:
         """An input value of a step: a reference, plain data, or data with references in it."""
@@ -270,7 +296,8 @@ class Scope:
         if chain is not None and chain[0] not in _LITERAL_NAMES:
             value = self.reference(Ref(chain[0], chain[1]))
             kind = value.type.kind if value.type is not None else "any"
-            return _Written(value.code, _ATOM, kind == "boolean", open=kind == "any")
+            like_true = kind in {"any", "integer", "number"}
+            return _Written(value.code, _ATOM, kind == "boolean", open=like_true)
         if isinstance(node, ast.Name):
             return _constant(_LITERAL_NAMES[node.id])
         if isinstance(node, ast.Constant):
@@ -301,6 +328,8 @@ class Scope:
         """A comparison as Python, written as a person would: ``is None``, ``not ok``."""
         operands = [self._expression(item) for item in (node.left, *node.comparators)]
         if len(node.ops) == 1 and isinstance(node.ops[0], ast.Eq | ast.NotEq):
+            if operands[0].text in {"True", "False"}:  # true == $x is written as $x == true
+                operands.reverse()
             left, right = operands
             if right.text in {"True", "False"} and left.boolean:
                 positive = (right.text == "True") == isinstance(node.ops[0], ast.Eq)
@@ -311,12 +340,47 @@ class Scope:
         for op, left, right in zip(node.ops, operands, operands[1:], strict=False):
             word = _WORDS[type(op)]
             shown = right.within(_COMPARE + 1)
-            if word in {"==", "!="} and {left.text, right.text} & {"None", "True", "False"}:
+            if (
+                len(node.ops) == 1
+                and word in {"==", "!="}
+                and {left.text, right.text} & {"None", "True", "False"}
+            ):
                 word = "is" if word == "==" else "is not"
                 if left.open and shown != "None":  # 1 equals true, but it is not the same
                     word, shown = f"{word[2:]} in".strip(), f"({shown},)"
             text += f" {word} {shown}"
         return _Written(text, _COMPARE, boolean=True)
+
+
+def _may_lack(node: PlanNode, path: tuple[str, ...]) -> frozenset[str]:
+    """The names that may be missing at ``path`` in a step's result, and are null then.
+
+    A merge has no result of a step that a branch led past, and an approval may have no note.
+    """
+    if path and node.body is not None:
+        if isinstance(node.spec, LoopNode) and path[0] in node.body.nodes:
+            return _may_lack(node.body.nodes[path[0]], path[1:])
+        if isinstance(node.spec, MapNode) and path[0].isdigit():
+            return _may_lack(node.body.nodes["node"], path[1:])
+    if path:
+        return frozenset()
+    if isinstance(node.spec, HumanApprovalNode):
+        return frozenset({"note"})
+    is_object = isinstance(node.spec, MergeNode) and node.spec.mode == "object"
+    return frozenset(node.preds) if is_object else frozenset()
+
+
+def _read(value: Value, node: PlanNode, path: tuple[str, ...], *, sure: bool = True) -> Value:
+    """What lies at ``path`` in a step's result. ``sure``: what is known of ``value`` counts."""
+    for index, name in enumerate(path):
+        if name not in _may_lack(node, path[:index]):
+            continue
+        holder = value.at(path[:index])
+        known = holder.type.properties if holder.type is not None else None
+        if sure and index == 0 and name in {*(holder.fields or {}), *(known or {})}:
+            break
+        return Value(Code(f"({holder.code} or {{}}).get({quoted(name)})")).at(path[index + 1 :])
+    return value.at(path)
 
 
 @dataclass

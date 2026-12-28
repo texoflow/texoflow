@@ -34,8 +34,10 @@ import inspect
 import json
 import re
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import asynccontextmanager, contextmanager, nullcontext
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
 from functools import cache, partial
 from pathlib import Path
@@ -158,6 +160,7 @@ async def run(*, question: str) -> dict[str, Any]:
     """Answer a question from the .md and .txt files in example_notes/, and say which files the
     answer came from.
     """
+    question = of_type(question, "string", "The input 'question'")
     async with open_models() as models, asyncio.timeout(120):
         read = await call_tool(READ_FOLDER, {"folder": "example_notes"})
         answer = await run_agent(

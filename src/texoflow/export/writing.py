@@ -12,9 +12,6 @@ from texoflow.errors import TexoError
 from texoflow.export.file import MARK, Exported
 from texoflow.spec.yamlio import atomic_write
 
-_START = 8_000
-"""How far into a file to look for the line that says who wrote it."""
-
 
 def check_place(path: Path, *, replace: bool = False) -> None:
     """Raise ``TexoError`` if an exported file cannot be written to ``path``.
@@ -115,9 +112,13 @@ def is_exported(path: Path) -> bool:
     """Whether an export wrote this file. Only such a file is ever replaced."""
     try:
         with path.open(encoding="utf-8") as file:
-            return MARK in file.read(_START)
+            text = file.read()
     except (OSError, UnicodeDecodeError):
         return False
+    before, _, rest = text.partition('"""')
+    about = rest.partition('"""')[0]
+    comments = all(not line.strip() or line.startswith("#") for line in before.splitlines())
+    return comments and any(line.startswith(MARK) for line in about.splitlines())
 
 
 def _hides_a_module(path: Path) -> bool:

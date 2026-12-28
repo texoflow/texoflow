@@ -36,7 +36,7 @@ import re
 import shutil
 import unicodedata
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any
 
@@ -130,6 +130,7 @@ async def open_models() -> AsyncIterator[dict[str, Model]]:
 
 async def run(*, ticket: str, approver: Approver | None = None) -> dict[str, Any]:
     """Classify a ticket, hand it to the right agent, ask a person before sending."""
+    ticket = of_type(ticket, "string", "The input 'ticket'")
     async with open_models() as models, asyncio.timeout(120) as limit:
         classify = await with_retries(
             lambda: ask_for_json(

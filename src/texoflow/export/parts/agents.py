@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass
 from typing import Any
 
-from texoflow.export.parts.common import as_text
+from texoflow.export.parts.common import as_text, in_time
 from texoflow.export.parts.openai_sdk import Model
 from texoflow.export.parts.questions import ask, ask_for_json
 from texoflow.security.untrusted import UNTRUSTED_NOTE, wrap
@@ -51,7 +50,9 @@ async def run_agent(
         question = wrap(question, "input")
     system = system_text(agent, untrusted=untrusted)
     chosen = models[model or agent.model]
-    async with asyncio.timeout(agent.timeout):
-        if agent.answer is None:
-            return {"text": await ask(chosen, question, system=system)}
-        return await ask_for_json(chosen, question, agent.answer, system=system, check=agent.check)
+    what = f"Agent '{agent.name}'"
+    if agent.answer is None:
+        asked = ask(chosen, question, system=system)
+        return {"text": await in_time(asked, agent.timeout, what=what)}
+    asked = ask_for_json(chosen, question, agent.answer, system=system, check=agent.check)
+    return await in_time(asked, agent.timeout, what=what)

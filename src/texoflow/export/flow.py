@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import keyword
 import re
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -334,7 +335,7 @@ class FlowWriter:
         may_lack = frozenset(preds) - set(always)
         fields = {pred: Value(Code(f"{name}.get({quoted(pred)})")) for pred in may_lack}
         whole_value = Value(Code(name), object_of(types), fields or None)
-        scope.steps[node.id] = Step(whole_value, name, may_lack=may_lack)
+        scope.steps[node.id] = Step(whole_value, name)
         return lines
 
     def approval(self, node: PlanNode, scope: Scope, indent: str) -> list[str]:
@@ -390,7 +391,6 @@ class FlowWriter:
         if isinstance(done.expression, Group) and not done.expression.parts and model is None:
             step = Code(done.expression.opening.removesuffix("("))
         models = [m for m in (node.model, spare) if m is not None] if model else []
-        again = times > 1 or bool(models)
         done.expression = call(
             "with_retries",
             step,
@@ -398,7 +398,7 @@ class FlowWriter:
             times=literal(times) if times > 1 else None,
             wait=literal(retry.backoff_s) if retry and times > 1 and retry.backoff_s != 1 else None,
             timeout=literal(own_limit) if own_limit is not None else None,
-            after_timeout=Code("False") if again and self._runs_functions(node) else None,
+            functions=Code("Functions()") if self._runs_functions(node) else None,
         )
         return done
 
@@ -497,7 +497,7 @@ class FlowWriter:
             whole = value.expression
             function = "render_untrusted" if untrusted else "render"
             known = value.type.properties if value.type is not None else None
-            empty = sorted(set(value.fields or {}) - set(known or {}))  # null if they are missing
+            empty = sorted(scope.may_lack(given) - set(known or {}))  # null if they are missing
             return call(
                 function,
                 self.material.text(template, wish),
@@ -523,7 +523,7 @@ class FlowWriter:
         text = re.sub(r"\r\n?", "\n", template).removesuffix("\n")  # what Jinja does to it
         parts = _PLACE.split(text)
         plain = "".join(parts[::2])
-        if any(sign in plain for sign in ("{{", "{%", "{#", "}}")):
+        if any(sign in plain for sign in ("{{", "{%", "{#", "}}")) or any(map(_odd, parts[1::2])):
             return None
         fields = value.fields
         if fields is None and value.type is not None and value.type.kind == "object":
@@ -805,6 +805,12 @@ _FIXED_HEADERS = frozenset(
     {"host", "content-length", "transfer-encoding", "connection", "upgrade", "te", "trailer"}
 )
 """Headers that say how a request is sent. Texo Flow leaves them to the HTTP client too."""
+
+
+def _odd(place: str) -> bool:
+    """Whether a name in a template means something else to Jinja, or to Python as an argument."""
+    words = {"true", "false", "none", "True", "False", "None", "__debug__"}
+    return place.partition(".")[0] in words or place != unicodedata.normalize("NFKC", place)
 
 
 def _single(code: str) -> str:

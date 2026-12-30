@@ -330,6 +330,36 @@ def test_an_openai_model_that_takes_no_tools_is_pointed_out(
         assert "gpt-6-luna" in found[0].fix
 
 
+@pytest.mark.parametrize(
+    ("described", "warned"),
+    [
+        ("", True),
+        ('input_schema = { q = { type = "string" } }', False),
+        ("input_schema = {}", False),
+    ],
+)
+def test_a_tool_whose_arguments_the_model_must_guess_is_pointed_out(
+    project_copy: Path, described: str, warned: bool
+) -> None:
+    toml = project_copy / "texo.toml"
+    toml.write_text(
+        toml.read_text(encoding="utf-8")
+        + f'\n[tools.stock]\nfunction = "shop:stock"\n{described}\n',
+        encoding="utf-8",
+    )
+    agent = {"name": "A", "description": "d", "task": "t", "model": "fast", "tools": ["stock"]}
+    step = {"type": "agent", "agent": agent, "input": {"q": "x"}}
+    both = flow({"a": step, "b": step}, [["a", "b"]])  # said once, not at every step
+    result = check(Project.load(project_copy), both)
+    found = [d for d in result.diagnostics if d.code == "tool_without_input"]
+    assert result.ok, [d.render() for d in result.errors]
+    assert len(found) == int(warned)
+    if warned:
+        assert found[0].severity == "warning"
+        assert "uses tool 'stock'" in found[0].message
+        assert "[tools.stock]" in found[0].fix
+
+
 def test_fallback_model_is_checked(project: Project) -> None:
     only(check(project, flow({"a": llm(fallback_model="missing")})), "unknown_model")
 

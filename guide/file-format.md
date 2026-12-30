@@ -390,7 +390,7 @@ What a case expects:
 | --- | --- | --- | --- |
 | `function` | text | required | `module:function`, such as `tools:search` in `tools.py`. |
 | `description` | text |  | What it does. Models read it. |
-| `input_schema` | [field](#fields) by name |  | Its arguments. Without it, any are passed on. |
+| `input_schema` | [field](#fields) by name |  | Its arguments; `{}` if it takes none. Without it, any are passed on, and a model has to guess them. |
 | `output_schema` | [field](#fields) by name |  | The fields it returns; checked at run time. |
 | `output_trust` | `trusted`, `untrusted` | `trusted` | `untrusted` if it returns web, email or file content. |
 | `reads_private` | true or false | `false` | It reads private data or a secret. |

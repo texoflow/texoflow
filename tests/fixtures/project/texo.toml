@@ -17,9 +17,13 @@ local = "ollama:llama3.2"
 
 [tools.web_search]
 function = "fixture_tools:web_search"
+input_schema = { query = { type = "string" } }
 output_trust = "untrusted"
 outbound = true
 output_schema = { results = { type = "array", items = { type = "string" } } }
+
+[tools.anything]  # its arguments are not described, so a step may pass any
+function = "fixture_tools:anything"
 
 [tools.read_url]
 function = "fixture_tools:read_url"

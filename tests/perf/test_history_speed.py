@@ -71,10 +71,10 @@ def test_a_step_may_read_the_history_from_a_thread(make_flow: FlowFactory) -> No
         return {"results": [run.status, *store.nodes(run.run_id)]}
 
     text = """
-        nodes: {a: {type: transform, set: {n: 1}}, b: {type: tool, tool: web_search}}
+        nodes: {a: {type: transform, set: {n: 1}}, b: {type: tool, tool: anything}}
         edges: [[a, b]]
     """
-    flow = holder["flow"] = make_flow(text, tools={"web_search": look})
+    flow = holder["flow"] = make_flow(text, tools={"anything": look})
     result = flow.run().raise_for_status()
     assert result.nodes["b"].output == {"results": ["running", "a"]}
 

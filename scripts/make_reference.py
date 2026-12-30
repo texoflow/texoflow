@@ -164,7 +164,8 @@ ABOUT = {
     "ProviderConfig.timeout_s": "Seconds to wait for an answer.",
     "ToolConfig.function": "`module:function`, such as `tools:search` in `tools.py`.",
     "ToolConfig.description": "What it does. Models read it.",
-    "ToolConfig.input_schema": "Its arguments. Without it, any are passed on.",
+    "ToolConfig.input_schema": "Its arguments; `{}` if it takes none. Without it, any are passed "
+    "on, and a model has to guess them.",
     "ToolConfig.output_schema": "The fields it returns; checked at run time.",
     "ToolConfig.output_trust": "`untrusted` if it returns web, email or file content.",
     "ToolConfig.reads_private": "It reads private data or a secret.",

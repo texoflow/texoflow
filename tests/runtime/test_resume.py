@@ -154,7 +154,7 @@ def test_an_answer_without_a_note_passes_none_on(make_flow: FlowFactory) -> None
     """A function that takes only the two others would fail on a third argument."""
     seen: list[Any] = []
 
-    def web_search(approved: bool, value: str) -> dict[str, Any]:
+    def anything(approved: bool, value: str) -> dict[str, Any]:
         seen.append((approved, value))
         return {"results": []}
 
@@ -162,12 +162,12 @@ def test_an_answer_without_a_note_passes_none_on(make_flow: FlowFactory) -> None
         """
         nodes:
           ask: {type: human_approval, input: Hello}
-          use: {type: tool, tool: web_search, input: $ask}
+          use: {type: tool, tool: anything, input: $ask}
           say: {type: branch, cases: [{when: $ask.note == null, goto: end}], default: end}
           end: {type: transform, set: {all: $ask}}
         edges: [[ask, use], [use, say], [say, end]]
         """,
-        tools={"web_search": web_search},
+        tools={"anything": anything},
     )
     done = flow.resume(flow.run().run_id, approved=True).raise_for_status()
     assert seen == [(True, "Hello")]

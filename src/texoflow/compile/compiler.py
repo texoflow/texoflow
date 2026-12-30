@@ -184,6 +184,7 @@ class _Compiler:
         self.diagnostics: list[Diagnostic] = []
         self.used_secrets: dict[str, str] = {}
         self.checked_agents: set[str] = set()
+        self.undescribed_tools: set[str] = set()
         self.read_prompts: set[str] = set()
         agents, broken = project.readable_agents()
         self.library: dict[str, AgentSpec] = {k: d.model for k, d in agents.items()}
@@ -691,6 +692,8 @@ class _Compiler:
                     (*scope.loc, node),
                     node,
                 )
+            else:
+                self.check_tool_described(tool, node, scope, label)
         for delegate in agent.delegates:
             if delegate in self.broken_agents and delegate not in self.library:
                 continue
@@ -707,6 +710,23 @@ class _Compiler:
                 )
             else:
                 self.check_library_agent(delegate, node, scope)
+
+    def check_tool_described(self, tool: str, node: str, scope: _Scope, label: str) -> None:
+        """Warn, once for each tool, when the model is not told which arguments the tool takes."""
+        if self.project.config.tools[tool].input_schema is not None or (
+            tool in self.undescribed_tools
+        ):
+            return
+        self.undescribed_tools.add(tool)
+        self.report(
+            "tool_without_input",
+            f"{label} uses tool '{tool}', but the model is not told which arguments it takes.",
+            f"Add them to [tools.{tool}] in texo.toml, such as "
+            'input_schema = { query = { type = "string" } }. If it takes none: input_schema = {}',
+            (*scope.loc, node),
+            node,
+            severity="warning",
+        )
 
     def check_takes_tools(self, ref: ModelRef, node: str, scope: _Scope, label: str) -> None:
         """Warn about an OpenAI model whose first call would be refused, after earlier steps ran."""

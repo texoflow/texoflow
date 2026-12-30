@@ -1,4 +1,9 @@
-# Texo Flow
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/texoflow/texoflow/main/guide/images/logo-dark.svg">
+    <img src="https://raw.githubusercontent.com/texoflow/texoflow/main/guide/images/logo-light.svg" alt="Texo Flow" height="64">
+  </picture>
+</h1>
 
 Texo Flow is a Python library for building AI agents and joining them into workflows, on a canvas or
 in code. A workflow is a text file in your own project. Your program loads it and runs it: no server,

@@ -41,6 +41,7 @@ PAGES = [
 ]
 BLOCK = re.compile(r"^( *)```(\w+)\n(.*?)^ *```$", re.MULTILINE | re.DOTALL)
 LINK = re.compile(r"\]\(([^)\s]+)\)")
+PICTURE = re.compile(r'\bsrc(?:set)?="([^"\s]+)"')
 HOME = "https://github.com/texoflow/texoflow/blob/main/"
 PICTURES = "https://raw.githubusercontent.com/texoflow/texoflow/main/"
 
@@ -107,7 +108,8 @@ def ids(page: Path) -> str:
 
 @pytest.mark.parametrize("page", PAGES, ids=ids)
 def test_links_lead_somewhere(page: Path) -> None:
-    for link in LINK.findall(page.read_text(encoding="utf-8")):
+    text = page.read_text(encoding="utf-8")
+    for link in LINK.findall(text) + PICTURE.findall(text):
         target, _, anchor = link.partition("#")
         for start in (HOME, PICTURES):
             target = target.replace(start, f"{ROOT.as_posix()}/")
@@ -116,6 +118,17 @@ def test_links_lead_somewhere(page: Path) -> None:
         file = (page.parent / target).resolve() if target else page
         assert file.is_file(), f"{page.name}: {link}"
         assert not anchor or anchor in anchors(file), f"{page.name}: {link}"
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_the_logo_has_the_shapes_of_the_icon(mode: str) -> None:
+    """The threads are drawn in several files; a change to one has to reach the others."""
+    icon = (ROOT / "frontend/public/favicon.svg").read_text(encoding="utf-8")
+    threads = re.findall(r' d="([^"]+)"', icon)
+    assert len(threads) == 2
+    for file in (f"guide/images/logo-{mode}.svg", "frontend/src/panels/TopBar.tsx"):
+        text = (ROOT / file).read_text(encoding="utf-8")
+        assert all(shape in text for shape in threads), file
 
 
 @pytest.mark.parametrize("page", PAGES, ids=ids)

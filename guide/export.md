@@ -141,5 +141,5 @@ Each reason comes with a way to solve it.
 ## How it is tested
 
 Workflows run in Texo Flow and as exported files against the same imitated server. The requests and the results
-have to be equal, for each SDK. No exported file has been tried with a real model of OpenAI, Anthropic or
-Google yet.
+have to be equal, for each SDK. Five exported workflows, one with an approval and one with a tool, have also
+run with a real Gemini model. No exported file has been tried with a real model of OpenAI or Anthropic yet.

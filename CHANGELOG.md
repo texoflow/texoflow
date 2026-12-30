@@ -9,9 +9,7 @@ will say so here.
 
 Nothing yet.
 
-## [0.2.0rc1] - 2026-12-28
-
-A trial of 0.2.0, on TestPyPI only.
+## [0.2.0] - 2026-12-30
 
 **Look at your workflows with `texo lint`.** Two mistakes that were ignored before now stop a workflow from loading:
 an output's `default:` that does not fit its type, and an input that a tool does not take.
@@ -49,6 +47,8 @@ an output's `default:` that does not fit its type, and an input that a tool does
 - `texo lint` reports an input that a tool does not take, such as a misspelled one, as a mistake. It warns when a step's
   address is on a host that `permissions.network` does not allow; a run would refuse it.
 - An agent file with a mistake is reported once. Before, every step that uses the agent was reported too.
+- `texo lint` warns when an agent may use a tool whose arguments are not described in `texo.toml`. The model has to guess
+  them, and may call the tool with none. A tool that takes none says so with `input_schema = {}`.
 - `texo runs rm` deletes nothing if one of the ids does not exist.
 - `texo doctor` says when a secret that a step uses is not allowed for that step's host, with the command that allows it.
 
@@ -88,6 +88,10 @@ an output's `default:` that does not fit its type, and an input that a tool does
 - `texo runs show --json` masks keys also where a letter such as `é` stands next to them, and the errors of steps are
   masked once more at the end of a run.
 - Values that are replaced in the run history are overwritten in the file. They could be left in its unused parts.
+
+## [0.2.0rc1] - 2026-12-28
+
+A trial of 0.2.0, on TestPyPI only.
 
 ## [0.1.1] - 2026-12-27
 
@@ -195,7 +199,8 @@ The first version.
 
 A trial of 0.1.0, on TestPyPI only.
 
-[Unreleased]: https://github.com/texoflow/texoflow/compare/v0.2.0rc1...main
+[Unreleased]: https://github.com/texoflow/texoflow/compare/v0.2.0...main
+[0.2.0]: https://github.com/texoflow/texoflow/releases/tag/v0.2.0
 [0.2.0rc1]: https://github.com/texoflow/texoflow/releases/tag/v0.2.0rc1
 [0.1.1]: https://github.com/texoflow/texoflow/releases/tag/v0.1.1
 [0.1.0]: https://github.com/texoflow/texoflow/releases/tag/v0.1.0

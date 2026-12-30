@@ -1,6 +1,6 @@
 ---
 name: security-reviewer
-description: Reviews Texo Flow changes for security problems. Use after each build phase listed in docs/MASTER_PROMPT.md.
+description: Reviews Texo Flow changes for security problems. Use after each larger change, as docs/PROCESS.md says.
 tools: Read, Grep, Glob
 ---
 Review the current changes against docs/SPEC.md "Security model" and "Clarifications". Report only issues that could cause

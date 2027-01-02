@@ -411,7 +411,7 @@ What a case expects:
 | `token` | text |  | `secret:<name>`, sent to `url` as a bearer token. |
 | `token_header` | text |  | The header for the token, if the service wants another one. |
 | `timeout_s` | number, 1 to 600 | `60.0` | Seconds one call may take. |
-| `data` | list of text |  | Files of the project that the program changes, as `{project}/...`. Without this, each change would ask for trust again. |
+| `data` | list of text |  | Files and folders of the project that the program reads or changes, and never runs, as `{project}/...`. Changes in them do not ask for trust again. |
 
 ### `[limits]`
 

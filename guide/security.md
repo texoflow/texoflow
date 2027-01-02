@@ -74,7 +74,8 @@ used for another one. Nothing approves itself: without an answer, the run stays 
   `texo secrets allow`. Changing a workflow or `texo.toml` is not enough to send it elsewhere. This does
   not hold for keys [your program or CI passes in](python.md#secrets-on-a-server).
 - A key that looks like another company's is not sent to a model provider, whatever its name says.
-- A model provider's key is never given to a tool or an `http` step, unless you allowed that step's host for it.
+- A model provider's key is never given to a tool, an MCP server or an `http` step, unless you allowed that step's
+  host for it.
 - A model provider's address comes from `texo.toml`. `permissions.network` is for steps and tools, and does not
   limit it: look at `[providers]` in a project that you got from somebody else.
 - Values are masked in errors, logs, saved runs and results.
@@ -86,8 +87,17 @@ used for another one. Nothing approves itself: without an answer, the run stays 
 It listens on `127.0.0.1` only. Each session has its own secret address, and requests from other websites
 are refused. It loads nothing from the internet and sends no usage data.
 
+## MCP servers
+
+A project can name programs to start, and projects are cloned. So a [server](mcp.md) starts only after you have
+looked at its command, its files and its tools at a terminal. Your yes is kept outside the project and holds for
+exactly that state: every change asks again. What a server answers is always untrusted, and what it says about its
+own tools is never believed.
+
 ## What it does not protect you from
 
+- **MCP servers on your computer.** You decide whether one starts. After that it runs with all your rights, like
+  any program you install. `permissions` decide who may call it, not what it does.
 - **Your own Python tools.** They run in your program with all its rights. Labels describe what they do;
   nothing enforces it for code that does not use the `texo` parameter.
 - **Wrong labels.** A tool that sends data but does not say `outbound = true` hides a way out.
@@ -104,6 +114,8 @@ are refused. It loads nothing from the internet and sends no usage data.
 | --- | --- |
 | A page or email tells an agent to send data away | Hosts are allowed one by one; the dangerous mix is refused |
 | A workflow file from somebody else | It cannot run code of its own, reach what it does not list, or use a key at a new host |
+| A cloned project starts a program of its own | An MCP server needs your yes at a terminal, for exactly this command and these files |
+| An MCP server changes what its tools do, or hides instructions in them | The definitions you read are compared at each start; text that does not show on screen is refused |
 | A redirect or a changed DNS answer leads to an internal server | Redirects are not followed; the address is checked, and the checked address is used |
 | A value looks harmless in the approval and is not | Hidden characters are shown; the answer is sealed to the value |
 | A key ends up in Git | A workflow, agent or prompt with a well-known kind of key is refused; `texo doctor` searches the project, except installed packages and build folders |

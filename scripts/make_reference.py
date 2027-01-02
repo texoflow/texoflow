@@ -185,8 +185,8 @@ ABOUT = {
     "McpConfig.token": "`secret:<name>`, sent to `url` as a bearer token.",
     "McpConfig.token_header": "The header for the token, if the service wants another one.",
     "McpConfig.timeout_s": "Seconds one call may take.",
-    "McpConfig.data": "Files of the project that the program changes, as `{project}/...`. Without "
-    "this, each change would ask for trust again.",
+    "McpConfig.data": "Files and folders of the project that the program reads or changes, and "
+    "never runs, as `{project}/...`. Changes in them do not ask for trust again.",
     "ProjectLimits.max_cost_usd_per_run": "Spending of one run, in US dollars; 0 as above.",
     "ProjectLimits.max_cost_usd_per_day": "Spending since midnight, all runs together; 0 as above.",
     "PriceConfig.input": "US dollars for a million input tokens.",

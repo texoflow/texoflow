@@ -166,6 +166,10 @@ A function that is not in your project is refused, because a model could call it
 small function of your own that calls it. If you trust every way it could be called, add
 `installed = true` to the tool.
 
+### Tools of other programs and services
+
+Many offer their functions through MCP. [Tools from MCP servers](mcp.md) says how to use them.
+
 ### A tool with a secret
 
 ```python

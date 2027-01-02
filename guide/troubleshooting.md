@@ -143,6 +143,24 @@ edges:
 Or remove one of the three: perhaps the agent can do its work without the private data. `accept_risk` changes
 nothing about the danger. It only lets the workflow load, so keep it for texts that nobody outside can write.
 
+## An MCP server is not used
+
+```text
+error: node 'count': The MCP server 'shop' is not trusted on this computer, so it was not started.
+  Fix: Look at it and decide with: texo mcp trust shop. On a server or in CI, set TEXO_TRUST_MCP to what texo mcp trust shop --check prints.
+```
+
+A server starts only after [you have looked at it](mcp.md#look-at-it-then-trust-it). If it says that the server has
+changed, somebody changed its command, its files or its tools since then. The message names what it was.
+
+If every run asks again, the server probably writes into its own folder. Name those files in
+[`data`](mcp.md#files-that-change).
+
+- `was not found`: the program is not installed, or only in the project's folder, which is not searched.
+- `did not start`: the message ends with what the program wrote. Often a package is missing. With `{python}`, the
+  server uses the packages of the Python that runs Texo Flow.
+- `may have taken effect all the same`: see [when a call fails](mcp.md#when-a-call-fails).
+
 ## A run cannot be resumed
 
 ```text

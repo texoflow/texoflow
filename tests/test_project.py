@@ -24,7 +24,7 @@ def test_fixture_project_loads(project: Project) -> None:
 
 
 def test_resolve_alias_and_direct_models(project: Project) -> None:
-    assert project.resolve_model("fast") == ModelRef("openai", "gpt-4.1-mini", alias="fast")
+    assert project.resolve_model("fast") == ModelRef("openai", "gpt-5.4-mini", alias="fast")
     assert project.resolve_model("ollama:qwen3") == ModelRef("ollama", "qwen3", alias=None)
     assert project.resolve_model("nope") is None
     assert project.resolve_model("unknown:model") is None

@@ -293,7 +293,7 @@ def test_agent_load_and_run_with_keyword_input(project_copy: Path) -> None:
     result = researcher.run(question="What changed?")
     assert result.output == FINAL
     assert json.loads(fake.calls[0].messages[1].content) == {"question": "What changed?"}
-    assert fake.calls[0].model == "gpt-4.1"  # 'smart' from the fixture's texo.toml
+    assert fake.calls[0].model == "gpt-5.4"  # 'smart' from the fixture's texo.toml
 
 
 def test_agent_save_then_load(tmp_path: Path) -> None:

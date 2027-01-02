@@ -10,6 +10,11 @@ import pytest
 SRC = Path(__file__).resolve().parents[1] / "src" / "texoflow"
 
 BANNED_CALLS = {"eval", "exec", "compile", "__import__"}
+TYPES_FROM_TEXT = {
+    "create_model", "ForwardRef", "TypeAdapter", "get_type_hints", "evaluate_forward_ref",
+}  # fmt: skip
+"""Given the name of a type as text, these evaluate it as Python. In December 2026, Langflow was
+attacked with a workflow file whose type names got that far (CVE-2026-19295)."""
 BANNED_ATTR_CALLS = {
     ("os", "system"),
     ("os", "popen"),
@@ -32,6 +37,9 @@ def _violations(path: Path) -> list[str]:
             func = node.func
             if isinstance(func, ast.Name) and func.id in BANNED_CALLS:
                 found.append(f"{func.id}()")
+            name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+            if name in TYPES_FROM_TEXT:
+                found.append(f"{name}()")
             if (
                 isinstance(func, ast.Attribute)
                 and isinstance(func.value, ast.Name)
@@ -75,7 +83,9 @@ def test_scanner_catches_each_banned_pattern(tmp_path: Path) -> None:
         "exec('x = 1')\n"
         "os.system('ls')\n"
         "subprocess.run('ls', shell=True)\n"
-        "YAML(typ='unsafe')\n",
+        "YAML(typ='unsafe')\n"
+        "pydantic.create_model('M', x=(text, ...))\n"
+        "TypeAdapter(text)\n",
         encoding="utf-8",
     )
     found = _violations(sample)
@@ -86,6 +96,8 @@ def test_scanner_catches_each_banned_pattern(tmp_path: Path) -> None:
         "exec()",
         "os.system()",
         "shell=True",
+        "create_model()",
+        "TypeAdapter()",
     ]:
         assert expected in found
     assert "YAML(typ='unsafe')" in found

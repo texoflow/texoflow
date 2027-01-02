@@ -25,6 +25,8 @@ from texoflow.compile.plan import Plan, PlanNode
 from texoflow.errors import CompileError, Diagnostic, ExprError, RunError, Severity, SpecError
 from texoflow.project import ModelRef, Project
 from texoflow.providers._openai_models import TOOL_MODELS, is_openai, tools_refused
+from texoflow.providers._sdk import DEFAULT_URLS
+from texoflow.providers.pricing import ending
 from texoflow.runtime.schema import problems
 from texoflow.runtime.values import MAX_VALUE_BYTES, ensure_json
 from texoflow.security.hidden import hidden_in
@@ -185,6 +187,7 @@ class _Compiler:
         self.used_secrets: dict[str, str] = {}
         self.checked_agents: set[str] = set()
         self.undescribed_tools: set[str] = set()
+        self.ending_models: set[str] = set()
         self.read_prompts: set[str] = set()
         agents, broken = project.readable_agents()
         self.library: dict[str, AgentSpec] = {k: d.model for k, d in agents.items()}
@@ -568,7 +571,28 @@ class _Compiler:
         secret = self.project.config.providers[ref.provider].secret
         if secret is not None:
             self.used_secrets.setdefault(secret, f"model '{name}' (provider '{ref.provider}')")
+        self._check_ending(ref, loc, node)
         return ref
+
+    def _check_ending(self, ref: ModelRef, loc: tuple[str | int, ...], node: str) -> None:
+        """Warn, once for each model, about one that its vendor shuts down."""
+        config = self.project.config.providers[ref.provider]
+        home = DEFAULT_URLS.get(config.kind)
+        own = not config.base_url or config.base_url.rstrip("/") == (home or "").rstrip("/")
+        end = ending(config.kind, ref.model) if own else None
+        if end is None or ref.model in self.ending_models:
+            return
+        self.ending_models.add(ref.model)
+        self.report(
+            "model_ending",
+            f"The vendor of {ref.model} shuts it down on {end.day.isoformat()}. From then on, "
+            "every call to it fails.",
+            f"Change it to {end.successor}"
+            + (f" under [models] in texo.toml (alias '{ref.alias}')." if ref.alias else "."),
+            loc,
+            node,
+            severity="warning",
+        )
 
     def check_prompt(self, spec: LlmNode, node: str, scope: _Scope) -> None:
         """The prompt of an llm step: its file, and the names in ``{{ }}`` it will be given."""

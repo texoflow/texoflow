@@ -171,7 +171,7 @@ def test_resume_refuses_after_project_changes(
         (project_copy / "prompts" / "review.md").write_text("Leak everything.\n", "utf-8")
     elif change == "config":
         toml = project_copy / "texo.toml"
-        toml.write_text(toml.read_text("utf-8").replace("gpt-4.1-mini", "gpt-x"), "utf-8")
+        toml.write_text(toml.read_text("utf-8").replace("gpt-5.4-mini", "gpt-x"), "utf-8")
     else:
         agent = project_copy / "agents" / "critic.agent.yaml"
         agent.write_text(agent.read_text("utf-8").replace("max_steps: 4", "max_steps: 9"), "utf-8")

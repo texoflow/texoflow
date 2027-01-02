@@ -266,7 +266,7 @@ class ProjectConfig(SpecModel):
         for key in value:
             if not (_MODEL_RE.fullmatch(key) and key.isprintable()):
                 raise ValueError(
-                    f"price '{key}' must be named 'provider:model', like 'openai:gpt-4.1'"
+                    f"price '{key}' must be named 'provider:model', like 'openai:gpt-6-luna'"
                 )
         return value
 

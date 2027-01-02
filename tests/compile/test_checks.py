@@ -331,6 +331,34 @@ def test_an_openai_model_that_takes_no_tools_is_pointed_out(
 
 
 @pytest.mark.parametrize(
+    ("target", "said"),
+    [
+        ("openai:gpt-4o-mini", ["2027-01-14", "gpt-6-luna"]),
+        ("openai:gpt-6-luna", []),
+        ("gateway:gpt-4o-mini", []),  # a gateway may keep it longer
+    ],
+)
+def test_a_model_that_its_vendor_shuts_down_is_pointed_out_once(
+    project_copy: Path, target: str, said: list[str]
+) -> None:
+    toml = project_copy / "texo.toml"
+    toml.write_text(
+        toml.read_text(encoding="utf-8")
+        + '\n[providers.gateway]\nkind = "openai_compat"\nbase_url = "https://gateway.test/v1"\n',
+        encoding="utf-8",
+    )
+    both = flow({"a": llm(model=target), "b": llm(model=target)}, [["a", "b"]])
+    result = check(Project.load(project_copy), both)
+    found = [d for d in result.diagnostics if d.code == "model_ending"]
+    assert result.ok, [d.render() for d in result.errors]
+    assert len(found) == bool(said)
+    for d in found:
+        assert d.severity == "warning"
+        assert said[0] in d.message
+        assert said[1] in d.fix
+
+
+@pytest.mark.parametrize(
     ("described", "warned"),
     [
         ("", True),

@@ -17,8 +17,8 @@ def test_support_triage_plan(project: Project) -> None:
     assert plan.order == ("classify", "route", "approve")
     assert plan.nodes["route"].preds == ("classify",)
     assert plan.nodes["classify"].preds == ()
-    assert plan.nodes["classify"].model == ModelRef("openai", "gpt-4.1-mini", alias="fast")
-    assert plan.nodes["route"].model == ModelRef("openai", "gpt-4.1-mini", alias="fast")
+    assert plan.nodes["classify"].model == ModelRef("openai", "gpt-5.4-mini", alias="fast")
+    assert plan.nodes["route"].model == ModelRef("openai", "gpt-5.4-mini", alias="fast")
     assert plan.outputs == {"reply": "$approve.value"}
     assert plan.secrets == frozenset({"openai"})
     approve = plan.nodes["approve"].output_type

@@ -103,7 +103,7 @@ def test_node_timeout(make_flow: FlowFactory) -> None:
 
 def test_fallback_model_is_used_when_the_first_fails(make_flow: FlowFactory) -> None:
     def answer(request: ChatRequest) -> str | ProviderError:
-        if request.model == "gpt-4.1-mini":
+        if request.model == "gpt-5.4-mini":
             return ProviderError("provider down", retryable=True)
         return f"answered by {request.model}"
 
@@ -112,7 +112,7 @@ def test_fallback_model_is_used_when_the_first_fails(make_flow: FlowFactory) -> 
     result = flow.run(q="x")
     assert result.outputs == {"answer": "answered by llama3.2"}
     assert result.nodes["ask"].meta == {"fallback_model": "local"}
-    assert [c.model for c in fake.calls] == ["gpt-4.1-mini", "llama3.2"]
+    assert [c.model for c in fake.calls] == ["gpt-5.4-mini", "llama3.2"]
 
 
 def test_schema_repair_retries_once_with_the_problems(make_flow: FlowFactory) -> None:

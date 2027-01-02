@@ -281,7 +281,7 @@ def test_schema_messages_redact_before_quoting() -> None:
 class Unusable:
     async def complete(self, request: ChatRequest) -> ChatResponse:
         error = ProviderError("bad tool JSON", "retry", retryable=True)
-        error.usage = Usage(1_000_000, 0)
+        error.usage = Usage(400_000, 0)
         raise error
 
 
@@ -293,7 +293,7 @@ def test_answers_that_cannot_be_used_are_still_charged(make_flow: FlowFactory) -
     )
     result = flow.run()
     assert result.status == "failed"
-    assert result.cost_usd == pytest.approx(3 * 0.40)  # gpt-4.1-mini input, three attempts
+    assert result.cost_usd == pytest.approx(3 * 0.30)  # gpt-5.4-mini input, three attempts
 
 
 # ------------------------------------------------- L3, L4, L5, L7, L8

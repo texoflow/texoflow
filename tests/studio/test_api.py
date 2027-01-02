@@ -15,7 +15,7 @@ from texoflow.studio.workspace import Workspace
 def test_the_project_overview_names_no_secret(studio: Studio) -> None:
     overview = studio.get("/api/project").json()
     assert overview["name"] == "fixture"
-    assert {"alias": "fast", "target": "openai:gpt-4.1-mini"} in overview["models"]
+    assert {"alias": "fast", "target": "openai:gpt-5.4-mini"} in overview["models"]
     search = next(t for t in overview["tools"] if t["name"] == "web_search")
     assert (search["untrusted"], search["outbound"]) == (True, True)
     assert "secret" not in json.dumps(overview)

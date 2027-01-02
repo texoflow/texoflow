@@ -141,7 +141,7 @@ def test_llm_node_without_schema_gives_text(make_flow: FlowFactory) -> None:
     )
     assert flow.run(q="Why?").outputs == {"answer": "A short answer."}
     request = fake.calls[0]
-    assert request.model == "gpt-4.1-mini"  # the alias 'fast' resolved through texo.toml
+    assert request.model == "gpt-5.4-mini"  # the alias 'fast' resolved through texo.toml
     assert request.messages[-1].content.startswith("Answer briefly.\n\nInput:")
     assert '"q": "Why?"' in request.messages[-1].content
 

@@ -240,7 +240,7 @@ def test_a_failed_step_shows_what_it_took(make_flow: FlowFactory) -> None:
 )
 def test_the_fallback_model_works_inside_steps(make_flow: FlowFactory, outside: str) -> None:
     def answer(request: Any) -> str:
-        if request.model == "gpt-4.1-mini":
+        if request.model == "gpt-5.4-mini":
             raise RunError("down", "wait")
         return "from the other model"
 

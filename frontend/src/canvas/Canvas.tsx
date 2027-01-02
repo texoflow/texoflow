@@ -90,7 +90,7 @@ const EDGE_TYPES = { thread: ThreadLine };
 
 /** What the library puts on a drag: a library agent, or a kind of step. */
 export const DRAG_TYPE = "application/x-texo-step";
-export type Dropped = { agent: string } | { kind: string };
+export type Dropped = { agent: string } | { kind: string } | { tool: string };
 
 /**
  * Where threads join a step. React Flow would measure this, but forgets it whenever a step is

@@ -122,6 +122,23 @@ export function useProject(flowName: string | null, onRunEvent: (event: StudioEv
     [load, loadFlow],
   );
 
+  // What a person trusts is kept outside the project, so no file here changes when they have
+  // typed the command in a terminal. Coming back to this window is when it is looked at again.
+  const waiting = state?.project.servers.some((server) => server.state !== "trusted") ?? false;
+  useEffect(() => {
+    if (!waiting) {
+      return;
+    }
+    const again = () => {
+      void load();
+      loadFlow(wanted.current);
+    };
+    window.addEventListener("focus", again);
+    return () => {
+      window.removeEventListener("focus", again);
+    };
+  }, [waiting, load, loadFlow]);
+
   const reload = useCallback(() => {
     void load();
     loadFlow(wanted.current);

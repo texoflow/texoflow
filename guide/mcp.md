@@ -186,6 +186,12 @@ cases:
       outputs: {found: {blue wool: 0}}
 ```
 
+## In the Studio
+
+The library's "Steps" tab lists the tools of the project, where each one comes from and what it may do. If a workflow
+needs a server that you have not trusted, it shows a warning with the command to type. The Studio can run such a
+workflow after that, but it has no button for trust: you decide in a terminal, where you see everything first.
+
 ## When a call fails
 
 A server starts at the first call of a run and ends with the run. A call has 60 seconds; `timeout_s` under

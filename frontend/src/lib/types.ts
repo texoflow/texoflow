@@ -157,12 +157,35 @@ export interface Advice {
   next: string[];
 }
 
+export interface Tool {
+  name: string;
+  description: string;
+  /** The MCP server it belongs to, or null for a Python function of the project. */
+  server: string | null;
+  untrusted: boolean;
+  reads_private: boolean;
+  outbound: boolean;
+}
+
+export interface Server {
+  name: string;
+  /** What it is, such as "npx, a program on this computer". */
+  what: string;
+  state: "trusted" | "not trusted" | "cannot start";
+  why: string;
+  fix: string;
+  /** What to type to look at it and decide. Null when that would not help. */
+  command: string | null;
+}
+
 export interface Project {
   name: string;
   folder: string;
   version: string;
   models: { alias: string; target: string }[];
-  tools: { name: string; description: string }[];
+  tools: Tool[];
+  /** The MCP servers, and whether they could be used on this computer. */
+  servers: Server[];
   /** The SDKs a workflow can be exported for. */
   export_targets: { name: string; title: string }[];
   diagnostics: Diagnostic[];

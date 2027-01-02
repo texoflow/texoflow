@@ -93,6 +93,8 @@ class CompileResult:
 
     plan: Plan | None
     diagnostics: list[Diagnostic]
+    servers: Mapping[str, str] = field(default_factory=dict)
+    """Each MCP server the workflow uses, with the first step that does."""
 
     @property
     def errors(self) -> list[Diagnostic]:
@@ -193,7 +195,8 @@ class _Compiler:
         self.used_secrets: dict[str, str] = {}
         self.checked_agents: set[str] = set()
         self.undescribed_tools: set[str] = set()
-        self.servers_checked: set[str] = set()
+        self.servers: dict[str, str] = {}
+        self.skills_checked: set[str] = set()
         self.definitions: dict[str, Definition | None] = {}
         self.ending_models: set[str] = set()
         self.read_prompts: set[str] = set()
@@ -768,8 +771,8 @@ class _Compiler:
                     node,
                 )
         self.definitions[tool] = found
-        if server not in self.servers_checked:
-            self.servers_checked.add(server)
+        if server not in self.servers:
+            self.servers[server] = _node_path(loc, node) or node
             self._check_server(server, node, loc)
         return found
 
@@ -1470,7 +1473,7 @@ class _Compiler:
         )
         self.check_defaults(flow.inputs, "inputs", "Input")
         self.check_defaults(flow.outputs, "outputs", "Output")
-        return CompileResult(plan, self.diagnostics)
+        return CompileResult(plan, self.diagnostics, self.servers)
 
     def check_defaults(self, fields: Mapping[str, FieldSpec], part: str, word: str) -> None:
         """Report each ``default:`` of the workflow's inputs or outputs that does not fit."""

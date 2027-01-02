@@ -216,7 +216,7 @@ def state(notes):
 def test_trust_and_back(notes, home):
     assert state(notes)[0] == launch.NOT_TRUSTED
     project = notes.trust()
-    assert state(notes) == (launch.TRUSTED, "")
+    assert state(notes) == (launch.TRUSTED, "", "")
     saved = next(home.rglob(trust.STORE_NAME))
     assert notes.root not in saved.parents
     assert trust.forget(project, "notes")

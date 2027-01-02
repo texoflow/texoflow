@@ -74,7 +74,7 @@ def servers() -> int:
         return EXIT_OK
     rows = []
     for name, config in project.config.mcp.items():
-        state, _ = launch.state(project, name)
+        state = launch.state(project, name).word
         tools = ", ".join(project.config.tools_of(name)) or "none"
         rows.append((name, config.describe(), tools, state))
     out.table(("SERVER", "WHAT", "TOOLS", "STATE"), rows)
@@ -98,7 +98,7 @@ def check(name: str) -> int:
     """Say what the server is now and whether it is trusted. Starts nothing."""
     project = _project()
     _server(project, name)
-    state, why = launch.state(project, name)
+    state, why, _ = launch.state(project, name)
     good = state == launch.TRUSTED
     out.status(state, "ok" if good else "warning", escape(why or f"'{name}' may be used."))
     if state != launch.BROKEN:

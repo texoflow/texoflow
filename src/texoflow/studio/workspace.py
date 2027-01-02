@@ -17,7 +17,7 @@ from typing import Any
 
 from texoflow._version import __version__
 from texoflow.cli.scaffold import Written, add_template
-from texoflow.compile import compile_document, compile_flow
+from texoflow.compile import CompileResult, compile_document, compile_flow
 from texoflow.compile.score import determinism
 from texoflow.errors import Diagnostic, SpecError, TexoError
 from texoflow.export.targets import TARGETS
@@ -184,7 +184,8 @@ class Workspace:
             doc = self._kept.flow(path)
             shown["spec"] = model_data(doc.model)
             shown["determinism"] = determinism(doc.model).as_json()
-            problems += compile_document(doc, self._project_to_check()).diagnostics
+            project = self._project_to_check()
+            problems += _with_servers(compile_document(doc, project), project)
         except SpecError as exc:
             problems += exc.diagnostics
         shown["diagnostics"] = self._diagnostics(problems)
@@ -209,7 +210,8 @@ class Workspace:
             spec = validate(FlowSpec, dict(data), path)
         except SpecError as exc:
             return {"diagnostics": self._diagnostics(exc.diagnostics), "determinism": None}
-        problems = compile_flow(spec, self._project_to_check()).diagnostics
+        project = self._project_to_check()
+        problems = _with_servers(compile_flow(spec, project), project)
         return {
             "diagnostics": self._diagnostics(problems),
             "determinism": determinism(spec).as_json(),
@@ -420,9 +422,40 @@ def _servers(project: Project) -> list[dict[str, Any]]:
 
     found = []
     for name, config in project.config.mcp.items():
-        state, why = launch.state(project, name)
-        found.append({"name": name, "what": config.describe(), "state": state, "why": why})
+        state = launch.state(project, name)
+        asks = state.word == launch.NOT_TRUSTED
+        found.append(
+            {
+                "name": name,
+                "what": config.describe(),
+                "state": state.word,
+                "why": state.why,
+                "fix": state.fix,
+                "command": f"texo mcp trust {name}" if asks else None,
+            }
+        )
     return found
+
+
+def _with_servers(result: CompileResult, project: Project) -> list[Diagnostic]:
+    """The problems of a workflow, and a warning for each MCP server it could not use here.
+
+    ``texo lint`` leaves these out: they are about this computer, not about the files.
+    """
+    if not result.servers:
+        return result.diagnostics
+    from texoflow.mcp import launch  # noqa: PLC0415 - most projects have none
+
+    said = {d.message for d in result.diagnostics}
+    found = []
+    for server, node in result.servers.items():
+        word, why, fix = launch.state(project, server)
+        if word == launch.TRUSTED or why in said:
+            continue
+        if word == launch.NOT_TRUSTED:
+            fix = f"Look at it and decide in a terminal with: texo mcp trust {server}"
+        found.append(Diagnostic(why, fix, "warning", "mcp_server", node=node))
+    return [*result.diagnostics, *found]
 
 
 def _revision(path: Path) -> str:

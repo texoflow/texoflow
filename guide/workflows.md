@@ -66,7 +66,7 @@ that nothing leads to, a secret that is not allowed.
 | `map` | Runs one step for each item of a list |
 | `branch` | Goes one way or another |
 | `transform` | Fills in a text or rearranges values |
-| `tool` | Calls a Python function |
+| `tool` | Calls a Python function, or a tool of an [MCP server](mcp.md) |
 | `http` | Calls a web API |
 | `human_approval` | Waits for a person |
 | `input`, `output` | The workflow's inputs and outputs, drawn as steps |

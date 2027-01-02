@@ -1,16 +1,26 @@
 /** The library: agents, kinds of steps and templates, ready to add to the workflow. */
 
-import { Cpu, PanelLeftClose, PenLine, Plus, Wrench } from "lucide-react";
+import { Cpu, PanelLeftClose, PenLine, Plug, Plus, Wrench } from "lucide-react";
 import { type DragEvent, useState } from "react";
 
 import { DRAG_TYPE, type Dropped } from "../canvas/Canvas";
 import { Sketch } from "../canvas/Sketch";
 import { plural } from "../lib/format";
 import { readable } from "../lib/graph";
-import type { Agent, NodeType, Template } from "../lib/types";
+import type { Agent, NodeType, Server, Template, Tool } from "../lib/types";
 import { FAMILIES, type Family, KIND_LIST } from "../nodes/kinds";
 import { AgentTile, KindIcon } from "../nodes/Tile";
-import { Button, Chip, Empty, ICON, IconButton, SearchField, Tabs } from "../ui";
+import {
+  Button,
+  Chip,
+  CopyButton,
+  Empty,
+  ICON,
+  IconButton,
+  Notice,
+  SearchField,
+  Tabs,
+} from "../ui";
 
 export type Tab = "agents" | "steps" | "templates";
 const TABS: { value: Tab; label: string }[] = [
@@ -31,6 +41,9 @@ export interface LibraryEditing {
 interface LibraryProps {
   agents: Agent[];
   templates: Template[];
+  /** The tools named in texo.toml, and the MCP servers some of them belong to. */
+  tools: Tool[];
+  servers: Server[];
   /** Workflows already in the project, by file name. */
   flows: ReadonlySet<string>;
   selected: string | null;
@@ -67,7 +80,12 @@ export function Library(props: LibraryProps) {
             }}
           />
         )}
-        {tab === "steps" && <StepKinds editing={props.editing} />}
+        {tab === "steps" && (
+          <>
+            <StepKinds editing={props.editing} />
+            <ToolList tools={props.tools} servers={props.servers} editing={props.editing} />
+          </>
+        )}
         {tab === "templates" && <TemplateList {...props} />}
       </Tabs>
     </aside>
@@ -232,6 +250,85 @@ function StepKinds({ editing }: { editing: LibraryEditing | null }) {
       </ul>
     </section>
   ));
+}
+
+/** What the project's agents and tool steps can call, where it comes from and what it may do. */
+function ToolList(props: { tools: Tool[]; servers: Server[]; editing: LibraryEditing | null }) {
+  const { tools, servers, editing } = props;
+  const unusable = servers.filter(({ state }) => state !== "trusted");
+  return (
+    <section className="family">
+      <h3>Tools of this project</h3>
+      <p className="entry-about">
+        {tools.length === 0
+          ? "None yet. Name Python functions or tools of MCP servers in texo.toml."
+          : "Agents and tool steps can use them."}
+      </p>
+      {unusable.map((server) => (
+        <UnusableServer key={server.name} server={server} />
+      ))}
+      <ul>
+        {tools.map((tool) => {
+          const draggable = editing?.draggable === true;
+          return (
+            <li
+              key={tool.name}
+              className={`kind${draggable ? " kind-addable" : ""}`}
+              draggable={draggable}
+              onDragStart={draggable ? carry({ tool: tool.name }) : undefined}
+            >
+              <KindIcon type="tool" size={40} />
+              <span className="entry-title entry-name">{tool.name}</span>
+              {editing ? (
+                <IconButton
+                  label={`Add a step with ${tool.name}`}
+                  onClick={() => {
+                    editing.onAdd({ tool: tool.name });
+                  }}
+                >
+                  <Plus size={ICON} aria-hidden />
+                </IconButton>
+              ) : (
+                <span />
+              )}
+              <span className="entry-about">
+                {tool.description && <span className="tool-about">{tool.description}</span>}
+                <span className="tool-can">{abilities(tool)}</span>
+                {tool.server !== null && (
+                  <span className="chips">
+                    <Chip icon={<Plug size={12} aria-hidden />}>MCP server {tool.server}</Chip>
+                  </span>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/** Why a server is not used, and what a person can type. The Studio itself never starts one. */
+function UnusableServer({ server }: { server: Server }) {
+  if (server.command === null) {
+    return <Notice title={server.why} fix={server.fix} />;
+  }
+  return (
+    <Notice title={server.why} fix="Look at it and decide in a terminal, in this project:" kind="warning">
+      <code className="command">{server.command}</code>
+      <CopyButton text={server.command} what="command" />
+    </Notice>
+  );
+}
+
+/** What a tool can do with data, in words, from its labels in texo.toml. */
+function abilities({ untrusted, reads_private, outbound }: Tool): string {
+  const words = [
+    reads_private && "May read private data.",
+    outbound && "May send data out.",
+    untrusted && "Its answers are not trusted.",
+  ];
+  return words.filter(Boolean).join(" ");
 }
 
 function TemplateList({ templates, flows, onAddTemplate, onWizard, adding }: LibraryProps) {

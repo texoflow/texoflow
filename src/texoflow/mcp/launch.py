@@ -13,7 +13,7 @@ import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TextIO
+from typing import NamedTuple, TextIO
 from urllib.parse import unquote
 
 from texoflow.errors import SpecError, ToolUnusable
@@ -106,19 +106,27 @@ def is_model_key(project: Project, secret: str) -> bool:
 TRUSTED, NOT_TRUSTED, BROKEN = "trusted", "not trusted", "cannot start"
 
 
-def state(project: Project, server: str) -> tuple[str, str]:
-    """Whether a server could be used right now, and if not, why. Starts nothing."""
+class State(NamedTuple):
+    """Whether a server could be used right now, and if not, why and what to do."""
+
+    word: str
+    why: str = ""
+    fix: str = ""
+
+
+def state(project: Project, server: str) -> State:
+    """What would happen if a workflow used this server now. Starts nothing."""
     command = project.config.mcp[server].command
     try:
         pinned = pin(project, server)
         program = str(prepare(project, server).program) if command else ""
     except (ToolUnusable, SpecError) as error:  # SpecError: the lock file is broken
-        return BROKEN, error.message
+        return State(BROKEN, error.message, error.fix)
     try:
         check(project, pinned, program)
     except ToolUnusable as error:
-        return NOT_TRUSTED, error.message
-    return TRUSTED, ""
+        return State(NOT_TRUSTED, error.message, error.fix)
+    return State(TRUSTED)
 
 
 def python_script(config: McpConfig) -> int | None:

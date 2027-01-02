@@ -48,7 +48,7 @@ export const KINDS: Record<NodeType, Kind> = {
   },
   tool: {
     label: "Tool",
-    blurb: "Calls a Python function from your project.",
+    blurb: "Calls a Python function of your project, or a tool of an MCP server.",
     family: "fixed",
   },
   http: {

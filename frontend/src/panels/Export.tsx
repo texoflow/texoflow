@@ -1,19 +1,26 @@
 /** Export: the open workflow as a Python file, shown in full before it is written. */
 
-import { Check, Copy, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { type ApiError, asApiError, get, post } from "../lib/api";
 import type { ExportedFile, ExportPreview, Project } from "../lib/types";
-import { Button, FilePath, ICON, IconButton, Notice, Problem, Segments, Status } from "../ui";
+import {
+  Button,
+  CopyButton,
+  FilePath,
+  ICON,
+  IconButton,
+  Notice,
+  Problem,
+  Segments,
+  Status,
+} from "../ui";
 import { ProblemNotice } from "./Inspector";
 
 /** In place of an SDK: the one that the workflow's models belong to. */
 const FITTING = "fitting";
-
-/** How long "Copied" stays on the button. */
-const COPIED_MS = 2000;
 
 interface ExportProps {
   /** The workflow's file name. The saved file is exported, so there are no unsaved changes. */
@@ -290,45 +297,5 @@ function StepLink({ title, step, onStep }: StepLinkProps) {
     >
       Show {title}
     </button>
-  );
-}
-
-/** Copies a text. The button itself says how it went, to everyone. */
-function CopyButton({ text, what }: { text: string; what: string }) {
-  const [state, setState] = useState<"ready" | "copied" | "failed">("ready");
-  useEffect(() => {
-    if (state !== "copied") {
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setState("ready");
-    }, COPIED_MS);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [state]);
-  const said = { ready: "", copied: "Copied.", failed: "Could not copy. Select the text instead." };
-  return (
-    <span className="export-copy">
-      {state === "failed" && <span className="muted small">{said.failed}</span>}
-      <Button
-        onClick={() => {
-          navigator.clipboard.writeText(text).then(
-            () => {
-              setState("copied");
-            },
-            () => {
-              setState("failed");
-            },
-          );
-        }}
-      >
-        {state === "copied" ? <Check size={ICON} aria-hidden /> : <Copy size={ICON} aria-hidden />}
-        {state === "copied" ? "Copied" : `Copy ${what}`}
-      </Button>
-      <span className="hidden-text" role="status">
-        {said[state]}
-      </span>
-    </span>
   );
 }

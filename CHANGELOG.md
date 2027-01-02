@@ -12,6 +12,8 @@ will say so here.
 - Agents and tool steps can use the tools of MCP servers: programs on your computer, or services at an address. You name
   each tool in `texo.toml`. A server starts only after you have looked at it with `texo mcp trust`, and every change
   asks again. Install it with `pip install "texoflow[mcp]"`, and read [the guide page](guide/mcp.md).
+- The Studio lists the tools of a project in its library, with where each one comes from and what it may do. A tool can be
+  added as a step from there. Workflows that need a server you have not trusted show a warning.
 - OpenAI's strongest models, such as `gpt-6.3-astra` and `gpt-6.2-sol`, can use tools.
 
 ### Changed

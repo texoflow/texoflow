@@ -2,12 +2,14 @@
 
 import {
   Ban,
+  Check,
   ChevronDown,
   CircleAlert,
   CircleCheck,
   CircleDashed,
   CircleSlash,
   CircleX,
+  Copy,
   Hand,
   LoaderCircle,
   type LucideIcon,
@@ -23,9 +25,11 @@ import {
   type ReactNode,
   type Ref,
   type SelectHTMLAttributes,
+  useEffect,
   useId,
   useImperativeHandle,
   useRef,
+  useState,
 } from "react";
 
 import type { ApiError } from "../lib/api";
@@ -73,6 +77,49 @@ function ignore(event: MouseEvent) {
 /** A button that shows only an icon. `label` names it for everyone who cannot see the icon. */
 export function IconButton({ label, ...rest }: ButtonProps & { label: string }) {
   return <Button kind="quiet" className="button-icon" aria-label={label} title={label} {...rest} />;
+}
+
+/** How long "Copied" stays on the button. */
+const COPIED_MS = 2000;
+
+/** Copies a text. The button itself says how it went, to everyone. */
+export function CopyButton({ text, what }: { text: string; what: string }) {
+  const [state, setState] = useState<"ready" | "copied" | "failed">("ready");
+  useEffect(() => {
+    if (state !== "copied") {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setState("ready");
+    }, COPIED_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [state]);
+  const said = { ready: "", copied: "Copied.", failed: "Could not copy. Select the text instead." };
+  return (
+    <span className="copy">
+      {state === "failed" && <span className="muted small">{said.failed}</span>}
+      <Button
+        onClick={() => {
+          navigator.clipboard.writeText(text).then(
+            () => {
+              setState("copied");
+            },
+            () => {
+              setState("failed");
+            },
+          );
+        }}
+      >
+        {state === "copied" ? <Check size={ICON} aria-hidden /> : <Copy size={ICON} aria-hidden />}
+        {state === "copied" ? "Copied" : `Copy ${what}`}
+      </Button>
+      <span className="hidden-text" role="status">
+        {said[state]}
+      </span>
+    </span>
+  );
 }
 
 // -------------------------------------------------------- segmented control

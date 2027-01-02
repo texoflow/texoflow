@@ -150,7 +150,38 @@ def test_the_studio_shows_where_a_tool_is_from(notes):
     assert (tool["server"], tool["untrusted"]) == ("notes", True)
     assert tool["description"] == "Read one of the notes."
     [server] = seen["servers"]
-    assert server["state"] == "not trusted"
+    assert (server["state"], server["command"]) == ("not trusted", "texo mcp trust notes")
     (notes.root / LOCK_NAME).write_text("{}", encoding="utf-8")
     assert Workspace(notes.root).overview()["tools"][0]["description"] == ""
+    assert notes.log() == []
+
+
+def test_the_studio_warns_about_a_server_that_a_workflow_needs(notes):
+    def warnings():
+        saved = Workspace(notes.root).flow("notes")
+        unsaved = Workspace(notes.root).check_flow(saved["spec"])
+        found, again = (
+            [(d["node"], d["severity"], d["message"] + d["fix"]) for d in seen["diagnostics"]]
+            for seen in (saved, unsaved)
+        )
+        assert found == again
+        return found
+
+    lint(notes)
+    [(node, severity, text)] = warnings()
+    assert (node, severity) == ("read", "warning")
+    assert "not trusted on this computer" in text
+    assert text.endswith("texo mcp trust notes")
+    lint(notes)  # says nothing: the files are fine
+    notes.trust()
+    assert warnings() == []
+    script = notes.script.read_bytes()
+    notes.script.unlink()
+    [(node, severity, text)] = warnings()
+    assert (node, severity) == ("read", "warning")
+    assert "trust" not in text
+    notes.script.write_bytes(script)
+    (notes.root / LOCK_NAME).unlink()
+    [(_, severity, text)] = warnings()  # the check of the files says it already
+    assert severity == "error"
     assert notes.log() == []

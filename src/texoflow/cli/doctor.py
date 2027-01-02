@@ -295,7 +295,7 @@ def _check_mcp(project: Project) -> int:
         )
     broken = 0
     for name, config in project.config.mcp.items():
-        state, why = launch.state(project, name)
+        state, why, _ = launch.state(project, name)
         what = f"MCP server '{escape(name)}' ({escape(config.describe())})"
         if state == launch.TRUSTED:
             out.status("ok", "ok", f"{what} is trusted")

@@ -23,14 +23,16 @@ import { Button, Field, ICON, IconButton, Select } from "./index";
 
 export interface Choices {
   models: string[];
-  tools: string[];
+  tools: Named[];
   agents: Named[];
 }
 
 /** Something to pick by name; an agent by its face too. */
-interface Named {
+export interface Named {
   id: string;
   name: string;
+  /** Said beside the name, such as where it comes from. */
+  note?: string;
   face?: ComponentProps<typeof AgentTile>["agent"];
 }
 
@@ -124,7 +126,7 @@ interface SettingProps {
   among: Values;
 }
 
-const CHOICE_LISTS: Record<string, keyof Choices> = {
+const CHOICE_LISTS: Record<string, "tools" | "agents"> = {
   tools: "tools",
   delegates: "agents",
   agents: "agents",
@@ -156,11 +158,7 @@ function Setting(props: SettingProps) {
     case "switch":
       return <SwitchSetting {...shared} />;
     case "names": {
-      const list = choices[CHOICE_LISTS[name] ?? "tools"];
-      const options = list.map((item) =>
-        typeof item === "string" ? { id: item, name: item } : item,
-      );
-      return <NamesSetting {...shared} options={options} />;
+      return <NamesSetting {...shared} options={choices[CHOICE_LISTS[name] ?? "tools"]} />;
     }
     case "lines":
       return <LinesSetting {...shared} />;
@@ -410,7 +408,10 @@ function NamesSetting(props: ControlProps & { options: Named[] }) {
             }}
           />
           {option.face && <AgentTile agent={option.face} size={24} />}
-          {option.name}
+          <span>
+            {option.name}
+            {option.note && <span className="check-note"> {option.note}</span>}
+          </span>
         </label>
       ))}
       {leaveOut !== undefined && Array.isArray(value) && (

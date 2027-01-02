@@ -48,6 +48,7 @@ import type {
   Json,
   NodeSpec,
   NodeType,
+  Project,
   StudioEvent,
   Template,
 } from "../lib/types";
@@ -76,7 +77,7 @@ import { Wizard } from "../panels/Wizard";
 import { freeColour, GAP, GRID } from "../theme/tokens";
 import { Button, Field, FilePath, ICON, IconButton, Notice, Problem } from "../ui";
 import { Boundary } from "../ui/Boundary";
-import type { Choices } from "../ui/SchemaForm";
+import type { Choices, Named } from "../ui/SchemaForm";
 
 /** Wide enough for the library, the canvas and the inspector side by side. */
 const ROOMY = window.matchMedia("(min-width: 1200px)");
@@ -166,7 +167,7 @@ export function Editor() {
   const choices: Choices = useMemo(
     () => ({
       models: state?.project.models.map((m) => m.alias) ?? [],
-      tools: state?.project.tools.map((t) => t.name) ?? [],
+      tools: toolChoices(state?.project),
       agents: [...(state?.agents.values() ?? [])].map((a) => ({
         id: a.id,
         name: a.spec?.name ?? a.id,
@@ -347,7 +348,7 @@ export function Editor() {
   const agents = state?.agents ?? noAgents;
   const stock: Stock = {
     models: choices.models,
-    tools: choices.tools,
+    tools: choices.tools.map(({ id }) => id),
     agents: choices.agents.map(({ id }) => id),
   };
 
@@ -380,6 +381,9 @@ export function Editor() {
     const taken = allNames(current.nodes);
     if ("agent" in dropped) {
       return { id: freshId(taken, dropped.agent), node: { type: "agent", agent: dropped.agent } };
+    }
+    if ("tool" in dropped) {
+      return { id: freshId(taken, dropped.tool), node: { type: "tool", tool: dropped.tool } };
     }
     const kind = dropped.kind as NodeType;
     if (kind === "agent") {
@@ -725,6 +729,8 @@ export function Editor() {
             <Library
               agents={[...state.agents.values()]}
               templates={state.templates}
+              tools={state.project.tools}
+              servers={state.project.servers}
               flows={new Set(state.flows.map((f) => f.name))}
               selected={selection?.kind === "agent" ? selection.id : null}
               unsaved={forms.unsaved}
@@ -894,6 +900,22 @@ function withProject(flow: Flow, problems: Diagnostic[]): Flow {
 }
 
 /** The first step on the canvas that has a problem. */
+const SERVER_NOTES = {
+  trusted: "",
+  "not trusted": ", not trusted yet",
+  "cannot start": ", cannot be used now",
+};
+
+/** The project's tools to pick from; one of an MCP server says so. */
+function toolChoices(project: Project | undefined): Named[] {
+  const notes = new Map(project?.servers.map((s) => [s.name, SERVER_NOTES[s.state]]));
+  return (project?.tools ?? []).map(({ name, server }) => ({
+    id: name,
+    name,
+    ...(server === null ? {} : { note: `from ${server}${notes.get(server) ?? ""}` }),
+  }));
+}
+
 function firstTroubled(flow: Flow): string | null {
   return flow.diagnostics.find(({ node }) => node !== null)?.node?.split(".")[0] ?? null;
 }

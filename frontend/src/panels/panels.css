@@ -166,6 +166,36 @@ button.entry:hover .chip,
   cursor: grab;
 }
 
+/* A tool's name is code: it can be one long word. */
+.entry-name {
+  overflow-wrap: anywhere;
+}
+
+.tool-about {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.tool-can {
+  display: block;
+}
+
+.kind .chips {
+  margin-top: var(--space-1);
+}
+
+/* Something to type in a terminal, in full. */
+.command {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-chip);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: var(--text-12);
+  overflow-wrap: anywhere;
+}
+
 /* Cannot be added yet, and why. */
 .kind-off > .tile {
   opacity: 0.45;
@@ -882,18 +912,6 @@ kbd {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-}
-
-.export-copy {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-/* "Copied" takes no less room than what stood there. */
-.export-copy > button {
-  min-width: 152px;
-  justify-content: center;
 }
 
 .export-done h3 {

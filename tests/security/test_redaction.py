@@ -1,7 +1,7 @@
 """A planted key must never show up in logs, exceptions, reprs, run history or RunResult.
 
-The flow calls the real OpenAI-compatible adapter against a mock server that echoes the key
-back in its answer (a model that leaks the key it was sent) and in its error bodies.
+The flow calls the real OpenAI adapters, for both of its APIs, against a mock server that echoes
+the key back in its answer (a model that leaks the key it was sent) and in its error bodies.
 """
 
 from __future__ import annotations
@@ -34,7 +34,32 @@ nodes:
 """
 
 
-def _answer(content: str) -> dict[str, Any]:
+@pytest.fixture(params=["responses", "chat_completions"])
+def api(request: pytest.FixtureRequest, project_copy: Path) -> str:
+    """Which of OpenAI's APIs the project asks."""
+    settings = project_copy / "texo.toml"
+    text = settings.read_text(encoding="utf-8")
+    assert text.count("[providers.openai]\n") == 1
+    settings.write_text(
+        text.replace("[providers.openai]\n", f'[providers.openai]\napi = "{request.param}"\n'),
+        encoding="utf-8",
+    )
+    return str(request.param)
+
+
+def _answer(content: str, path: str) -> dict[str, Any]:
+    if path.endswith("/responses"):
+        part = {"type": "output_text", "text": content, "annotations": []}
+        said = {"type": "message", "id": "m1", "role": "assistant", "status": "completed"}
+        return {
+            "id": "r1",
+            "object": "response",
+            "created_at": 0,
+            "model": "gpt-4.1-mini",
+            "status": "completed",
+            "output": [{**said, "content": [part]}],
+            "usage": {"input_tokens": 3, "output_tokens": 4, "total_tokens": 7},
+        }
     return {
         "id": "c1",
         "object": "chat.completion",
@@ -53,10 +78,11 @@ def _answer(content: str) -> dict[str, Any]:
 
 def _client(status: int, seen: list[str]) -> httpx2.AsyncClient:
     def handler(request: httpx2.Request) -> httpx2.Response:
-        seen.append(request.headers.get("authorization", ""))
+        seen.append(f"{request.url.path} {request.headers.get('authorization', '')}")
         if status != 200:
             return httpx2.Response(status, json={"error": {"message": f"bad key {KEY}"}})
-        return httpx2.Response(200, json=_answer(f"My key is {KEY}, and again {KEY}."))
+        text = f"My key is {KEY}, and again {KEY}."
+        return httpx2.Response(200, json=_answer(text, request.url.path))
 
     return httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
 
@@ -80,7 +106,7 @@ def _database(root: Path) -> bytes:
 
 
 def test_a_leaked_key_is_masked_everywhere(
-    make_flow: FlowFactory, project_copy: Path, caplog: pytest.LogCaptureFixture
+    make_flow: FlowFactory, project_copy: Path, caplog: pytest.LogCaptureFixture, api: str
 ) -> None:
     caplog.set_level(logging.DEBUG)
     set_secret("openai", KEY)
@@ -94,7 +120,8 @@ def test_a_leaked_key_is_masked_everywhere(
 
     result = flow.run()
 
-    assert seen == [f"Bearer {KEY}"]  # the key did reach the provider
+    path = {"responses": "/v1/responses", "chat_completions": "/v1/chat/completions"}[api]
+    assert seen == [f"{path} Bearer {KEY}"]  # the key did reach the provider
     assert result.ok, result.error
     assert result.outputs == {"said": "My key is [secret:openai], and again [secret:openai]."}
     shown = _everything(result, events, caplog)
@@ -105,6 +132,7 @@ def test_a_leaked_key_is_masked_everywhere(
     assert result.cost_usd > 0  # priced from the bundled table
 
 
+@pytest.mark.usefixtures("api")
 @pytest.mark.parametrize("status", [401, 400, 500])
 def test_provider_errors_never_carry_the_key(
     make_flow: FlowFactory, project_copy: Path, caplog: pytest.LogCaptureFixture, status: int

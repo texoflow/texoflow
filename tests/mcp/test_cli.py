@@ -243,21 +243,23 @@ def test_a_project_without_servers(notes, terminal, capsys):
 def test_list_check_and_untrust(notes, terminal, capsys, monkeypatch):
     mcp.servers()
     assert "not trusted" in capsys.readouterr().out
-    assert mcp.check("notes") == 1
-    line = capsys.readouterr().out.strip().splitlines()[-1].strip()
-    name, _, value = line.partition("=")
-    monkeypatch.setenv(name, value)
-    assert mcp.check("notes") == 0
-    monkeypatch.delenv(name)
+    assert mcp.check("notes") == 1  # nobody said yes yet, so there is nothing for CI
+    assert f"{trust.ENV_TRUST}=" not in capsys.readouterr().out
     notes.trust()
     mcp.servers()
     assert "read_note  trusted" in capsys.readouterr().out
+    assert mcp.check("notes") == 0
+    line = capsys.readouterr().out.strip().splitlines()[-1].strip()
+    name, _, value = line.partition("=")
     mcp.untrust("notes")
+    monkeypatch.setenv(name, value)
+    assert mcp.check("notes") == 0
+    monkeypatch.delenv(name)
     mcp.untrust("notes")
     assert "was not trusted" in capsys.readouterr().out
     notes.script.unlink()
     assert mcp.check("notes") == 1
-    assert trust.ENV_TRUST not in capsys.readouterr().out
+    assert f"{trust.ENV_TRUST}=" not in capsys.readouterr().out
     assert notes.log() == []
 
 

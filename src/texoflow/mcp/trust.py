@@ -229,9 +229,9 @@ def check(project: Project, pinned: Pin, program: str) -> bool:
         raise ToolUnusable(
             f"The MCP server '{server}' is not as {ENV_TRUST} says, so it was not "
             + ("started." if program else "reached."),
-            "Something differs between this computer and the one where you looked at it, such as "
-            "a file, a label or installed packages. Look at the server again there, in a fresh "
-            f"copy of the project: texo mcp trust {server} --check",
+            "Something differs between this computer and the one where you trusted it, such as a "
+            "file, a label or installed packages. Trust it again there, in a fresh copy of the "
+            f"project, and set what texo mcp trust {server} --check then prints.",
             code="mcp_trust",
         )
     if known is None:
@@ -239,7 +239,7 @@ def check(project: Project, pinned: Pin, program: str) -> bool:
             f"The MCP server '{server}' is not trusted on this computer, so it was not "
             + ("started." if program else "reached."),
             f"{command}. On a server or in CI, set {ENV_TRUST} to what texo mcp trust {server} "
-            "--check prints.",
+            "--check prints where you trusted it.",
             code="mcp_trust",
         )
     if known.hash != pinned.hash:

@@ -169,15 +169,15 @@ data = ["{project}/servers/notes/notes.db", "{project}/src"]
 
 ## On a server or in CI
 
-Nobody is there to say yes. Look at the server on your own computer, and then run:
+Nobody is there to say yes, so you say it beforehand. Trust the server on your own computer, in a fresh copy of the
+project and with the same packages installed as on the server. Then run there:
 
 ```bash
 texo mcp trust shop --check
 ```
 
 It prints a line such as `TEXO_TRUST_MCP=shop:3f9c...`. Set that variable where the program runs. It names exactly
-this state of the server, so after any change you have to set it anew. Files that only your computer has change it too, so
-run the command in a fresh copy of the project, with the same packages installed as on the server. A project cannot set it for itself: found in
+this state of the server, so after any change you have to set it anew. A project cannot set it for itself: found in
 a file such as `.env` or `.vscode/settings.json`, it is refused.
 
 `texo test` never starts a server. Say in the test file what the tool answers:

@@ -95,17 +95,21 @@ def untrust(name: str) -> int:
 
 
 def check(name: str) -> int:
-    """Say what the server is now and whether it is trusted. Starts nothing."""
+    """Say whether the server is trusted as it is now, and the value for CI. Starts nothing.
+
+    The value is a person's yes, so there is none before somebody looked at the server.
+    """
     project = _project()
     _server(project, name)
-    state, why, _ = launch.state(project, name)
-    good = state == launch.TRUSTED
-    out.status(state, "ok" if good else "warning", escape(why or f"'{name}' may be used."))
-    if state != launch.BROKEN:
-        value = f"{name}:{trust.pin(project, name).hash}"
-        out.say("For a computer without a person, such as CI, set there:")
-        out.say(f"  {trust.ENV_TRUST}={value}")
-    return EXIT_OK if good else EXIT_PROBLEMS
+    state, why, fix = launch.state(project, name)
+    if state != launch.TRUSTED:
+        out.status(state, "warning", escape(why))
+        out.say(f"  Fix: {escape(fix)}")
+        return EXIT_PROBLEMS
+    out.status(state, "ok", f"'{escape(name)}' may be used.")
+    out.say("For a computer without a person, such as CI, set there:")
+    out.say(f"  {trust.ENV_TRUST}={name}:{trust.pin(project, name).hash}")
+    return EXIT_OK
 
 
 def decide(name: str, add: Sequence[str]) -> int:
@@ -129,7 +133,7 @@ def decide(name: str, add: Sequence[str]) -> int:
         raise TexoError(
             "Nothing was trusted: only a person at a terminal can do that.",
             f"Run texo mcp trust {name} yourself. For CI, set {trust.ENV_TRUST} to what "
-            f"texo mcp trust {name} --check prints.",
+            f"texo mcp trust {name} --check prints where you trusted it.",
             code="no_terminal",
         )
     out.say()

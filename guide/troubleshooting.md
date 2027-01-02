@@ -147,7 +147,7 @@ nothing about the danger. It only lets the workflow load, so keep it for texts t
 
 ```text
 error: node 'count': The MCP server 'shop' is not trusted on this computer, so it was not started.
-  Fix: Look at it and decide with: texo mcp trust shop. On a server or in CI, set TEXO_TRUST_MCP to what texo mcp trust shop --check prints.
+  Fix: Look at it and decide with: texo mcp trust shop. On a server or in CI, set TEXO_TRUST_MCP to what texo mcp trust shop --check prints where you trusted it.
 ```
 
 A server starts only after [you have looked at it](mcp.md#look-at-it-then-trust-it). If it says that the server has

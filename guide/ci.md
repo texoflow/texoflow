@@ -68,8 +68,8 @@ gone with the job, so it cannot go on. Keep workflows with approvals on a comput
 
 ## MCP servers
 
-A server starts only if [you have looked at it](mcp.md#on-a-server-or-in-ci). Run `texo mcp trust <name> --check` on your
-own computer, in a fresh copy of the project, and give the job what it prints:
+A server starts only if [you have trusted it](mcp.md#on-a-server-or-in-ci). Do that on your own computer, in a fresh copy of
+the project. Then run `texo mcp trust <name> --check` there, and give the job what it prints:
 
 ```yaml
         env:

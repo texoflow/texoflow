@@ -7,10 +7,16 @@ will say so here.
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.3.0rc1] - 2027-01-02
+
+A trial of 0.3.0, on TestPyPI only.
+
 ### Added
 
 - Agents and tool steps can use the tools of MCP servers: programs on your computer, or services at an address. You name
-  each tool in `texo.toml`. A server starts only after you have looked at it with `texo mcp trust`, and every change
+  each tool in `texo.toml`. A server starts only after you have looked at it with `texo mcp trust`, and a change to it
   asks again. Install it with `pip install "texoflow[mcp]"`, and read [the guide page](guide/mcp.md).
 - Agents can have [skills](guide/skills.md): folders of written instructions in the open Agent Skills format, which the
   model loads when its work calls for them. Nothing in a skill is ever run.
@@ -240,7 +246,8 @@ The first version.
 
 A trial of 0.1.0, on TestPyPI only.
 
-[Unreleased]: https://github.com/texoflow/texoflow/compare/v0.2.1...main
+[Unreleased]: https://github.com/texoflow/texoflow/compare/v0.3.0rc1...main
+[0.3.0rc1]: https://github.com/texoflow/texoflow/releases/tag/v0.3.0rc1
 [0.2.1]: https://github.com/texoflow/texoflow/releases/tag/v0.2.1
 [0.2.0]: https://github.com/texoflow/texoflow/releases/tag/v0.2.0
 [0.2.0rc1]: https://github.com/texoflow/texoflow/releases/tag/v0.2.0rc1

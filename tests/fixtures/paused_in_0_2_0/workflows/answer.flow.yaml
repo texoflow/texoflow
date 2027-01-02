@@ -1,0 +1,37 @@
+version: 1
+name: answer
+inputs: {question: {type: string}}
+outputs: {reply: {type: string, from: $send.noted}}
+nodes:
+  sort:
+    type: llm
+    model: fast
+    prompt: prompts/short.md
+    input: $inputs.question
+    output_schema: {words: {type: array, items: {type: string}}}
+  each:
+    type: map
+    over: $sort.words
+    node: {type: llm, model: fast, prompt: Explain the word., input: $item}
+  write: {type: agent, agent: writer, input: {question: $inputs.question, hints: $each}}
+  better:
+    type: loop
+    input: {draft: $write.text}
+    max_rounds: 2
+    until: $judge.good
+    nodes:
+      judge:
+        type: llm
+        model: fast
+        prompt: Is it good?
+        input: $loop.input.draft
+        output_schema: {good: {type: boolean}}
+  ask: {type: human_approval, input: $write.text}
+  send: {type: tool, tool: note, input: {text: $ask.value}}
+edges:
+  - [sort, each]
+  - [each, write]
+  - [write, better]
+  - [better, ask]
+  - [ask, send]
+permissions: {secrets: [openai, claude]}

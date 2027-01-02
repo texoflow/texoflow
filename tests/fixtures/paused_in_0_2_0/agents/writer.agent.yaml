@@ -1,0 +1,8 @@
+version: 1
+id: writer
+name: Writer
+description: Writes a short answer.
+task: Write the answer.
+model: fast
+tools: [note]
+delegates: [checker]

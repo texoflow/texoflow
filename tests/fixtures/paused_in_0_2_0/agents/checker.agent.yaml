@@ -1,0 +1,6 @@
+version: 1
+id: checker
+name: Checker
+description: Checks an answer.
+task: Check the answer.
+model: smart

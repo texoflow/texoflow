@@ -1,0 +1,38 @@
+# A project as people have it since 0.2.0. Do not change these files: the run in runs.sqlite was
+# paused with exactly this text (see tests/runtime/test_upgrade.py).
+[project]
+name = "paused"
+
+[providers.openai]
+kind = "openai_compat"
+api_key = "secret:openai"
+
+[providers.claude]
+kind = "anthropic"
+api_key = "secret:claude"
+timeout_s = 60
+
+[providers.ollama]
+kind = "openai_compat"
+base_url = "http://127.0.0.1:11434/v1"
+
+[models]
+fast = "openai:gpt-6-luna"
+smart = "claude:claude-sonnet-5-6"
+local = "ollama:llama3.2"
+
+[tools.note]
+function = "notes:note"
+description = "Writes a note down."
+input_schema = { text = { type = "string" } }
+
+[tools.read]
+function = "texoflow.tools:read_file"
+
+[limits]
+max_cost_usd_per_run = 1.0
+max_cost_usd_per_day = 5.0
+
+[prices."openai:gpt-6-luna"]
+input = 0.10
+output = 0.50

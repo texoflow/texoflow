@@ -313,6 +313,8 @@ jobs:
 code later. If `texo.toml` is not at the top of the repository, add `working-directory: <its folder>` to the two
 last steps. If your tools import other packages, name them too: `uvx --from texoflow --with pandas texo test`.
 
+Real runs on a schedule need a key and more care: see [Runs in CI](ci.md).
+
 ## Help in your editor
 
 `texo schema` prints the rules of the file format as a JSON Schema. With it, an editor completes field names

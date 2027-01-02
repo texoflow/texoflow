@@ -18,6 +18,7 @@ will say so here.
   added as a step from there. Workflows that need a server you have not trusted show a warning.
 - OpenAI's strongest models, such as `gpt-6.3-astra` and `gpt-6.2-sol`, can use tools.
 
+- New pages in the guide: [runs in CI](guide/ci.md) and [coming from Prompt flow](guide/from-prompt-flow.md).
 
 ### Changed
 

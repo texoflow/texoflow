@@ -307,6 +307,13 @@ def test_the_skills_page_runs(example: Any, tmp_path: Path) -> None:
     assert "Never promise a delivery date" in provider.calls[-1].messages[-1].content
 
 
+def test_the_prompt_flow_page_runs(example: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    flow = example("guide/from-prompt-flow.md")("reply", ["On Monday."])
+    result = flow.run(question="When was it sent?", order_id="7").raise_for_status()
+    assert result.outputs == {"answer": "On Monday."}
+    assert "sent on Monday" in flow.runtime.providers.default.calls[0].messages[-1].content
+
+
 def test_the_models_named_have_a_price() -> None:
     kinds = {"openai": "openai_compat", "anthropic": "anthropic", "gemini": "gemini"}
     texts = [text for page in PAGES for text in blocks(page, "toml")]

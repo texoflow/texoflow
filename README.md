@@ -93,7 +93,7 @@ edges:
 
 The `nodes` are the steps, and the `edges` their order. `$draft.text` is the text that the step `draft`
 returned. `fast` is your own name for a model, set in `texo.toml`. Other kinds of step call agents, Python
-functions and web APIs, or branch, loop and run side by side. They are all in
+functions, tools of MCP servers and web APIs, or branch, loop and run side by side. They are all in
 [Workflows](https://github.com/texoflow/texoflow/blob/main/guide/workflows.md).
 
 ## In code
@@ -155,6 +155,8 @@ way from the Studio, the command line or your own program. Run history and keys 
   send things out can be talked into leaking them. Texo Flow finds that path and refuses to load it.
 - **People approve exact values.** The approval shows everything, hidden characters included, and
   counts for that value only.
+- **No project starts a program by itself.** An MCP server runs only after you have looked at its command,
+  files and tools, and a change to them asks again.
 - **Keys stay in the keychain.** They are never in a file, are masked in logs and results, and are sent
   only to the server they belong to.
 - **Spending has a limit**, for each run and each day, checked before every model call.
@@ -180,8 +182,12 @@ The guide describes the newest code. What the
 - [Agents](https://github.com/texoflow/texoflow/blob/main/guide/agents.md)
 - [Workflows](https://github.com/texoflow/texoflow/blob/main/guide/workflows.md)
 - [The Studio](https://github.com/texoflow/texoflow/blob/main/guide/studio.md)
+- [Tools from MCP servers](https://github.com/texoflow/texoflow/blob/main/guide/mcp.md)
+- [Skills](https://github.com/texoflow/texoflow/blob/main/guide/skills.md)
 - [Texo Flow in your program](https://github.com/texoflow/texoflow/blob/main/guide/python.md)
+- [Runs in CI](https://github.com/texoflow/texoflow/blob/main/guide/ci.md)
 - [Export to Python](https://github.com/texoflow/texoflow/blob/main/guide/export.md)
+- [Coming from Prompt flow](https://github.com/texoflow/texoflow/blob/main/guide/from-prompt-flow.md)
 - [Security](https://github.com/texoflow/texoflow/blob/main/guide/security.md)
 - [When something does not work](https://github.com/texoflow/texoflow/blob/main/guide/troubleshooting.md)
 - [Command line reference](https://github.com/texoflow/texoflow/blob/main/guide/cli.md)

@@ -93,15 +93,15 @@ def asks(**arguments: object) -> ChatResponse:
 
 def link_to(link: Path, target: Path) -> None:
     """A link; to a folder on Windows a junction, which needs no extra rights."""
-    if sys.platform == "win32" and target.is_dir():
-        import _winapi
-
-        _winapi.CreateJunction(str(target), str(link))
-        return
     try:
-        link.symlink_to(target, target_is_directory=target.is_dir())
+        if sys.platform == "win32" and target.is_dir():
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            link.symlink_to(target, target_is_directory=target.is_dir())
     except OSError:
-        pytest.skip("this computer does not allow links to files")
+        pytest.skip("this computer does not allow such links")
 
 
 # ------------------------------------------------------------------ reading

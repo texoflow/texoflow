@@ -12,8 +12,15 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from texoflow.errors import BudgetError, PermissionDenied, RunError
-from texoflow.project import ModelRef, ToolConfig
+from texoflow.errors import (
+    AnsweredWithError,
+    BudgetError,
+    OutcomeUnknown,
+    PermissionDenied,
+    RunError,
+    ToolUnusable,
+)
+from texoflow.project import ModelRef, Project, ToolConfig
 from texoflow.providers.base import ChatRequest, Message, ToolCall, ToolSpec
 from texoflow.runtime.budget import Budget
 from texoflow.runtime.context import RunContext, as_text, tools_in_threads
@@ -126,13 +133,16 @@ class _Loop:
         specs = []
         for name in self.agent.tools:
             config = self.ctx.runtime.tools.config(name)
-            params = (
-                object_schema(config.input_schema)
-                if config.input_schema
-                else {"type": "object", "additionalProperties": True}
-            )
-            description = config.description or name
-            specs.append(ToolSpec(name=name, description=description, parameters=params))
+            # The tool of an MCP server: what a person read, never what the server says now.
+            definition = self.ctx.runtime.project.definition(name)
+            if definition is not None:
+                params = dict(definition.input_schema)
+            elif config.input_schema:
+                params = object_schema(config.input_schema)
+            else:
+                params = {"type": "object", "additionalProperties": True}
+            description = config.description or (definition.description if definition else "")
+            specs.append(ToolSpec(name=name, description=description or name, parameters=params))
         if self.depth < MAX_DEPTH:
             for agent_id in self.agent.delegates:
                 delegate = self.library[agent_id].model
@@ -174,8 +184,11 @@ class _Loop:
             )
         try:
             value = await self.ctx.call_tool(call.name, call.arguments, self.node, self.grant)
-        except BudgetError:
+        except (BudgetError, OutcomeUnknown, ToolUnusable):
             raise
+        except AnsweredWithError as exc:
+            self.result.untrusted = True
+            return wrap(_clip(json.dumps({"error": exc.answer}, ensure_ascii=False)), name_of(call))
         except RunError as exc:
             if exc.diagnostic.code == "tool_changed":
                 raise  # nothing the model can do about it: the person has to restart
@@ -187,7 +200,7 @@ class _Loop:
         text = _clip(json.dumps(value, ensure_ascii=False))
         if _untrusted(self.ctx.runtime.tools.config(call.name)):
             self.result.untrusted = True
-            return wrap(text, f"tool {call.name}")
+            return wrap(text, name_of(call))
         return text
 
     async def delegate(self, call: ToolCall) -> str:
@@ -287,6 +300,27 @@ class _Loop:
             messages.append(repair_message(checked.problems))
 
 
+def tools_of(agent: AgentBody, project: Project) -> set[str]:
+    """Every tool an agent can cause to run: its own and those of its delegates, at any depth."""
+    tools = set(agent.tools)
+    seen: set[str] = set()
+    waiting = list(agent.delegates)
+    while waiting:
+        agent_id = waiting.pop()
+        if agent_id in seen or agent_id not in project.agents():
+            continue
+        seen.add(agent_id)
+        delegate = project.agents()[agent_id].model
+        tools.update(delegate.tools)
+        waiting += delegate.delegates
+    return tools
+
+
+def name_of(call: ToolCall) -> str:
+    """How a tool's result is labelled for the model."""
+    return f"tool {call.name}"
+
+
 def _untrusted(config: ToolConfig) -> bool:
     """Whether a tool's result holds anything that must be tagged for the model."""
     return config.output_trust == "untrusted" or bool(field_labels(config.output_schema).untrusted)
@@ -339,11 +373,7 @@ async def run_agent(
                 raise RunError(
                     f"Agent '{agent.name}' took longer than {agent.limits.timeout_s:g} s.",
                     "Raise limits.timeout_s on the agent, or make its task narrower."
-                    + (
-                        " A Python tool may still be finishing in the background."
-                        if started
-                        else ""
-                    ),
+                    + (" A tool may still be finishing in the background." if started else ""),
                     node=node,
                     code="timeout",
                     retryable=not started,

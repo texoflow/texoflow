@@ -339,6 +339,7 @@ Anything not listed is blocked when the step runs.
 | `version` | `1` | required | The file format version. |
 | `flow` | text |  | The workflow to test. Without it, the one the file is named after. |
 | `recording` | text |  | A file next to this one. Without it, `<flow>.recording.json`. |
+| `tools` | values by name |  | What a tool gives back in these tests, by its name, instead of being called. Tools of MCP servers need one: tests start no servers. |
 | `cases` | list of [case](#test-file) | required | The cases, run one by one. |
 
 Each case:
@@ -366,6 +367,7 @@ What a case expects:
 | `providers` | [provider](#texotoml) by name |  | Where models run, by a name you choose. |
 | `models` | text by name |  | Your names for models, each as `provider:model`. |
 | `tools` | [tool](#texotoml) by name |  | Python functions that agents and steps may call. |
+| `mcp` | [server](#texotoml) by name |  | MCP servers whose tools the project uses. |
 | `limits` | [limits](#texotoml) |  | Spending caps for the whole project. |
 | `prices` | [price](#texotoml) by name |  | Your own prices, by `provider:model`. |
 
@@ -388,14 +390,27 @@ What a case expects:
 
 | Field | Type | Default | What it is |
 | --- | --- | --- | --- |
-| `function` | text | required | `module:function`, such as `tools:search` in `tools.py`. |
-| `description` | text |  | What it does. Models read it. |
+| `function` | text |  | `module:function`, such as `tools:search` in `tools.py`. |
+| `mcp` | text |  | `server:tool`, for a tool of an MCP server. Instead of `function`. |
+| `description` | text |  | What it does. Models read it. For the tool of a server, the server's own unless you write one. |
 | `input_schema` | [field](#fields) by name |  | Its arguments; `{}` if it takes none. Without it, any are passed on, and a model has to guess them. |
 | `output_schema` | [field](#fields) by name |  | The fields it returns; checked at run time. |
 | `output_trust` | `trusted`, `untrusted` | `trusted` | `untrusted` if it returns web, email or file content. |
 | `reads_private` | true or false | `false` | It reads private data or a secret. |
 | `outbound` | true or false | `false` | It can send data out. |
 | `installed` | true or false | `false` | Allow a function of an installed package. |
+
+### `[mcp.<name>]`
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `command` | list of text |  | The program and its arguments. `{project}` is the project's folder, `{python}` the Python that runs Texo Flow. Either this or `url`. |
+| `url` | text |  | The address of a service, for servers that are not on this computer. |
+| `env` | text by name |  | Variables for the program. `secret:<name>` for keys. |
+| `token` | text |  | `secret:<name>`, sent to `url` as a bearer token. |
+| `token_header` | text |  | The header for the token, if the service wants another one. |
+| `timeout_s` | number, 1 to 600 | `60.0` | Seconds one call may take. |
+| `data` | list of text |  | Files of the project that the program changes, as `{project}/...`. Without this, each change would ask for trust again. |
 
 ### `[limits]`
 

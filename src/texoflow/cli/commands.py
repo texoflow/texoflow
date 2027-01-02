@@ -548,7 +548,7 @@ def test(names: Sequence[str]) -> int:
         recording = file.parent / (doc.model.recording or f"{flow_name}{RECORDING_SUFFIX}")
         unrecorded = None if recording.is_file() else _Unrecorded(recording.name)
         for case in doc.model.cases:
-            problems = _run_case(project, flow_name, unrecorded or recording, case)
+            problems = _run_case(project, flow_name, unrecorded or recording, case, doc.model.tools)
             label = f"{escape(flow_name)} > {escape(case.name)}"
             if problems:
                 failed += 1
@@ -624,8 +624,37 @@ def _no_network() -> Any:
     return httpx.MockTransport(refuse)
 
 
+def _tools_for_tests(project: Project, answers: dict[str, Any]) -> dict[str, Any]:
+    """Functions that give the answers in the test file. Servers are never started for a test."""
+    known = project.config.tools
+    if unknown := sorted(set(answers) - set(known)):
+        raise TexoError(
+            f"The tests give an answer for the tool '{unknown[0]}', which is not registered.",
+            f"Correct its name under tools. Known: {', '.join(known) or 'none'}.",
+            code="unknown_tool",
+        )
+
+    def answer(name: str) -> Any:
+        def tool(*unnamed: Any, **named: Any) -> Any:
+            if name in answers:
+                return answers[name]
+            raise TexoError(
+                f"Tests start no MCP servers, and the test file has no answer for '{name}'.",
+                f"Add one: tools: {{{name}: {{text: ..., data: null}}}}",
+                code="no_answer",
+            )
+
+        return tool
+
+    return {name: answer(name) for name, tool in known.items() if name in answers or tool.mcp}
+
+
 def _run_case(
-    project: Project, flow_name: str, answers: Path | _Unrecorded, case: Any
+    project: Project,
+    flow_name: str,
+    answers: Path | _Unrecorded,
+    case: Any,
+    tools: dict[str, Any],
 ) -> list[str]:
     """What is wrong with one test case; empty if it passed."""
     from texoflow.providers.fake import Replayer  # noqa: PLC0415
@@ -638,6 +667,7 @@ def _run_case(
             resolve_flow(flow_name, project),
             project=project,
             provider=Replayer(answers) if isinstance(answers, Path) else answers,
+            tools=_tools_for_tests(project, tools),
             checkpoints=False,
             secrets={},
             http_transport=_no_network(),

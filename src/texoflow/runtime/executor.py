@@ -22,7 +22,15 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from texoflow.compile.plan import Plan, PlanNode
-from texoflow.errors import BudgetError, ExprError, PermissionDenied, RunError, TexoError
+from texoflow.errors import (
+    BudgetError,
+    ExprError,
+    OutcomeUnknown,
+    PermissionDenied,
+    RunError,
+    TexoError,
+    ToolUnusable,
+)
 from texoflow.nodes import HANDLERS, ApprovalPending, NodeCall, Rejected
 from texoflow.runtime.budget import Budget
 from texoflow.runtime.checkpoints import NodeRecord
@@ -110,10 +118,16 @@ def _convert(error: Exception, node: str) -> RunError:
     )
 
 
-def _tool_at_work(error: RunError) -> bool:
-    """A timeout that left a tool working in its thread: nothing may start the step again, not
-    even with the fallback model, or the tool would run twice."""
-    return error.diagnostic.code == "timeout" and not error.retryable
+def _final(error: RunError) -> bool:
+    """An error after which nothing may start the step again, not even with the fallback model.
+
+    A limit, a refusal and an unusable tool would only come back. A timeout that left a tool at
+    work, or a call whose end nobody knows, could make the tool do its work twice.
+    """
+    if isinstance(error, BudgetError | PermissionDenied | OutcomeUnknown):
+        return True
+    unusable = isinstance(error, ToolUnusable) or error.diagnostic.code == "timeout"
+    return unusable and not error.retryable
 
 
 class Executor:
@@ -173,7 +187,7 @@ class Executor:
                         duration_s=effort.duration_s,
                         meta=meta,
                     )
-                if isinstance(error, BudgetError | PermissionDenied) or _tool_at_work(error):
+                if _final(error):
                     raise error
                 if not error.retryable or attempt == attempts - 1:
                     break
@@ -227,11 +241,7 @@ class Executor:
                 raise RunError(
                     f"Node '{call.id}' took longer than {timeout:g} s.",
                     "Raise timeout_s on the node, or make its work smaller."
-                    + (
-                        " A Python tool may still be finishing in the background."
-                        if started
-                        else ""
-                    ),
+                    + (" A tool may still be finishing in the background." if started else ""),
                     node=call.id,
                     code="timeout",
                     retryable=not started,

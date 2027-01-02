@@ -197,6 +197,7 @@ def doctor(path: Path | None) -> int:
         broken = _check_flows(project, flow_files(project), found_in)
         problems += _check_keys(project, found_in) + broken
         problems += _check_servers(project, found_in.models)
+        problems += _check_mcp(project)
         _check_gitignore(project.root)
     # A folder that was named is what gets read; without one it is the whole project.
     folder = start if path is not None else root
@@ -277,6 +278,38 @@ def _check_packages(project: Project) -> None:
                     f"provider '{escape(name)}' needs the '{package}' package before it can "
                     f'answer. Install it with: pip install "texoflow{escape(f"[{extra}]")}"',
                 )
+
+
+def _check_mcp(project: Project) -> int:
+    """Whether the project's MCP servers could be used. Starts none."""
+    if not project.config.mcp:
+        return 0
+    from texoflow.mcp import launch  # noqa: PLC0415 - most projects have none
+
+    if find_spec("mcp") is None:
+        out.status(
+            "note",
+            "warning",
+            "tools from MCP servers need a package that is not installed. Install it with: "
+            f'pip install "texoflow{escape("[mcp]")}"',
+        )
+    broken = 0
+    for name, config in project.config.mcp.items():
+        state, why = launch.state(project, name)
+        what = f"MCP server '{escape(name)}' ({escape(config.describe())})"
+        if state == launch.TRUSTED:
+            out.status("ok", "ok", f"{what} is trusted")
+        elif state == launch.BROKEN:
+            broken += 1
+            out.status("problem", "error", f"{what}: {escape(why)}")
+        else:
+            out.status(
+                "note",
+                "warning",
+                f"{what} is not trusted on this computer: nothing that uses it will run. Look at "
+                f"it and decide with: texo mcp trust {escape(name)}",
+            )
+    return broken
 
 
 def _in_environment(source: DefaultSource, secret: str) -> bool:
@@ -495,6 +528,10 @@ def _check_flows(project: Project, paths: list[Path], used: Used) -> int:
                 used.models.update(_plan_models(result.plan))
                 for secret, host in _hosts_of_secrets(result.plan):
                     used.hosts.setdefault(secret, set()).add(host)
+                for server in project.config.mcp.values():
+                    if server.host is not None:
+                        for secret in server.secrets:
+                            used.hosts.setdefault(secret, set()).add(server.host)
                 name = path.name.removesuffix(FLOW_SUFFIX)
                 for secret in result.plan.secrets:
                     used.secrets.setdefault(secret, f"workflow '{name}'")

@@ -15,6 +15,8 @@ MAX_ID_LENGTH = 64
 MAX_NODES = 500
 """Nodes per graph (a flow or a loop body). Far beyond real flows; keeps checks fast."""
 MAX_EDGES = 2_000
+SECRET_PREFIX = "secret:"  # noqa: S105  # nosec B105
+"""Marks the name of a stored secret in ``texo.toml``, like ``secret:openai``; never a value."""
 _SECRET_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 RESERVED_NAMES = frozenset({"inputs", "item", "loop", "true", "false", "null", "none"})
 _ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")

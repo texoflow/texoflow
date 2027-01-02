@@ -210,7 +210,7 @@ _quiet: ContextVar[bool] = ContextVar("texoflow_quiet", default=False)
 
 
 class _QuietFilter(logging.Filter):
-    """Drops what the HTTP library logs about a request sent inside ``unlogged_request``."""
+    """Drops what libraries log about work done inside ``unlogged``."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         return not _quiet.get()
@@ -225,7 +225,17 @@ def unlogged_request() -> Iterator[None]:
 
     Only requests made in here are left out: an app keeps its own log lines.
     """
-    logging.getLogger("httpx").addFilter(_QUIET_FILTER)  # adding it twice changes nothing
+    with unlogged("httpx"):
+        yield
+
+
+@contextmanager
+def unlogged(*libraries: str) -> Iterator[None]:
+    """Nothing that these libraries log in here is written anywhere."""
+    for name in list(logging.root.manager.loggerDict):
+        # The filter of a logger does not count for the loggers below it.
+        if name in libraries or name.startswith(tuple(f"{library}." for library in libraries)):
+            logging.getLogger(name).addFilter(_QUIET_FILTER)  # adding it twice changes nothing
     before = _quiet.set(True)
     try:
         yield

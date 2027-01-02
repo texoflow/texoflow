@@ -22,9 +22,11 @@ import uuid
 from collections.abc import Coroutine, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
+from texoflow.agents.loop import tools_of
 from texoflow.compile import Plan, compile_document
 from texoflow.errors import Diagnostic, RunError
 from texoflow.project import Project
@@ -60,7 +62,6 @@ from texoflow.security.net import Resolver
 from texoflow.security.permissions import Grant
 from texoflow.security.redact import redact, redact_value
 from texoflow.security.secrets import Secrets, SecretSource, source_from
-from texoflow.spec.agent import AgentBody
 from texoflow.spec.fields import object_of
 from texoflow.spec.flow import FlowSpec
 from texoflow.spec.nodes import OutputNode, ToolNode
@@ -143,7 +144,7 @@ def _fingerprint(spec: FlowSpec, plan: Plan, runtime: Runtime) -> str:
                 tools.add(node_spec.tool)
             for agent in (node.agent, *node.agents.values()):
                 if agent is not None:
-                    tools |= _agent_tools(agent, project)
+                    tools |= tools_of(agent, project)
                     inline[f"{current.name}.{node.id}"] = agent.model_dump(mode="json")
                     if agent.instructions:
                         texts.append(agent.instructions)
@@ -152,7 +153,7 @@ def _fingerprint(spec: FlowSpec, plan: Plan, runtime: Runtime) -> str:
     texts += [a.model.instructions for a in project.agents().values() if a.model.instructions]
     data = {
         "flow": spec.model_dump(mode="json", by_alias=True),
-        "project": project.config.model_dump(mode="json"),
+        "project": _settings(project),
         "library": library,
         "agents": inline,
         # By name: two files that swap their texts are a change too.
@@ -163,20 +164,19 @@ def _fingerprint(spec: FlowSpec, plan: Plan, runtime: Runtime) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _agent_tools(agent: AgentBody, project: Project) -> set[str]:
-    """Every tool an agent can cause to run: its own and those of its delegates, at any depth."""
-    tools = set(agent.tools)
-    seen: set[str] = set()
-    waiting = list(agent.delegates)
-    while waiting:
-        agent_id = waiting.pop()
-        if agent_id in seen or agent_id not in project.agents():
-            continue
-        seen.add(agent_id)
-        delegate = project.agents()[agent_id].model
-        tools.update(delegate.tools)
-        waiting += delegate.delegates
-    return tools
+def _settings(project: Project) -> dict[str, Any]:
+    """``texo.toml`` as a fingerprint counts it.
+
+    A run that was paused with an older version must go on with this one. So what came later is
+    left out as long as the project does not use it: ``mcp`` came with 0.3.0.
+    """
+    settings = project.config.model_dump(mode="json")
+    if not settings["mcp"]:
+        del settings["mcp"]
+    for tool in settings["tools"].values():
+        if tool["mcp"] is None:
+            del tool["mcp"]
+    return settings
 
 
 def _check_inputs(spec: FlowSpec, values: Mapping[str, Any]) -> dict[str, Any]:
@@ -481,9 +481,6 @@ class Workflow:
         scope = Scope(inputs=inputs)
         prior = {k: v for k, v in (done or {}).items() if v.status in {"completed", "skipped"}}
 
-        def record(node: NodeRecord) -> None:
-            store.save_node(run_id, node)
-
         status: RunStatus = "completed"
         error: str | None = None
         pending: list[ApprovalRequest] = []
@@ -508,10 +505,16 @@ class Workflow:
         alive = asyncio.create_task(_signs_of_life(store, run_id, budget))
         timeout = self.spec.limits.timeout_s
         try:
+            ctx.check_servers(runtime.tools.pinned)
             async with runtime.providers.session(), asyncio.timeout(timeout) as clock:
                 ctx.clock.start(clock)
                 outcome = await self._executor.graph(
-                    ctx, self.plan, scope, budget, record=record, done=prior
+                    ctx,
+                    self.plan,
+                    scope,
+                    budget,
+                    record=partial(store.save_node, run_id),
+                    done=prior,
                 )
             pending = outcome.pending
             if outcome.rejected:
@@ -537,7 +540,7 @@ class Workflow:
             raise
         finally:
             alive.cancel()
-            ctx.close()
+            await ctx.close()
         nodes = _masked_again(store, run_id)
         error = error and redact(error)
         pending = [replace(request) for request in pending]  # makes its value again, masked

@@ -145,3 +145,34 @@ class PermissionDenied(RunError):  # noqa: N818 - reads naturally at the raise s
 
     def __init__(self, message: str, fix: str = "", *, node: str | None = None) -> None:
         super().__init__(message, fix, node=node, code="permission")
+
+
+class OutcomeUnknown(RunError):  # noqa: N818 - reads naturally at the raise site
+    """A call went out, and nobody knows whether it took effect.
+
+    It ends the step at once: no retry, no fallback model, and no model that is told about it and
+    asks again. Any of those could do the same thing twice.
+    """
+
+    def __init__(self, message: str, fix: str = "", *, node: str | None = None) -> None:
+        super().__init__(message, fix, node=node, code="outcome_unknown")
+
+
+class ToolUnusable(RunError):  # noqa: N818 - reads naturally at the raise site
+    """A tool cannot be used in this run, and nothing a model does can change that.
+
+    Its server is not trusted, has changed or does not start. An agent stops with it, instead of
+    being told and working around it.
+    """
+
+
+class AnsweredWithError(RunError):
+    """The tool of an MCP server ran and answered that it failed.
+
+    ``answer`` is the server's text. A model may read it, marked as untrusted, and try something
+    else; a tool step fails with it.
+    """
+
+    def __init__(self, message: str, fix: str, *, node: str | None, answer: str) -> None:
+        super().__init__(message, fix, node=node, code="tool_failed", retryable=True)
+        self.answer = answer

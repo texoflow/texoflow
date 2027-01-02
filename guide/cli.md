@@ -152,6 +152,40 @@ List starter workflows.
 texo templates
 ```
 
+## texo mcp trust
+
+Show a server and its tools, and ask whether this project may use them.
+
+```
+texo mcp trust <server> [options]
+```
+
+| | |
+| --- | --- |
+| `server` | The server's name: files for [mcp.files] in texo.toml. |
+| `--add` | Also add this tool of the server to texo.toml (repeat for more). |
+| `--check` | Only say whether it is trusted, and print its hash for CI. |
+
+## texo mcp list
+
+List the project's servers and whether they are trusted. Starts none.
+
+```
+texo mcp list
+```
+
+## texo mcp untrust
+
+Take the trust in a server back.
+
+```
+texo mcp untrust <server>
+```
+
+| | |
+| --- | --- |
+| `server` | The server's name. |
+
 ## texo runs list
 
 List the latest runs in this project.

@@ -159,7 +159,7 @@ def _public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     )
 
 
-def _on_this_computer(host: str, address: str) -> bool:
+def on_this_computer(host: str, address: str) -> bool:
     """Named as this computer (localhost, 127.0.0.1) and found here too.
 
     The name alone could be answered by a DNS server; the address alone could be a public name
@@ -270,7 +270,7 @@ async def fetch(
             address = await checked_address(
                 host, port, grant=grant, resolver=resolver or system_resolver, node=node, what=what
             )
-            secret = authorize(host, _on_this_computer(host, address)) if authorize else {}
+            secret = authorize(host, on_this_computer(host, address)) if authorize else {}
             with unlogged_request():
                 fetched = await _send(
                     parsed,
@@ -461,5 +461,6 @@ __all__ = [
     "Resolver",
     "checked_address",
     "fetch",
+    "on_this_computer",
     "system_resolver",
 ]

@@ -172,7 +172,7 @@ async def _within(work: Coroutine[Any, Any, T], fix: str) -> T:
     except TimeoutError:
         raise TexoError(
             f"The model was still working after {TRY_SECONDS // 60} minutes, so the Studio "
-            "stopped waiting. A Python tool it called may still be finishing.",
+            "stopped waiting. A tool it called may still be finishing.",
             fix,
             code="too_slow",
         ) from None

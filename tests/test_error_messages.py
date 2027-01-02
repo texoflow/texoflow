@@ -20,10 +20,11 @@ MAKERS = {  # what makes an error -> where its fix stands among the arguments
     **dict.fromkeys(
         ("TexoError", "RunError", "BudgetError", "ProviderError", "PermissionDenied"), 1
     ),
+    **dict.fromkeys(("OutcomeUnknown", "ToolUnusable", "AnsweredWithError"), 1),
     **dict.fromkeys(("ConflictError", "NotFoundError", "ExprError", "Diagnostic", "denied"), 1),
     "report": 2,  # the compiler's: (code, message, fix, ...)
 }
-COMMANDS = "init|studio|run|lint|schema|test|export|doctor|templates|runs|agents|secrets"
+COMMANDS = "init|studio|run|lint|schema|test|export|doctor|templates|runs|agents|secrets|mcp"
 COMMAND = re.compile(rf"texo ((?:{COMMANDS})\b[^'\"`),\[\n]*)")
 
 

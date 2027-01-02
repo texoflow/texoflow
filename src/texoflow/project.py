@@ -16,28 +16,30 @@ import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import Field, ValidationError, field_validator, model_validator
 
 from texoflow.errors import Diagnostic, SpecError
+from texoflow.mcp.config import MAX_SERVERS, McpConfig
 from texoflow.providers.pricing import is_local
 from texoflow.security.own_code import own_module_file
 from texoflow.spec.agent import AgentSpec
-from texoflow.spec.common import Identifier, SpecModel, check_secret_name
+from texoflow.spec.common import SECRET_PREFIX, Identifier, SpecModel, check_secret_name
 from texoflow.spec.explain import explain
 from texoflow.spec.fields import FieldSpec
 from texoflow.spec.flow import is_labelled
 from texoflow.spec.yamlio import AGENT_SUFFIX, Document, load_agent, read_text
+
+if TYPE_CHECKING:
+    from texoflow.mcp.lock import Definition, Lock
 
 CONFIG_NAME = "texo.toml"
 MAX_DOTS_IN_LINE = 1_000
 MAX_DOTS_IN_NAME = 100
 """Python's TOML reader takes minutes for names with very many dots (a.a.a.a...), and keeps every
 part of every name in memory."""
-# A prefix that marks a secret name in texo.toml, not a secret value.
-SECRET_PREFIX = "secret:"  # noqa: S105  # nosec B105
 _DEVICE_NAMES = frozenset(
     {"con", "prn", "aux", "nul", "conin$", "conout$", "clock$"}
     | {f"{p}{n}" for p in ("com", "lpt") for n in [*"123456789", "¹", "²", "³"]}
@@ -160,15 +162,24 @@ BUILTIN_TOOLS: dict[str, dict[str, Any]] = {
 weaken them; description and input_schema are filled in when not given."""
 
 
+_MCP_TOOL_RE = re.compile(r"([A-Za-z][A-Za-z0-9_]*):([A-Za-z0-9_./-]{1,128})", re.ASCII)
+_STRICTEST = {"output_trust": "untrusted", "reads_private": True, "outbound": True}
+"""What holds for the tool of an MCP server until the project says otherwise. What a server says
+about its own tools is never believed."""
+
+
 class ToolConfig(SpecModel):
-    """A Python function made available to flows and agents.
+    """A Python function, or the tool of an MCP server, made available to flows and agents.
 
     The labels feed the lethal-trifecta check: ``output_trust: untrusted`` for tools that
     return web, email or file content; ``reads_private`` for tools that reach private data;
     ``outbound`` for tools that can send data out.
     """
 
-    function: str
+    function: str = ""
+    """``package.module:function``; empty for the tool of an MCP server."""
+    mcp: str | None = None
+    """``server:tool``, where ``[mcp.server]`` says how the server is started or reached."""
     description: str = ""
     input_schema: dict[str, FieldSpec] | None = None
     output_schema: dict[str, FieldSpec] | None = None
@@ -182,6 +193,43 @@ class ToolConfig(SpecModel):
     def module(self) -> str:
         """The dotted name of the module that holds the function."""
         return self.function.split(":", 1)[0]
+
+    @property
+    def server(self) -> str | None:
+        """The ``[mcp.*]`` name of the server the tool belongs to; None for a function."""
+        return self.mcp.split(":", 1)[0] if self.mcp else None
+
+    @property
+    def server_tool(self) -> str:
+        """What the server calls the tool."""
+        return (self.mcp or "").partition(":")[2]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _server_labels(cls, data: Any) -> Any:
+        """The tool of a server starts with the strictest labels, and its output stays untrusted."""
+        if not isinstance(data, dict) or data.get("mcp") is None:
+            return data
+        if data.get("output_trust", "untrusted") != "untrusted":
+            raise ValueError(
+                "what an MCP server sends back is always untrusted; remove output_trust"
+            )
+        for name in ("function", "installed"):
+            if name in data:
+                raise ValueError(f"has both mcp and {name}; keep the one that is meant")
+        for name in ("input_schema", "output_schema"):
+            if name in data:
+                raise ValueError(f"{name} comes from the server, through mcp.lock; remove it here")
+        return {**_STRICTEST, **data}
+
+    @model_validator(mode="after")
+    def _one_source(self) -> ToolConfig:
+        if not self.function and self.mcp is None:
+            raise ValueError(
+                'needs function = "module:function", or mcp = "server:tool" for the tool of an '
+                "MCP server"
+            )
+        return self
 
     @model_validator(mode="before")
     @classmethod
@@ -216,6 +264,15 @@ class ToolConfig(SpecModel):
             )
         if function.startswith("_"):
             raise ValueError(f"function '{value}' names a private function; use a public one")
+        return value
+
+    @field_validator("mcp")
+    @classmethod
+    def _tool_of_a_server(cls, value: str | None) -> str | None:
+        if value is not None and not _MCP_TOOL_RE.fullmatch(value):
+            raise ValueError(
+                "mcp must name a server and one of its tools, like 'files:read_text_file'"
+            )
         return value
 
     @field_validator("input_schema")
@@ -256,9 +313,24 @@ class ProjectConfig(SpecModel):
     providers: dict[Identifier, ProviderConfig] = Field(default_factory=dict)
     models: dict[Identifier, str] = Field(default_factory=dict)
     tools: dict[Identifier, ToolConfig] = Field(default_factory=dict)
+    mcp: dict[Identifier, McpConfig] = Field(default_factory=dict, max_length=MAX_SERVERS)
     limits: ProjectLimits = Field(default_factory=ProjectLimits)
     prices: dict[str, PriceConfig] = Field(default_factory=dict)
     """Prices per million tokens by ``provider:model``, overriding the bundled table."""
+
+    @model_validator(mode="after")
+    def _known_servers(self) -> ProjectConfig:
+        for name, tool in self.tools.items():
+            if tool.server is not None and tool.server not in self.mcp:
+                raise ValueError(
+                    f"tools.{name} names the MCP server '{tool.server}', which is not there; add "
+                    f"[mcp.{tool.server}] with its command or url"
+                )
+        return self
+
+    def tools_of(self, server: str) -> dict[str, ToolConfig]:
+        """The ``[tools.*]`` entries that belong to an MCP server."""
+        return {name: tool for name, tool in self.tools.items() if tool.server == server}
 
     @field_validator("prices")
     @classmethod
@@ -337,6 +409,7 @@ class Project:
     _agents: tuple[dict[str, Document[AgentSpec]], list[Diagnostic]] | None = field(
         default=None, repr=False
     )
+    _lock: Lock | None = field(default=None, repr=False)
     read_agent: Callable[[Path], Document[AgentSpec]] = field(default=load_agent, repr=False)
     """How agent files are read; the Studio keeps what it has read."""
 
@@ -448,7 +521,9 @@ class Project:
         ``Tools.function`` checks again before it imports anything. While ``loading``, so is one
         that is only there because this program also uses another project that has it.
         """
-        if tool.installed or tool.function in BUILTIN_TOOLS or self.module_file(tool.module):
+        if tool.installed or tool.mcp or tool.function in BUILTIN_TOOLS:
+            return False
+        if self.module_file(tool.module):
             return False
         top = tool.module.split(".", 1)[0]
         try:
@@ -491,6 +566,21 @@ class Project:
                 for line in _IMPORT_LINE_RE.findall(data.decode("utf-8", "replace")):
                     waiting += own.intersection(re.findall(r"\w+", line))
         return found
+
+    def lock(self) -> Lock:
+        """The definitions of the tools from MCP servers (``mcp.lock``), read once."""
+        if self._lock is None:
+            from texoflow.mcp.lock import read_lock  # noqa: PLC0415 - most projects have none
+
+            self._lock = read_lock(self.root)
+        return self._lock
+
+    def definition(self, tool: str) -> Definition | None:
+        """What ``mcp.lock`` says about a tool of a server; None if it is not in there."""
+        config = self.config.tools[tool]
+        if config.server is None:
+            return None
+        return self.lock().servers.get(config.server, {}).get(config.server_tool)
 
     def agents(self) -> dict[str, Document[AgentSpec]]:
         """Every agent in ``agents/``, by id. A ``SpecError`` if one of the files is broken."""

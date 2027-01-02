@@ -21,7 +21,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from texoflow.agents.loop import AgentResult, run_agent
+from texoflow.agents.loop import AgentResult, run_agent, tools_of
 from texoflow.errors import RunError
 from texoflow.project import CONFIG_NAME, Project
 from texoflow.providers.base import Provider
@@ -265,6 +265,7 @@ class Agent:
             on_spend=(lambda: store.save_spend(run_id, budget.spent)) if store else None,
         )
         try:
+            ctx.check_servers(tools_of(self.body, project))
             async with runtime.providers.session():
                 result = await run_agent(
                     ctx,
@@ -275,7 +276,7 @@ class Agent:
                     untrusted_input=bool(field_labels(self.body.input_schema).untrusted),
                 )
         finally:
-            ctx.close()
+            await ctx.close()
             if store is not None:
                 store.save_spend(run_id, budget.spent)
         # Like RunResult: what leaves the runtime has secret values masked.

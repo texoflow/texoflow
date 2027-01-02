@@ -78,6 +78,8 @@ from texoflow.spec.yamlio import read_text
 if TYPE_CHECKING:
     from concurrent.futures import Future, ThreadPoolExecutor
 
+    from texoflow.mcp.client import Servers
+
 MAX_TOOL_ERROR_CHARS = 300
 MAX_TOOL_THREADS = 32
 """Plain tool functions one run may have working at the same time (a map's highest concurrency)."""
@@ -470,6 +472,24 @@ class Tools:
         self._given = dict(functions or {})
         self._functions = dict(self._given)
         self._pinned: dict[str, dict[str, str]] = {}
+        self._servers: dict[str, str] = {}
+
+    def is_given(self, name: str) -> bool:
+        """Whether the app passed a function for this tool, which is then used instead."""
+        return name in self._given
+
+    @property
+    def pinned(self) -> frozenset[str]:
+        """Every tool a loaded workflow can use."""
+        return frozenset(self._pinned)
+
+    def server_hash(self, server: str) -> str:
+        """What an MCP server was when it was first asked for; see ``mcp.trust``."""
+        if server not in self._servers:
+            from texoflow.mcp.trust import pin  # noqa: PLC0415 - most projects have no servers
+
+            self._servers[server] = pin(self.project, server).hash
+        return self._servers[server]
 
     def config(self, name: str) -> ToolConfig:
         tool = self.project.config.tools.get(name)
@@ -494,7 +514,8 @@ class Tools:
     def _current(self, name: str) -> dict[str, str]:
         """``_code``, refused when this program still runs an older version of one of the files."""
         code = self._code(name)
-        if name not in self._given:
+        config = self.project.config.tools.get(name)
+        if name not in self._given and not (config and config.mcp):
             for file, digest in code.items():
                 if _loaded_code(self.project.root, file, digest) != digest:
                     raise RunError(
@@ -513,6 +534,8 @@ class Tools:
         config = self.project.config.tools.get(name)
         if config is None or config.function in BUILTIN_TOOLS:
             return {}
+        if config.server is not None:
+            return {"server": self.server_hash(config.server)}
         return self.project.module_hashes(config.module)
 
     def function(self, name: str) -> ToolFunction:
@@ -520,6 +543,12 @@ class Tools:
         if name in self._functions:
             return self._functions[name]
         config = self.config(name)
+        if config.mcp:  # pragma: no cover - ``call_tool`` takes another way for these
+            raise RunError(
+                f"Tool '{name}' belongs to an MCP server and has no function.",
+                "This looks like a bug in Texo Flow; please report it with the flow file.",
+                code="internal",
+            )
         module_name, func_name = config.function.split(":", 1)
         try:
             module = self._import(name, config)
@@ -794,6 +823,7 @@ class RunContext:
     delegations: int = 0
     _call_ended: asyncio.Event = field(default_factory=asyncio.Event)
     _threads: ThreadPoolExecutor | None = None
+    _servers: Servers | None = None
 
     @contextmanager
     def person_asked(self) -> Iterator[None]:
@@ -835,10 +865,32 @@ class RunContext:
             started.append(work)
         return await asyncio.wrap_future(work)
 
-    def close(self) -> None:
-        """Let go of the tool threads when the run ends. One that still works is not waited for."""
+    @property
+    def servers(self) -> Servers:
+        """The MCP servers of this run. None is started before a tool of it is called."""
+        if self._servers is None:
+            from texoflow.mcp.client import Servers  # noqa: PLC0415 - most runs have none
+
+            runtime = self.runtime
+            self._servers = Servers(runtime.tools, self.secrets, self.warn, runtime.resolver)
+        return self._servers
+
+    def check_servers(self, tools: Iterable[str]) -> None:
+        """Before anything is paid: every MCP server of these tools must be trusted."""
+        config = self.runtime.project.config.tools
+        used = {name for name in tools if name in config and config[name].mcp}
+        if used:
+            self.servers.check_before_start(used)
+
+    async def close(self) -> None:
+        """Let go of the tool threads and the MCP servers when the run ends.
+
+        A thread that still works is not waited for. A server is: it must not outlive the run.
+        """
         if self._threads is not None:
             self._threads.shutdown(wait=False, cancel_futures=True)
+        if self._servers is not None:
+            await self._servers.close()
 
     def emit(self, kind: EventKind, node: str | None = None, **data: Any) -> None:
         callback = self.runtime.on_event
@@ -1016,6 +1068,8 @@ class RunContext:
         tool node). A tool with a ``texo`` parameter receives a ``ToolContext`` bound to it.
         """
         config = self.runtime.tools.config(name)
+        if config.mcp and not self.runtime.tools.is_given(name):
+            return await self._call_server(name, arguments, node, grant or self.grant)
         if arguments is None and config.input_schema:
             arguments = {}  # no input: is that all right for the fields it declares?
         _check_tool_input(name, config, arguments, node)
@@ -1067,6 +1121,23 @@ class RunContext:
                 model_message=f"Tool '{name}' failed ({type(exc).__name__}).",
             ) from None
         return ensure_json(result, f"Tool '{name}' result")
+
+    async def _call_server(
+        self, name: str, arguments: Any, node: str | None, grant: Grant
+    ) -> dict[str, Any]:
+        """Call the tool of an MCP server; see ``texoflow.mcp``."""
+        lists = _THREADS.get()
+
+        def started(call: Future[Any]) -> None:
+            self.threads_started.add(node or name)
+            for each in lists:
+                each.append(call)
+
+        try:
+            return await self.servers.call(name, arguments, grant, node, started)
+        except PermissionDenied as error:
+            self.emit("permission_denied", node, tool=name, message=error.message)
+            raise
 
 
 def _plain_response(response: ChatResponse) -> ChatResponse:

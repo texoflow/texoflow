@@ -87,7 +87,17 @@ def reasons_to_stop(workflow: Workflow, target: Target) -> list[Diagnostic]:
     """Why this workflow cannot be exported to this target, if it cannot."""
     found = [*_wrong_providers(workflow, target), *_tools_without_tool_models(workflow, target)]
     for name, tool in tools_used(workflow).items():
-        if tool.function not in BUILTIN_TOOLS:
+        if tool.mcp is not None:
+            found.append(
+                _problem(
+                    f"Tool '{name}' belongs to the MCP server '{tool.server}', which an exported "
+                    "file cannot use: nothing there would check the server before it starts.",
+                    "Run this workflow with Texo Flow, or give the file a Python function of your "
+                    "own instead of this tool.",
+                    "export_mcp",
+                )
+            )
+        elif tool.function not in BUILTIN_TOOLS:
             refused = why_refused(workflow.project, tool)
             if refused is not None:
                 message = f"Tool '{name}' cannot be used in a file: {refused.reason}"

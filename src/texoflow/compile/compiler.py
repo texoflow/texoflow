@@ -23,6 +23,8 @@ from ruamel.yaml.comments import CommentedMap
 from texoflow.compile.expr import Expr, parse_expr
 from texoflow.compile.plan import Plan, PlanNode
 from texoflow.errors import CompileError, Diagnostic, ExprError, RunError, Severity, SpecError
+from texoflow.mcp.command import PROJECT
+from texoflow.mcp.lock import Definition
 from texoflow.project import ModelRef, Project
 from texoflow.providers._openai_models import TOOL_MODELS, is_openai, tools_refused
 from texoflow.providers._sdk import DEFAULT_URLS
@@ -72,6 +74,8 @@ class _TooManyProblemsError(Exception):
 
 _MAX_SUGGESTION_OPTIONS = 500
 DEFAULT_ROUTER_MODEL = "fast"
+MCP_OUTPUT = object_of({"text": FieldSpec(type="string"), "data": FieldSpec(type="any")})
+"""What a tool step with the tool of an MCP server gives."""
 _HTTP_OUTPUT = object_of(
     {
         "status": FieldSpec(type="integer"),
@@ -187,6 +191,8 @@ class _Compiler:
         self.used_secrets: dict[str, str] = {}
         self.checked_agents: set[str] = set()
         self.undescribed_tools: set[str] = set()
+        self.servers_checked: set[str] = set()
+        self.definitions: dict[str, Definition | None] = {}
         self.ending_models: set[str] = set()
         self.read_prompts: set[str] = set()
         agents, broken = project.readable_agents()
@@ -716,6 +722,9 @@ class _Compiler:
                     (*scope.loc, node),
                     node,
                 )
+            elif self.project.config.tools[tool].server is not None:
+                self.server_tool(tool, node, scope)
+                self.check_agent_reaches(agent, tool, node, scope, label)
             else:
                 self.check_tool_described(tool, node, scope, label)
         for delegate in agent.delegates:
@@ -734,6 +743,88 @@ class _Compiler:
                 )
             else:
                 self.check_library_agent(delegate, node, scope)
+
+    def server_tool(self, tool: str, node: str, scope: _Scope) -> Definition | None:
+        """What ``mcp.lock`` says about a tool of an MCP server. Each problem is reported once."""
+        if tool in self.definitions:
+            return self.definitions[tool]
+        config = self.project.config.tools[tool]
+        server, loc = config.server or "", (*scope.loc, node)
+        found = None
+        try:
+            found = self.project.definition(tool)
+        except SpecError as error:
+            self.report("mcp_lock", error.message, error.fix, loc, node)
+        else:
+            if found is None:
+                self.report(
+                    "mcp_lock",
+                    f"mcp.lock does not say what the tool '{config.server_tool}' of the MCP server "
+                    f"'{server}' is.",
+                    f"Look at it and decide with: texo mcp trust {server}",
+                    loc,
+                    node,
+                )
+        self.definitions[tool] = found
+        if server not in self.servers_checked:
+            self.servers_checked.add(server)
+            self._check_server(server, node, loc)
+        return found
+
+    def _check_server(self, server: str, node: str, loc: tuple[str | int, ...]) -> None:
+        """What a server is given must be allowed, and should not be more than it needs."""
+        config = self.project.config.mcp[server]
+        for secret in config.secrets:
+            self.used_secrets.setdefault(secret, f"the MCP server '{server}'")
+            if is_provider_key(self.project, secret):
+                self.report(
+                    "model_key",
+                    f"The MCP server '{server}' would get '{secret}', a model provider's key.",
+                    "Model keys are only sent to their model provider. Store a separate key for "
+                    "the server with: texo secrets set <name>",
+                    loc,
+                    node,
+                )
+        host = config.host
+        if host is not None and not host_allowed(host, self.flow.permissions.network):
+            self.report(
+                "host_not_allowed",
+                f"The MCP server '{server}' will be refused: {host} is not in permissions.network.",
+                f"If this is intended, add to this flow: permissions: {{network: [{host}]}}",
+                loc,
+                node,
+                "warning",
+            )
+        if any(place == PROJECT for _, place in config.places()):
+            self.report(
+                "mcp_whole_project",
+                f"The MCP server '{server}' gets the whole project, with its code and settings.",
+                f"Give it a folder of its own under [mcp.{server}] in texo.toml, like "
+                f"{PROJECT}/notes.",
+                loc,
+                node,
+                "warning",
+            )
+
+    def check_agent_reaches(
+        self, agent: AgentBody, tool: str, node: str, scope: _Scope, label: str
+    ) -> None:
+        """An agent's own permissions count too; without them every call would be refused."""
+        server = self.project.config.tools[tool].server or ""
+        config, own = self.project.config.mcp[server], agent.permissions
+        missing = [f"secrets: [{name}]" for name in config.secrets if name not in own.secrets]
+        if config.host is not None and not host_allowed(config.host, own.network):
+            missing.append(f"network: [{config.host}]")
+        if missing:
+            self.report(
+                "agent_permissions",
+                f"{label} may not use tool '{tool}': its own permissions leave out what the MCP "
+                f"server '{server}' needs.",
+                f"Add to the agent: permissions: {{{', '.join(missing)}}}",
+                (*scope.loc, node),
+                node,
+                "warning",
+            )
 
     def check_tool_described(self, tool: str, node: str, scope: _Scope, label: str) -> None:
         """Warn, once for each tool, when the model is not told which arguments the tool takes."""
@@ -950,6 +1041,10 @@ class _Compiler:
             )
             return
         given = {} if spec.input is None else spec.input
+        if tool.server is not None:
+            self._server_tool_node(name, spec, given, scope)
+            pn.output_type = MCP_OUTPUT
+            return
         if tool.input_schema is not None and isinstance(given, Mapping):
             self._check_inputs(tool.input_schema, given, name, scope, f"tool '{spec.tool}'")
             for key in given:
@@ -963,6 +1058,32 @@ class _Compiler:
                         name,
                     )
         pn.output_type = object_of(tool.output_schema) if tool.output_schema else None
+
+    def _server_tool_node(self, name: str, spec: ToolNode, given: Any, scope: _Scope) -> None:
+        """The names that the server's tool takes; the server checks the values."""
+        definition = self.server_tool(spec.tool, name, scope)
+        if definition is None or not isinstance(given, Mapping):
+            return
+        loc = (*scope.loc, name, "input")
+        for key in definition.required:
+            if key not in given:
+                self.report(
+                    "missing_input",
+                    f"Node '{name}' does not pass '{key}', which tool '{spec.tool}' requires.",
+                    f"Add '{key}:' to the node's input.",
+                    loc,
+                    name,
+                )
+        known = definition.names
+        for key in given:
+            if known is not None and key not in known:
+                self.report(
+                    "unknown_input",
+                    f"Node '{name}' passes '{key}', which tool '{spec.tool}' does not take.",
+                    "Remove it, or fix its name." + _suggest(str(key), known),
+                    loc,
+                    name,
+                )
 
     def http_node(self, name: str, spec: HttpNode, scope: _Scope, pn: PlanNode) -> None:
         self.http(name, spec, scope)

@@ -5,6 +5,8 @@
     version: 1
     flow: support_triage                      # default: the file name without .test.yaml
     recording: support_triage.recording.json  # default: <flow>.recording.json, next to this
+    tools:                                    # answers, so that these tools are not called
+      search: [{title: Refunds, text: "..."}]
     cases:
       - name: a billing ticket gets a refund reply
         inputs: {ticket: "I was charged twice."}
@@ -57,6 +59,8 @@ class FlowTests(SpecModel):
     version: Version
     flow: Identifier | None = None
     recording: str | None = None
+    tools: dict[Identifier, Any] = Field(default_factory=dict)
+    """What a tool gives back in these tests, instead of being called."""
     cases: list[TestCase] = Field(min_length=1, max_length=500)
 
     @field_validator("recording")

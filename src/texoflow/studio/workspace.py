@@ -98,13 +98,15 @@ class Workspace:
             "export_targets": [{"name": t.name, "title": t.title} for t in TARGETS.values()],
         }
         try:
-            config = self.project().config
+            project = self.project()
+            config = project.config
         except SpecError as exc:
             return {
                 **base,
                 "name": self.root.name,
                 "models": [],
                 "tools": [],
+                "servers": [],
                 "limits": {},
                 "diagnostics": self._diagnostics(exc.diagnostics),
             }
@@ -115,13 +117,15 @@ class Workspace:
             "tools": [
                 {
                     "name": name,
-                    "description": tool.description,
+                    "description": _description(project, name),
+                    "server": tool.server,
                     "untrusted": tool.output_trust == "untrusted",
                     "reads_private": tool.reads_private,
                     "outbound": tool.outbound,
                 }
                 for name, tool in config.tools.items()
             ],
+            "servers": _servers(project),
             "limits": config.limits.model_dump(mode="json", exclude_none=True),
             "diagnostics": [],
         }
@@ -395,6 +399,30 @@ class Workspace:
             "line": d.line,
             "node": d.node,
         }
+
+
+def _description(project: Project, tool: str) -> str:
+    """What models are told about a tool; for the tool of an MCP server, from ``mcp.lock``."""
+    own = project.config.tools[tool].description
+    try:
+        definition = None if own else project.definition(tool)
+    except SpecError:  # the lock is broken; lint says so for the workflows that need it
+        definition = None
+    return definition.description if definition is not None else own
+
+
+def _servers(project: Project) -> list[dict[str, Any]]:
+    """The MCP servers, and whether they could be used. The Studio can only show this: a person
+    decides about a server in the terminal."""
+    if not project.config.mcp:
+        return []
+    from texoflow.mcp import launch  # noqa: PLC0415 - most projects have none
+
+    found = []
+    for name, config in project.config.mcp.items():
+        state, why = launch.state(project, name)
+        found.append({"name": name, "what": config.describe(), "state": state, "why": why})
+    return found
 
 
 def _revision(path: Path) -> str:

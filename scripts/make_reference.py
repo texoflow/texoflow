@@ -141,6 +141,8 @@ ABOUT = {
     # tests
     "FlowTests.version": "The file format version.",
     "FlowTests.flow": "The workflow to test. Without it, the one the file is named after.",
+    "FlowTests.tools": "What a tool gives back in these tests, by its name, instead of being "
+    "called. Tools of MCP servers need one: tests start no servers.",
     "FlowTests.recording": "A file next to this one. Without it, `<flow>.recording.json`.",
     "FlowTests.cases": "The cases, run one by one.",
     "TestCase.name": "What the case shows.",
@@ -155,6 +157,7 @@ ABOUT = {
     "ProjectConfig.providers": "Where models run, by a name you choose.",
     "ProjectConfig.models": "Your names for models, each as `provider:model`.",
     "ProjectConfig.tools": "Python functions that agents and steps may call.",
+    "ProjectConfig.mcp": "MCP servers whose tools the project uses.",
     "ProjectConfig.limits": "Spending caps for the whole project.",
     "ProjectConfig.prices": "Your own prices, by `provider:model`.",
     "ProjectInfo.name": "The project's name.",
@@ -163,7 +166,9 @@ ABOUT = {
     "ProviderConfig.api_key": "`secret:<name>`, never the key itself.",
     "ProviderConfig.timeout_s": "Seconds to wait for an answer.",
     "ToolConfig.function": "`module:function`, such as `tools:search` in `tools.py`.",
-    "ToolConfig.description": "What it does. Models read it.",
+    "ToolConfig.mcp": "`server:tool`, for a tool of an MCP server. Instead of `function`.",
+    "ToolConfig.description": "What it does. Models read it. For the tool of a server, the "
+    "server's own unless you write one.",
     "ToolConfig.input_schema": "Its arguments; `{}` if it takes none. Without it, any are passed "
     "on, and a model has to guess them.",
     "ToolConfig.output_schema": "The fields it returns; checked at run time.",
@@ -171,6 +176,15 @@ ABOUT = {
     "ToolConfig.reads_private": "It reads private data or a secret.",
     "ToolConfig.outbound": "It can send data out.",
     "ToolConfig.installed": "Allow a function of an installed package.",
+    "McpConfig.command": "The program and its arguments. `{project}` is the project's folder, "
+    "`{python}` the Python that runs Texo Flow. Either this or `url`.",
+    "McpConfig.url": "The address of a service, for servers that are not on this computer.",
+    "McpConfig.env": "Variables for the program. `secret:<name>` for keys.",
+    "McpConfig.token": "`secret:<name>`, sent to `url` as a bearer token.",
+    "McpConfig.token_header": "The header for the token, if the service wants another one.",
+    "McpConfig.timeout_s": "Seconds one call may take.",
+    "McpConfig.data": "Files of the project that the program changes, as `{project}/...`. Without "
+    "this, each change would ask for trust again.",
     "ProjectLimits.max_cost_usd_per_run": "Spending of one run, in US dollars; 0 as above.",
     "ProjectLimits.max_cost_usd_per_day": "Spending since midnight, all runs together; 0 as above.",
     "PriceConfig.input": "US dollars for a million input tokens.",
@@ -256,6 +270,7 @@ LINKS = {
     "ProjectInfo": "[project](#texotoml)",
     "ProviderConfig": "[provider](#texotoml)",
     "ToolConfig": "[tool](#texotoml)",
+    "McpConfig": "[server](#texotoml)",
     "ProjectLimits": "[limits](#texotoml)",
     "PriceConfig": "[price](#texotoml)",
 }
@@ -390,6 +405,7 @@ def file_format() -> str:
         ("`[project]`", "ProjectInfo"),
         ("`[providers.<name>]`", "ProviderConfig"),
         ("`[tools.<name>]`", "ToolConfig"),
+        ("`[mcp.<name>]`", "McpConfig"),
         ("`[limits]`", "ProjectLimits"),
         ('`[prices."<provider>:<model>"]`', "PriceConfig"),
     ):

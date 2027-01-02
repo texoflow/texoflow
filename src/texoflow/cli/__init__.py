@@ -28,6 +28,10 @@ app = typer.Typer(
 agents_app = typer.Typer(help="Create, list and try agents.", no_args_is_help=True)
 secrets_app = typer.Typer(help="Store API keys in the OS keychain.", no_args_is_help=True)
 runs_app = typer.Typer(help="See and delete the saved runs of a project.", no_args_is_help=True)
+mcp_app = typer.Typer(
+    help="Look at MCP servers, and decide which may be used.", no_args_is_help=True
+)
+app.add_typer(mcp_app, name="mcp")
 app.add_typer(runs_app, name="runs")
 app.add_typer(agents_app, name="agents")
 app.add_typer(secrets_app, name="secrets")
@@ -396,6 +400,40 @@ def agents_try(
     from texoflow.cli import commands  # noqa: PLC0415
 
     _call(commands.agents_try, agent_id, text, replay=replay, record=record)
+
+
+@mcp_app.command(name="trust")
+def mcp_trust(
+    server: str = typer.Argument(help="The server's name: files for [mcp.files] in texo.toml."),
+    add: list[str] = typer.Option(
+        [],
+        "--add",
+        help="Also add this tool of the server to texo.toml (repeat for more).",
+    ),
+    check: bool = typer.Option(
+        False, "--check", help="Only say whether it is trusted, and print its hash for CI."
+    ),
+) -> None:
+    """Show a server and its tools, and ask whether this project may use them."""
+    from texoflow.cli import mcp  # noqa: PLC0415
+
+    _call(mcp.check, server) if check else _call(mcp.decide, server, add)
+
+
+@mcp_app.command(name="list")
+def mcp_list() -> None:
+    """List the project's servers and whether they are trusted. Starts none."""
+    from texoflow.cli import mcp  # noqa: PLC0415
+
+    _call(mcp.servers)
+
+
+@mcp_app.command(name="untrust")
+def mcp_untrust(server: str = typer.Argument(help="The server's name.")) -> None:
+    """Take the trust in a server back."""
+    from texoflow.cli import mcp  # noqa: PLC0415
+
+    _call(mcp.untrust, server)
 
 
 @secrets_app.command(name="set")

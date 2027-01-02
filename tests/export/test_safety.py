@@ -473,9 +473,11 @@ def test_a_host_that_only_looks_like_another(town: Town) -> None:
 @pytest.mark.parametrize("module", ["openai", "anthropic", "google.genai.types", "httpx2"])
 def test_every_module_an_sdk_loads_is_known(module: str) -> None:
     code = (
-        f"import sys, {module}\n"
+        "import sys\n"
+        "before = set(sys.modules)\n"  # packages such as pywin32 load a module with Python itself
+        f"import {module}\n"
         "for name, m in list(sys.modules.items()):\n"
-        "    if 'site-packages' in (getattr(m, '__file__', None) or ''):\n"
+        "    if name not in before and 'site-packages' in (getattr(m, '__file__', None) or ''):\n"
         "        print(name.split('.')[0])"
     )
     done = subprocess.run(  # noqa: S603 - our own interpreter with fixed code

@@ -17,6 +17,11 @@ AXE = Path(__file__).parents[2] / "frontend" / "node_modules" / "axe-core" / "ax
 RULES = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]
 
 
+def checked(page: Page) -> None:
+    """Wait until the workflow was checked: then Run changes its colours, and they fade in."""
+    expect(page.locator(".topbar-run")).to_be_enabled()
+
+
 @pytest.fixture(params=["light", "dark"])
 def scheme(request: pytest.FixtureRequest) -> str:
     return str(request.param)
@@ -51,6 +56,7 @@ def test_empty_project(open_studio: Open, tmp_path: Path, scheme: str) -> None:
 
 def test_canvas_and_outline(open_studio: Open, studio_root: Path, scheme: str) -> None:
     page = open_studio(studio_root, path="/?flow=weekly_brief", scheme=scheme)
+    checked(page)
     step(page, "Plan").click()
     check(page)
     page.get_by_role("tab", name="Steps").click()
@@ -76,6 +82,7 @@ def test_outline_editor(open_studio: Open, studio_root: Path, scheme: str) -> No
 
 def test_wizard_and_new_workflow(open_studio: Open, studio_root: Path, scheme: str) -> None:
     page = open_studio(studio_root, path="/?flow=weekly_brief", scheme=scheme)
+    checked(page)
     page.get_by_role("banner").get_by_role("button", name="New workflow").click()
     check(page)
     page.get_by_role("main").get_by_role("button", name="Help me choose").last.click()
@@ -91,6 +98,7 @@ def test_wizard_and_new_workflow(open_studio: Open, studio_root: Path, scheme: s
 
 def test_agent_forms_and_shortcuts(open_studio: Open, studio_root: Path, scheme: str) -> None:
     page = open_studio(studio_root, path="/?flow=weekly_brief", scheme=scheme)
+    checked(page)
     page.get_by_role("button", name="New agent").click()
     check(page)
     page.get_by_label("Library").get_by_role("button", name=re.compile("^Brief writer")).click()
@@ -101,6 +109,7 @@ def test_agent_forms_and_shortcuts(open_studio: Open, studio_root: Path, scheme:
 
 def test_narrow_window(open_studio: Open, studio_root: Path, scheme: str) -> None:
     page = open_studio(studio_root, path="/?flow=weekly_brief", scheme=scheme)
+    checked(page)
     page.set_viewport_size({"width": 720, "height": 450})
     check(page)
     page.get_by_role("button", name="Show library").click()

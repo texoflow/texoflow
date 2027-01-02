@@ -12,13 +12,14 @@ from tests.conftest import FlowFactory
 from texoflow.providers import ChatRequest, FakeProvider
 from texoflow.runtime.context import ApprovalRequest
 
-READING = 1.1  # longer than the whole limit
+READING = 2.3
+"""Longer than the whole limit, which still leaves room for a computer that stands still a while."""
 ASK = """
 nodes:
   ask: {type: human_approval, input: Hello}
   send: {type: transform, set: {text: $ask.value}}
 edges: [[ask, send]]
-limits: {timeout_s: 0.8}
+limits: {timeout_s: 2}
 """
 
 
@@ -56,7 +57,7 @@ def test_nor_does_it_in_a_resumed_run(make_flow: FlowFactory, person: Any) -> No
           first: {type: human_approval, input: One}
           second: {type: human_approval, input: Two}
         edges: [[first, second]]
-        limits: {timeout_s: 0.8}
+        limits: {timeout_s: 2}
         """
     )
     paused = flow.run()
@@ -77,7 +78,7 @@ def test_two_people_may_read_at_the_same_time(make_flow: FlowFactory) -> None:
           two: {type: human_approval, input: Two}
           both: {type: merge}
         edges: [[one, both], [two, both]]
-        limits: {timeout_s: 0.8}
+        limits: {timeout_s: 2}
         """
     )
     assert flow.run(approve=person).status == "completed"
@@ -149,7 +150,8 @@ def test_a_steps_own_limit_counts_while_a_person_reads(make_flow: FlowFactory) -
           beside: {type: llm, model: fast, prompt: "30", timeout_s: 0.2}
           both: {type: merge}
         edges: [[ask, both], [beside, both]]
-        limits: {timeout_s: 0.8}
+        # Far from the step's limit: on a computer that stands still, both could run out at once.
+        limits: {timeout_s: 10}
         """,
         provider=Slow(),
     )

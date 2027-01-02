@@ -37,7 +37,15 @@ _OTHER_RUNNERS = frozenset(
     }
 )  # fmt: skip
 """They can run packages too, each with rules of its own; npx and uvx do for all."""
-_PYTHON_NAME = re.compile(r"(?:python|pypy)[\d.]*w?|pyw?")
+CODE = (
+    ".py", ".pyw", ".pyc", ".pyd", ".pyz", ".pth", ".whl", ".egg", ".js", ".mjs", ".cjs", ".jsx",
+    ".ts", ".mts", ".cts", ".tsx", ".node", ".so", ".dll", ".dylib", ".exe", ".bat", ".cmd", ".com",
+    ".ps1", ".psm1", ".vbs", ".sh", ".jar", ".class", ".rb", ".pl", ".pm", ".php", ".phar", ".lua",
+    ".r", ".jl", ".wasm",
+)  # fmt: skip
+"""Endings of files that a program can run or load as code."""
+_PYTHON_NAME = re.compile(r"(?:python|pypy)[\d.]*t?w?|pyw?")
+_VERSION = re.compile(r"[-_.]?v?\d[\d.]*$")
 _PYTHON_FLAGS = frozenset({"-u", "-I", "-E", "-s", "-S", "-B", "-P", "-O", "-OO"})
 _NODE_FLAGS = frozenset({"--no-warnings", "--no-deprecation", "--enable-source-maps"})
 _NPX_FLAGS = frozenset(
@@ -59,7 +67,7 @@ _PYPI_EXACT = re.compile(rf"{_PYPI_NAME}==\d[\w.!+]*", re.ASCII)
 _PYPI_FIRST = re.compile(rf"{_PYPI_NAME}(?:==|@)\d[\w.!+]*", re.ASCII)
 _IMAGE_EXACT = re.compile(r"[\w./:-]+@sha256:[0-9a-f]{64}", re.ASCII)
 _DATE = re.compile(r"\d{4}-\d\d-\d\d(?:T[\d:.]+Z?)?", re.ASCII)
-_CREDENTIALS = re.compile(r"://[^/\s@]*:[^/\s@]*@")
+_CREDENTIALS = re.compile(r"://[^/\s@]*:[^/\s@]*@|https?://[^/\s@]+@", re.IGNORECASE)
 _UP = re.compile(r"(?:^|[\\/=:])\.\.(?:$|[\\/:])")
 
 
@@ -67,6 +75,19 @@ def program_name(program: str) -> str:
     """``npx`` for ``npx``, ``C:\\nodejs\\npx.cmd`` and ``NPX.CMD``."""
     name = re.split(r"[\\/]", program)[-1].lower()
     return re.sub(r"\.(?:exe|cmd|bat|com)$", "", name)
+
+
+def _known_name(program: str) -> str:
+    """The name these lists know a program by: ``node`` also for ``node22``."""
+    name = program_name(program)
+    plain = _VERSION.sub("", name)
+    known = plain in _SHELLS or plain in _OTHER_RUNNERS or plain in _CHECKS
+    return plain if known and name not in _SHELLS | _OTHER_RUNNERS else name
+
+
+def is_code(name: str) -> bool:
+    """Whether a file of this name can be run or loaded by a program."""
+    return name.lower().endswith(CODE)
 
 
 def is_python(program: str) -> bool:
@@ -81,7 +102,7 @@ def script_of(command: Sequence[str]) -> int | None:
     """
     if _is_place(command[0]):
         return 0
-    if not is_python(command[0]) and program_name(command[0]) not in _INTERPRETERS:
+    if not is_python(command[0]) and _known_name(command[0]) not in _INTERPRETERS:
         return None
     for position, part in enumerate(command[1:], start=1):
         if part == "-m":
@@ -89,6 +110,13 @@ def script_of(command: Sequence[str]) -> int | None:
         if not part.startswith("-"):
             return position
     return None
+
+
+def module_of(command: Sequence[str]) -> str | None:
+    """The module that a checked command starts with ``python -m``."""
+    if not is_python(command[0]) or script_of(command) is not None or "-m" not in command:
+        return None
+    return command[command.index("-m") + 1]
 
 
 def holds_credentials(text: str) -> bool:
@@ -107,7 +135,17 @@ def check_command(command: Sequence[str]) -> None:
     program, args = command[0], list(command[1:])
     if PYTHON in "".join(args) or (PYTHON in program and program != PYTHON):
         raise ValueError(f"{PYTHON} can only stand alone, as the first part of command")
-    name = program_name(program)
+    _check_program(program, args)
+    if "/" in program.replace("\\", "/") and not (_is_place(program) or _is_absolute(program)):
+        raise ValueError(
+            f"command names the program '{program}' by a path that depends on where it is started; "
+            f"write {PROJECT}/... for a file of the project, or the full path"
+        )
+
+
+def _check_program(program: str, args: list[str]) -> None:
+    """What a known program is given; also for one that npx or uvx starts."""
+    name = _known_name(program)
     if name in _SHELLS:
         raise ValueError(
             f"command starts '{name}', which runs any command it is given; name the server's own "
@@ -118,15 +156,15 @@ def check_command(command: Sequence[str]) -> None:
             f"command uses '{name}', which Texo Flow cannot check; use npx for a package from npm "
             "or uvx for one from PyPI, with an exact version"
         )
+    if _is_place(program) and (is_python(program) or name in _CHECKS):
+        raise ValueError(
+            f"command starts a {name} that lies in the project; what it loads cannot be compared. "
+            f"Use {PYTHON}, or one that is installed on the computer"
+        )
     if is_python(program):
         _python(args, launcher=name in {"py", "pyw"})
     elif check := _CHECKS.get(name):
         check(args)
-    if "/" in program.replace("\\", "/") and not (_is_place(program) or _is_absolute(program)):
-        raise ValueError(
-            f"command names the program '{program}' by a path that depends on where it is started; "
-            f"write {PROJECT}/... for a file of the project, or the full path"
-        )
 
 
 def _check_part(part: str) -> None:
@@ -141,11 +179,20 @@ def _check_part(part: str) -> None:
         )
     if _UP.search(part):
         raise ValueError(f"command has a part with '..'; write the path without it, from {PROJECT}")
+    if not is_plain_place(part):
+        raise ValueError(f"command has '{part}'; write the path without '.' and '//' in it")
     if holds_credentials(part):
         raise ValueError(
             "command holds an address with a user name and password, which everybody who can see "
             'the file could read; pass it in env as "secret:<name>"'
         )
+
+
+def is_plain_place(text: str) -> bool:
+    """Whether a path behind ``{project}`` has one spelling only; true for any other text."""
+    found = PLACE.fullmatch(text)
+    parts = (found["rest"] or "").removeprefix("/").removesuffix("/").split("/") if found else []
+    return parts in ([], [""]) or not any(part in {"", ".", ".."} for part in parts)
 
 
 def _is_place(part: str) -> bool:
@@ -230,10 +277,16 @@ def _options(
     return found, args
 
 
+def _own_program(package: str) -> str:
+    """The program that a package is started by, if it has the package's name."""
+    return re.split(r"==|(?<!^)@|\[", package.rsplit("/", 1)[-1], maxsplit=1)[0]
+
+
 def _npx(args: list[str]) -> None:
     options, rest = _options(args, "npx", _NPX_FLAGS, {"-p", "--package", "--before"})
     if not rest:
         raise ValueError("command starts npx without a package")
+    _check_program(_own_program(rest[0]), rest[1:])
     packages = [value for name, value in options if name != "--before"] or rest[:1]
     for package in packages:
         if not _NPM_EXACT.fullmatch(package):
@@ -250,6 +303,7 @@ def _uvx(args: list[str]) -> None:
     )
     if not rest:
         raise ValueError("command starts uvx without a package")
+    _check_program(_own_program(rest[0]), rest[1:])
     packages = [value for name, value in options if name in {"--from", "-w", "--with"}]
     if not any(name == "--from" for name, _ in options) and not _PYPI_FIRST.fullmatch(rest[0]):
         raise ValueError(
@@ -296,6 +350,8 @@ def _docker(args: list[str]) -> None:
 _CHECKS: dict[str, Callable[[list[str]], None]] = {
     "node": _script_with(_NODE_FLAGS, "Node.js"),
     "nodejs": _script_with(_NODE_FLAGS, "Node.js"),
+    "tsx": _script_with((), "tsx"),
+    "ts-node": _script_with((), "ts-node"),
     "ruby": _script_with((), "Ruby"),
     "perl": _script_with((), "Perl"),
     "php": _script_with((), "PHP"),
@@ -323,7 +379,8 @@ _SYSTEM_NAMES = frozenset(
         "PROGRAMW6432", "SYSTEMDRIVE", "SYSTEMROOT", "USERNAME", "USERPROFILE", "WINDIR", "HOME",
         "LOGNAME",
         "SHELL", "TERM", "USER", "ENV", "IFS", "CDPATH", "SHELLOPTS", "CLASSPATH", "PSMODULEPATH",
-        "PERLLIB", "PROXY",
+        "PERLLIB", "PROXY", "GOPROXY", "GOFLAGS", "GCONV_PATH", "LOCPATH", "AWS_CONFIG_FILE",
+        "AWS_SHARED_CREDENTIALS_FILE", "KUBECONFIG",
     }
 )  # fmt: skip
 _SYSTEM_PREFIXES = (
@@ -332,7 +389,7 @@ _SYSTEM_PREFIXES = (
     "RUBY",
     "GEM_", "BUNDLE_", "SSL_", "CURL_", "REQUESTS_", "TMP", "TEMP", "YARN_", "COREPACK_",
     "ELECTRON_",
-    "BASH_", "TEXO_", "PHP_", "LUA_", "R_",
+    "BASH_", "TEXO_", "PHP_", "LUA_", "R_", "OPENSSL_", "TS_NODE_", "TSX_",
 )  # fmt: skip
 """These choose which program, package or certificate is used, or where settings are read from."""
 _SECRET_ENDINGS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIALS")
@@ -362,7 +419,10 @@ __all__ = [
     "check_command",
     "check_env_name",
     "holds_credentials",
+    "is_code",
+    "is_plain_place",
     "is_python",
+    "module_of",
     "needs_secret",
     "program_name",
     "script_of",

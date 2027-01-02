@@ -20,6 +20,8 @@ from texoflow.mcp.command import (
     check_command,
     check_env_name,
     holds_credentials,
+    is_code,
+    is_plain_place,
     needs_secret,
     program_name,
     script_of,
@@ -36,11 +38,6 @@ _TAKEN = frozenset(
 )
 _TAKEN_PREFIXES = ("accept", "content-", "last-event", "mcp-", "proxy-", "transfer-", "user-agent")
 """Headers with a meaning of their own; the token may not take their place."""
-_CODE = (
-    ".py", ".pyw", ".pyc", ".pyd", ".js", ".mjs", ".cjs", ".ts", ".node", ".so", ".dll", ".dylib",
-    ".exe", ".bat", ".cmd", ".com", ".ps1", ".sh", ".jar", ".class", ".rb", ".pl", ".pm", ".php",
-    ".lua", ".r", ".wasm",
-)  # fmt: skip
 _HOST = re.compile(r"[A-Za-z0-9.-]+", re.ASCII)
 
 
@@ -58,7 +55,8 @@ class McpConfig(SpecModel):
     timeout_s: float = Field(default=DEFAULT_TIMEOUT_S, ge=1, le=600)
     """How long one call may take."""
     data: list[str] = Field(default_factory=list)
-    """Files the server writes to, so that new contents do not ask for trust again."""
+    """Files and folders the server only reads or writes, never runs: changes in them do not ask
+    for trust again."""
 
     @field_validator("command")
     @classmethod
@@ -118,8 +116,10 @@ class McpConfig(SpecModel):
                 raise ValueError(
                     f"env gives {name} {PROJECT} in the middle; start the path with it"
                 )
-            if ".." in PurePosixPath(text.replace("\\", "/")).parts:
-                raise ValueError(f"env gives {name} a path with '..'; write it without")
+            if ".." in PurePosixPath(text.replace("\\", "/")).parts or not is_plain_place(text):
+                raise ValueError(
+                    f"env gives {name} a path with '.', '..' or '//'; write it without"
+                )
         return value
 
     @field_validator("token")
@@ -150,13 +150,15 @@ class McpConfig(SpecModel):
     @classmethod
     def _data(cls, value: list[str]) -> list[str]:
         for place in value:
-            if not place.startswith(f"{PROJECT}/") or ".." in place.split("/"):
-                raise ValueError(f'data must name files of the project, like "{PROJECT}/notes.db"')
-            if place.lower().endswith(_CODE):
+            if not PLACE.fullmatch(place) or place[0] == "-" or not is_plain_place(place):
+                raise ValueError(
+                    f'data must name files or folders of the project, like "{PROJECT}/notes.db"'
+                )
+            if is_code(place):
                 raise ValueError(
                     f"data names '{place}', which is code; changed code is asked about"
                 )
-        return value
+        return [place.removesuffix("/") for place in value]
 
     @model_validator(mode="after")
     def _one_kind(self) -> McpConfig:
@@ -196,7 +198,7 @@ class McpConfig(SpecModel):
         for where, text in parts:
             found = PLACE.fullmatch(text)
             if found:
-                yield where, text[len(found["flag"] or "") :]
+                yield where, text[len(found["flag"] or "") :].removesuffix("/")
 
     def describe(self) -> str:
         """In a few words: ``npx, a program on this computer`` or the service's host."""

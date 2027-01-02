@@ -343,7 +343,23 @@ class ProjectConfig(SpecModel):
                     f"tools.{name} names the MCP server '{tool.server}', which is not there; add "
                     f"[mcp.{tool.server}] with its command or url"
                 )
+            if tool.server is not None:
+                self._true_labels(name, tool, self.mcp[tool.server])
         return self
+
+    @staticmethod
+    def _true_labels(name: str, tool: ToolConfig, server: McpConfig) -> None:
+        """Labels decide whether a workflow is safe, so they may not say what cannot be."""
+        if not tool.outbound and server.url is not None and not is_local(server.url):
+            raise ValueError(
+                f"tools.{name} says outbound = false, but what it is given goes to {server.host}; "
+                "remove the line"
+            )
+        if not tool.reads_private and server.secrets:
+            raise ValueError(
+                f"tools.{name} says reads_private = false, but its server has the secret "
+                f"'{server.secrets[0]}', which may open private data; remove the line"
+            )
 
     def tools_of(self, server: str) -> dict[str, ToolConfig]:
         """The ``[tools.*]`` entries that belong to an MCP server."""

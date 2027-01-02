@@ -218,7 +218,8 @@ class Executor:
 
         When one item of a map fails, the tools of the others go on in their threads. A second
         attempt beside them would run the same call twice at once. If one does not end, the step
-        fails with the error it has.
+        fails with the error it has. A call to a server that was stopped may have taken effect:
+        nothing is tried again after it.
         """
         at_work = [asyncio.wrap_future(call) for call in started if not call.done()]
         try:
@@ -226,6 +227,11 @@ class Executor:
                 await asyncio.gather(*at_work, return_exceptions=True)
         except TimeoutError:
             raise error from None
+        for call in started:
+            if call.done() and not call.cancelled():
+                unknown = call.exception()
+                if isinstance(unknown, OutcomeUnknown):
+                    raise unknown from None
 
     async def _once(self, call: NodeCall, started: list[Future[Any]]) -> Any:
         """One attempt, within the step's time limit."""

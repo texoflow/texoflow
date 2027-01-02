@@ -60,7 +60,8 @@ def test_a_program_in_the_project_or_the_current_folder_is_never_found(places, m
     start = launch.prepare(project(root, NPX), "s")
     assert start.program == good
     config = Project.load(root)
-    assert start.environment(config, config.config.mcp["s"], "s")["PATH"] == str(good.parent)
+    environment = start.environment(config, config.config.mcp["s"], "s", root.parent)
+    assert environment["PATH"] == str(good.parent)
     monkeypatch.setenv("PATH", str(root / "bin"))
     with pytest.raises(ToolUnusable, match="in the project's own folder, which is not searched"):
         launch.prepare(config, "s")
@@ -93,6 +94,13 @@ def test_a_full_path_into_the_project(places):
     command = f'["server", "--file={inside}"]'
     with pytest.raises(ToolUnusable, match=r"Write \{project\}"):
         launch.prepare(project(root, command), "s")
+    for spelling in (f"file:///{inside}", f"x;{inside}", inside.replace("data", "d%61ta")):
+        with pytest.raises(ToolUnusable, match="by its full path"):
+            launch.prepare(project(root, f'["server", "{spelling}"]'), "s")
+        with pytest.raises(ToolUnusable, match="by its full path"):
+            launch.prepare(project(root, '["server"]', f'env = {{ A = "{spelling}" }}'), "s")
+    beside = f"{root.as_posix()}-other/data.txt"  # a neighbour with a longer name
+    assert launch.prepare(project(root, f'["server", "{beside}"]'), "s").args == (beside,)
 
 
 def test_programs_that_are_not_there(places):
@@ -126,8 +134,9 @@ def test_secrets_are_added_last(places):
     root, _ = places
     made = project(root, NPX, 'env = { LOG = "warn", K_KEY = "secret:k", DB = "{project}/a.db" }')
     config = made.config.mcp["s"]
-    plain = launch.prepare(made, "s").environment(made, config, "s")
+    plain = launch.prepare(made, "s").environment(made, config, "s", root)
     assert {k: v for k, v in plain.items() if k != "PATH"} == {
+        "PYTHONPYCACHEPREFIX": str(root / "cache"),  # whatever program starts a Python
         "LOG": "warn",
         "DB": str(root / "a.db"),
     }

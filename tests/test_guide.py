@@ -20,9 +20,10 @@ import pytest
 import typer.main
 
 from texoflow import Agent, Workflow, load
-from texoflow.cli import app
+from texoflow.cli import app, commands, mcp
 from texoflow.cli.scaffold import project_toml
 from texoflow.errors import CompileError
+from texoflow.mcp import folders
 from texoflow.project import Project, ProjectConfig
 from texoflow.providers import FakeProvider, tool_call
 from texoflow.providers.fake import Scripted
@@ -270,6 +271,29 @@ def test_the_first_tool_runs_as_shown(example: Any) -> None:
     assert result.outputs == {"answer": "Yes, 12 pairs."}
     asked = flow.runtime.providers.default.calls[-1].messages[-1].content
     assert '"needles 4 mm"' in asked, "the model is told what the tool found"
+
+
+def test_the_mcp_page_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Its server, settings, workflow and test are typed in as they stand there, and trusted."""
+    monkeypatch.setattr(folders, "_home", lambda: tmp_path / "home")
+    page, root = ROOT / "guide" / "mcp.md", tmp_path / "project"
+    for path, text in (named(page, "yaml") | named(page, "python")).items():
+        file = root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding="utf-8")
+    (root / "texo.toml").write_text(next(blocks(page, "toml")), encoding="utf-8")
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(mcp, "_at_a_terminal", lambda: True)
+    monkeypatch.setattr(mcp, "_ask", lambda question: True)
+    assert mcp.decide("shop", []) == 0
+    assert "| How many of each item are left. Takes words" in capsys.readouterr().out
+    flow = load(root / "workflows" / "stock.flow.yaml", project=Project.load(root))
+    found = flow.run(words="wool needles").raise_for_status().outputs["found"]
+    assert found == {"needles 4 mm": 12, "needles 5 mm": 3, "blue wool": 0}
+    mcp.untrust("shop")
+    assert commands.test([]) == 0
 
 
 def test_the_models_named_have_a_price() -> None:

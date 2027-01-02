@@ -173,6 +173,8 @@ class AnsweredWithError(RunError):
     else; a tool step fails with it.
     """
 
-    def __init__(self, message: str, fix: str, *, node: str | None, answer: str) -> None:
-        super().__init__(message, fix, node=node, code="tool_failed", retryable=True)
+    def __init__(
+        self, message: str, fix: str, *, node: str | None, answer: str, retryable: bool = True
+    ) -> None:
+        super().__init__(message, fix, node=node, code="tool_failed", retryable=retryable)
         self.answer = answer

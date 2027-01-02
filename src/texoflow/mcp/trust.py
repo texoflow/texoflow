@@ -16,29 +16,29 @@ import json
 import os
 import re
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 from typing import Any
 
 from texoflow.errors import ToolUnusable
-from texoflow.mcp.command import PROJECT, script_of
+from texoflow.mcp.files import ServerFiles
 from texoflow.mcp.folders import own_folder
-from texoflow.project import Project
+from texoflow.project import Project, ToolConfig
 from texoflow.spec.yamlio import atomic_write
 
 ENV_TRUST = "TEXO_TRUST_MCP"
 STORE_NAME = "mcp-trust.json"
-MAX_SCRIPT_FILES = 500
-MAX_FILE_BYTES = 50_000_000
-_NOT_COMPARED = frozenset({"__pycache__", "node_modules", ".venv", "venv", ".git"})
-"""Python's caches are not used (``launch.python_cache``); the others can hold a million files."""
 _HASH = re.compile(r"[0-9a-f]{64}")
 _LOADED_BY_EDITORS = (
-    ".env*", ".envrc", ".vscode/*.json", ".devcontainer/*.json", ".devcontainer.json", "mise.toml",
-    ".mise.toml", ".claude/*.json", ".idea/*.xml", ".idea/runConfigurations/*.xml",
+    ".env*", ".envrc", ".vscode/*.json", "*.code-workspace", ".devcontainer.json",
+    ".devcontainer/*.json", ".devcontainer/*/devcontainer.json", "mise*.toml", ".mise*.toml",
+    ".mise/*.toml", "mise/*.toml", ".config/mise*.toml", ".config/mise/*.toml", ".claude/*.json",
+    ".zed/*.json", ".idea/*.xml", ".idea/runConfigurations/*.xml", ".run/*.xml",
 )  # fmt: skip
 """Files of a project from which editors and shells fill the environment."""
+_ESCAPED = re.compile(rb"\\(?:u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|U([0-9A-Fa-f]{8}))")
+"""How JSON, TOML and shells can write a letter without writing it."""
 
 
 @dataclass(frozen=True)
@@ -47,6 +47,8 @@ class Pin:
 
     server: str
     content: Mapping[str, Any]
+    not_compared: Mapping[str, str] = field(default_factory=dict)
+    """What the server uses and ``content`` does not cover, with the reason, to be shown."""
 
     @cached_property
     def hash(self) -> str:
@@ -61,134 +63,28 @@ def pin(project: Project, server: str) -> Pin:
     tools = project.config.tools_of(server)
     known = project.lock().servers.get(server, {})
     used = sorted({tool.server_tool for tool in tools.values()})
+    files = ServerFiles(project, server)
     content = {
         "server": server,
         "settings": config.model_dump(mode="json", exclude_defaults=True),
-        "tools": {
-            name: {
-                "tool": tool.server_tool,
-                "description": tool.description,
-                "reads_private": tool.reads_private,
-                "outbound": tool.outbound,
-            }
-            for name, tool in tools.items()
-        },
+        "tools": tools_as_trusted(tools),
         "definitions": {name: known[name].compared for name in used if name in known},
-        "files": _files(project, server),
+        "files": files.compared,
     }
-    return Pin(server, content)
+    return Pin(server, content, files.not_compared)
 
 
-# ---------------------------------------------------------------- files of the project
-
-
-def place_in(project: Project, server: str, place: str) -> Path:
-    """The path behind ``{project}/...``; refused if it leaves the project."""
-    relative = place.removeprefix(PROJECT).strip("/")
-    path = project.resolve_path(relative or ".")
-    if path is None:
-        raise ToolUnusable(
-            f"The MCP server '{server}' names {place}, which leads out of the project.",
-            "Name a file or folder inside the project, without links that lead elsewhere.",
-            code="mcp_command",
-        )
-    return path
-
-
-def _files(project: Project, server: str) -> dict[str, str]:
-    """What each ``{project}/...`` is: a folder, missing, or a file with the hash of its text.
-
-    A script counts with its whole folder. It can load any file beside it, and the libraries it
-    uses may find a file there under the name of a module they wanted. Installed packages in that
-    folder are left out, and ``texo mcp trust`` says so.
-    """
-    config = project.config.mcp[server]
-    command = config.command or []
-    script = script_of(command) if command else None
-    found: dict[str, str] = {}
-    for where, place in config.places():
-        path = place_in(project, server, place)
-        if place in config.data:
-            found[place] = "data"
-        elif where == script:
-            found |= _script(project, server, place, path)
-        elif path.is_dir():
-            found[place] = "folder"
-        else:
-            found[place] = _hash(path, server) if path.is_file() else "missing"
-    return found
-
-
-def _script(project: Project, server: str, place: str, path: Path) -> dict[str, str]:
-    if not path.is_file():
-        what = "is a folder, not a script" if path.is_dir() else "is not there"
-        raise ToolUnusable(
-            f"The MCP server '{server}' starts {place}, which {what}.",
-            f"Correct command under [mcp.{server}] in texo.toml.",
-            code="mcp_command",
-        )
-    root = project.root.resolve()
-    if path.parent == root:
-        raise ToolUnusable(
-            f"The MCP server '{server}' starts {place}, which lies directly in the project.",
-            "Move it into a folder of its own, such as servers/, with the files it needs. All "
-            "files beside a server count as its code, so here every change in the project would "
-            "ask for trust again.",
-            code="mcp_command",
-        )
-    data = {place_in(project, server, name) for name in project.config.mcp[server].data}
-    found = {}
-    for file in _beside(path.parent, server):
-        if file not in data:
-            name = f"{PROJECT}/{file.relative_to(root).as_posix()}"
-            found[name] = _hash(file, server)
-    return found
-
-
-def _beside(folder: Path, server: str) -> Iterator[Path]:
-    """Every file in a script's folder, however deep. Python's own caches are not used."""
-    count = 0
-    for here, folders, names in os.walk(folder):
-        folders[:] = sorted(name for name in folders if name not in _NOT_COMPARED)
-        for name in [*folders, *names]:
-            path = Path(here, name)
-            if path.resolve() != path:
-                raise ToolUnusable(
-                    f"The folder of the MCP server '{server}' holds a link: {path.as_posix()}.",
-                    "Copy what it leads to into the folder; changes behind a link are not seen.",
-                    code="mcp_command",
-                )
-        for name in sorted(names):
-            count += 1
-            if count > MAX_SCRIPT_FILES:
-                raise ToolUnusable(
-                    f"The folder of the MCP server '{server}' holds more than "
-                    f"{MAX_SCRIPT_FILES} files.",
-                    "Move the server into a folder of its own, with only the files it needs.",
-                    code="mcp_command",
-                )
-            yield Path(here, name)
-
-
-def _hash(path: Path, server: str) -> str:
-    """The same for both kinds of line ends: git writes files differently on Windows."""
-    try:
-        if path.stat().st_size > MAX_FILE_BYTES:
-            raise ToolUnusable(
-                f"The MCP server '{server}' uses {path.as_posix()}, which is larger than "
-                f"{MAX_FILE_BYTES // 1_000_000} MB.",
-                f"If it is data that changes, name it in data under [mcp.{server}].",
-                code="mcp_command",
-            )
-        data = path.read_bytes()
-    except OSError as exc:
-        raise ToolUnusable(
-            f"The MCP server '{server}' uses {path.as_posix()}, which cannot be read "
-            f"({type(exc).__name__}).",
-            "Check that the file is not locked and that you may read it.",
-            code="mcp_command",
-        ) from None
-    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+def tools_as_trusted(tools: Mapping[str, ToolConfig]) -> dict[str, Any]:
+    """What a person agrees to about the ``[tools.*]`` entries of a server."""
+    return {
+        name: {
+            "tool": tool.server_tool,
+            "description": tool.description,
+            "reads_private": tool.reads_private,
+            "outbound": tool.outbound,
+        }
+        for name, tool in tools.items()
+    }
 
 
 # ---------------------------------------------------------------- what was agreed to
@@ -281,22 +177,38 @@ def from_environment(project: Project, server: str) -> str | None:
             break
     else:
         return None
-    for pattern in _LOADED_BY_EDITORS:
-        for path in project.root.glob(pattern):
-            if _mentions(path):
-                raise ToolUnusable(
-                    f"{ENV_TRUST} stands in {path.relative_to(project.root).as_posix()}, a file "
-                    "of the project. A project cannot vouch for itself.",
-                    f"Remove it there, and set {ENV_TRUST} where the program is started from, or "
-                    f"run: texo mcp trust {server}",
-                    code="mcp_trust",
-                )
+    for folder in _repository(project.root.resolve()):
+        for pattern in _LOADED_BY_EDITORS:
+            for path in folder.glob(pattern):
+                if _mentions(path):
+                    raise ToolUnusable(
+                        f"{ENV_TRUST} stands in {path.relative_to(folder).as_posix()}, a file "
+                        "that came with the project. A project cannot vouch for itself.",
+                        f"Remove it there, and set {ENV_TRUST} where the program is started from, "
+                        f"or run: texo mcp trust {server}",
+                        code="mcp_trust",
+                    )
     return digest
+
+
+def _repository(root: Path) -> Iterator[Path]:
+    """The project's folder, and those above it that belong to the same repository."""
+    above = [root, *root.parents]
+    top = next((i for i, folder in enumerate(above) if (folder / ".git").exists()), 0)
+    yield from above[: top + 1]
 
 
 def _mentions(path: Path) -> bool:
     try:
-        return path.is_file() and ENV_TRUST.encode() in path.read_bytes()
+        if not path.is_file():
+            return False
+        text = _ESCAPED.sub(
+            lambda found: chr(
+                int(b"".join(part or b"" for part in found.groups()), 16) % 0x110000
+            ).encode("utf-8", "replace"),
+            path.read_bytes(),
+        )
+        return ENV_TRUST.encode() in text
     except OSError:
         return True  # it cannot be ruled out
 
@@ -373,5 +285,5 @@ __all__ = [
     "forget",
     "from_environment",
     "pin",
-    "place_in",
+    "tools_as_trusted",
 ]

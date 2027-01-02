@@ -14,13 +14,16 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
+from urllib.parse import unquote
 
 from texoflow.errors import SpecError, ToolUnusable
 from texoflow.mcp.command import PLACE, PYTHON, is_python, program_name, script_of
 from texoflow.mcp.config import McpConfig
-from texoflow.mcp.trust import check, pin, place_in
+from texoflow.mcp.files import place_in
+from texoflow.mcp.trust import check, pin
 from texoflow.project import Project
 from texoflow.security.hidden import visible
+from texoflow.security.permissions import is_provider_key
 from texoflow.security.redact import redact
 from texoflow.spec.common import SECRET_PREFIX
 
@@ -29,6 +32,8 @@ _EXTENSIONS = (".com", ".exe", ".bat", ".cmd")
 _BATCH = (".bat", ".cmd")
 _BATCH_UNSAFE = re.compile(r'["%!^&|<>()\r\n]')
 """Characters with a meaning for ``cmd``, which runs batch files; quotes do not always stop it."""
+_MODEL_KEYS = frozenset({"openai", "anthropic", "gemini"})
+"""What our guide and templates call the keys of model providers."""
 KEPT_ERRORS = 8_192
 SHOWN_ERRORS = 1_500
 _FROM = {
@@ -48,9 +53,15 @@ class Start:
     args: tuple[str, ...]
     """Without secrets: those go into the environment, right before the start."""
 
-    def environment(self, project: Project, config: McpConfig, server: str) -> dict[str, str]:
+    def environment(
+        self, project: Project, config: McpConfig, server: str, folder: Path
+    ) -> dict[str, str]:
         """The values of ``env`` that are no secrets, and a ``PATH`` without the project."""
-        found = {"PATH": os.pathsep.join(str(folder) for folder in _path(project))}
+        found = {
+            "PATH": os.pathsep.join(str(place) for place in _path(project)),
+            # Any program can start Python. See ``python_cache``.
+            "PYTHONPYCACHEPREFIX": str(folder / "cache"),
+        }
         for name, text in config.env.items():
             if not text.startswith(SECRET_PREFIX):
                 found[name] = _filled(project, server, text)
@@ -73,7 +84,7 @@ def prepare(project: Project, server: str) -> Start:
     command = project.config.mcp[server].command or []
     program = _find(project, server, command[0])
     args = tuple(_filled(project, server, part) for part in command[1:])
-    for part in command:
+    for part in (*command, *project.config.mcp[server].env.values()):
         _check_outside(project, server, part)
     if program.suffix.lower() in _BATCH:
         for arg in args:
@@ -85,6 +96,11 @@ def prepare(project: Project, server: str) -> Start:
                     code="mcp_command",
                 )
     return Start(program, args)
+
+
+def is_model_key(project: Project, secret: str) -> bool:
+    """Whether a secret is a model provider's key, also if this project has no such provider."""
+    return is_provider_key(project, secret) or secret.casefold() in _MODEL_KEYS
 
 
 TRUSTED, NOT_TRUSTED, BROKEN = "trusted", "not trusted", "cannot start"
@@ -122,12 +138,20 @@ def _filled(project: Project, server: str, part: str) -> str:
 
 
 def _check_outside(project: Project, server: str, part: str) -> None:
-    """A full path into the project would not be looked at when the files are compared."""
+    """A full path into the project would not be looked at when the files are compared.
+
+    It can also stand in the middle of a part, as in ``file:///C:/...`` or ``path=C:/...``.
+    """
+    root = project.root.resolve()
     path = Path(part.partition("=")[2] if part.startswith("-") else part)
-    if path.is_absolute() and path.resolve().is_relative_to(project.root.resolve()):
+    inside = path.is_absolute() and path.resolve().is_relative_to(root)
+    text = os.path.normcase(unquote(part)).replace("\\", "/")
+    for folder in {root, project.root.absolute()}:
+        known = os.path.normcase(str(folder)).replace("\\", "/")
+        inside = inside or re.search(re.escape(known) + r"(?![\w.-])", text) is not None
+    if inside:
         raise ToolUnusable(
-            f"The MCP server '{server}' names {path.as_posix()}, a place in the project, by its "
-            "full path.",
+            f"The MCP server '{server}' names a place in the project by its full path: {part}",
             "Write {project}/... for it, so that it is right on every computer and changes in it "
             "are noticed.",
             code="mcp_command",
@@ -244,6 +268,7 @@ __all__ = [
     "ErrorOutput",
     "Start",
     "add_secrets",
+    "is_model_key",
     "prepare",
     "python_script",
     "state",

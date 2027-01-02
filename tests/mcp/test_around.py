@@ -75,7 +75,7 @@ outputs: {text: {from: $read.text}}
 def test_lint_looks_at_the_permissions_of_an_agent(notes):
     notes.write(
         server='env = { NOTES_KEY = "secret:notes" }',
-        tool="outbound = false\nreads_private = false",
+        tool="outbound = false",
         extra=PROVIDER,
     )
     [problem] = lint(notes, AGENT).diagnostics

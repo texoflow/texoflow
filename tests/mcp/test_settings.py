@@ -101,6 +101,22 @@ def test_commands_that_say_what_they_start(tmp_path, command):
         ('["node", "--require", "x", "{project}/a.js"]', "option '--require'"),
         ('["perl", "-e", "x"]', "option '-e'"),
         ('["java", "-cp", "x", "Main"]', "java -jar"),
+        ('["perl5.38", "-e", "x"]', "option '-e'"),
+        ('["node22", "-e", "x"]', "option '-e'"),
+        ('["python3.13t", "-c", "x"]', "option '-c'"),
+        ('["tsx", "-e", "x"]', "option '-e'"),
+        ('["bash5", "x"]', "runs any command"),
+        ('["npx", "-p", "good@1.0.0", "node", "-e", "x"]', "option '-e'"),
+        ('["npx", "-p", "good@1.0.0", "sh", "-c", "x"]', "runs any command"),
+        ('["npx", "node@22.0.0", "-e", "x"]', "option '-e'"),
+        ('["npx", "npm@10.0.0", "exec", "x"]', "cannot check"),
+        ('["uvx", "--from", "good==1.0", "python", "-c", "x"]', "option '-c'"),
+        ('["uvx", "python@3.12", "-c", "x"]', "option '-c'"),
+        ('["{project}/.venv/bin/python", "{project}/s/a.py"]', "lies in the project"),
+        ('["{project}/node_modules/.bin/tsx", "{project}/s/a.ts"]', "lies in the project"),
+        ('["server", "{project}/./notes"]', "without '.'"),
+        ('["server", "{project}//notes"]', "without '.'"),
+        ('["server", "https://token@example.com/x"]', "user name and password"),
         ('["docker", "run", "mcp/fetch"]', "digest"),
         ('["docker", "run", "--privileged", "x"]', "option '--privileged'"),
         ('["docker", "exec", "x"]', "only with 'run'"),
@@ -197,7 +213,8 @@ def test_a_service(tmp_path):
         (f'{WEB}\ntoken_header = "X-Api-Key"', "needs token"),
         (f'{WEB}\ntoken = "secret:x"\ntoken_header = "Cookie"', "header for keys"),
         (f'{WEB}\ntoken = "secret:x"\ntoken_header = "Mcp-Session-Id"', "header for keys"),
-        (f'{FILES}\ndata = ["notes.db"]', "files of the project"),
+        (f'{FILES}\ndata = ["notes.db"]', "files or folders of the project"),
+        (f'{FILES}\ndata = ["{{project}}/a.pyz"]', "which is code"),
         (f'{FILES}\ndata = ["{{project}}/lib.PY"]', "which is code"),
         (
             'command = ["node", "{project}/s/run"]\ndata = ["{project}/s/run"]',
@@ -247,6 +264,23 @@ def test_a_tool_of_a_server_starts_with_the_strictest_labels(tmp_path):
         False,
         False,
     )
+
+
+@pytest.mark.parametrize(
+    ("server_lines", "label", "why"),
+    [
+        (WEB, "outbound", "goes to mcp.example.com"),
+        (f'{FILES}\nenv = {{ A_KEY = "secret:a" }}', "reads_private", "has the secret 'a'"),
+    ],
+)
+def test_labels_that_cannot_be_true(tmp_path, server_lines, label, why):
+    """They decide whether a workflow is safe, and a cloned project could write anything."""
+    text = f'[mcp.s]\n{server_lines}\n[tools.t]\nmcp = "s:t"\n'
+    load(tmp_path, text)
+    assert why in refused(tmp_path, f"{text}{label} = false\n")
+    local = text.replace("https://mcp.example.com", "http://127.0.0.1:8000")
+    if server_lines == WEB:  # what a service on this computer is given stays here
+        load(tmp_path, f"{local}{label} = false\n")
 
 
 @pytest.mark.parametrize(

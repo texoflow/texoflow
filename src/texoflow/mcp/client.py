@@ -24,11 +24,11 @@ from texoflow.errors import OutcomeUnknown, RunError, ToolUnusable
 from texoflow.mcp import launch, trust
 from texoflow.mcp.folders import working_folder
 from texoflow.mcp.lock import Definition
-from texoflow.mcp.results import checked_arguments, plain_result
+from texoflow.mcp.results import answered_with_error, checked_arguments, plain_result
 from texoflow.project import Project
 from texoflow.security.hidden import visible
 from texoflow.security.net import Resolver, system_resolver
-from texoflow.security.permissions import Grant, denied, is_provider_key
+from texoflow.security.permissions import Grant, denied
 from texoflow.security.redact import redact, unlogged
 from texoflow.spec.common import SECRET_PREFIX, Permissions
 
@@ -66,6 +66,7 @@ def _in_task(work: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
 def sdk() -> None:
     """Raise, with the command to type, unless the ``[mcp]`` extra is installed."""
     try:
+        import httpcore2  # noqa: F401, PLC0415 - its loggers must be there to be silenced
         import httpx2  # noqa: F401, PLC0415 - only looked for
 
         import mcp  # noqa: F401, PLC0415 - only looked for
@@ -167,7 +168,7 @@ class Connection:
         from mcp import StdioServerParameters  # noqa: PLC0415 - an extra
 
         servers, config = self.servers, self.servers.project.config.mcp[self.server]
-        environment = start.environment(servers.project, config, self.server)
+        environment = start.environment(servers.project, config, self.server, folder)
         return stdio_client(
             StdioServerParameters(
                 command=str(start.program),
@@ -212,6 +213,7 @@ class Connection:
         if own := _own_error(exc):
             return own
         said = await asyncio.to_thread(errors.text) if errors is not None else ""
+        said = " | ".join(line.strip() for line in said.split("\n") if line.strip())
         reason = (
             f"it was not ready after {START_LIMIT_S:g} s"
             if isinstance(exc, TimeoutError)
@@ -240,8 +242,13 @@ def _reason(exc: BaseException) -> str:
     """What went wrong, as one short line. Parts of it can come from the server."""
     while isinstance(exc, BaseExceptionGroup):
         exc = exc.exceptions[0]
-    text = visible(redact(str(exc))).replace("\n", " ").strip().rstrip(".")
-    return f"{type(exc).__name__}: {text[:SHOWN_CHARS]}" if text else type(exc).__name__
+    text = _line(str(exc))
+    return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+
+
+def _line(text: str) -> str:
+    """Text from outside as one short line."""
+    return " ".join(visible(redact(text)).split()).rstrip(".")[:SHOWN_CHARS]
 
 
 # ---------------------------------------------------------------- the tools it offers
@@ -377,7 +384,7 @@ class Servers:
         if config.host is not None:
             grant.check_host(config.host, node=node, what=what)
         for name in config.secrets:
-            if is_provider_key(self.project, name):
+            if launch.is_model_key(self.project, name):
                 denied(
                     f"{what} would get '{name}', a model provider's key.",
                     "Model keys are only sent to their model provider. Store a separate key for "
@@ -419,7 +426,7 @@ class Servers:
         under_way: Future[Any] = Future()
         started(under_way)
         work = _in_task(client.call_tool(config.server_tool, given))
-        work.add_done_callback(lambda task: _settle(task, under_way))
+        work.add_done_callback(lambda task: _settle(task, under_way, name, node))
         result = await self._answer(work, connection, name, node)
         return plain_result(name, result, node)
 
@@ -470,7 +477,15 @@ class Servers:
             RequestTimeoutError,
             SessionNotFoundError,
         )
-        from mcp_types import PARSE_ERROR  # noqa: PLC0415 - an extra
+        from mcp_types import (  # noqa: PLC0415 - an extra
+            CONNECTION_CLOSED,
+            INVALID_PARAMS,
+            INVALID_REQUEST,
+            METHOD_NOT_FOUND,
+            PARSE_ERROR,
+        )
+
+        from texoflow.mcp.http import MAYBE_DONE  # noqa: PLC0415 - needs the extra
 
         refused = connection.transport.refused if connection.transport is not None else None
         if refused is not None:
@@ -487,24 +502,17 @@ class Servers:
                 code="mcp_start",
                 retryable=True,
             )
-        if isinstance(exc, MCPError) and exc.error.code == PARSE_ERROR:  # said by the SDK itself
-            return RunError(
-                f"Tool '{name}' answered with text that cannot be read.",
-                "Report it to the makers of the server.",
-                node=node,
-                code="tool_result",
-            )
         if isinstance(exc, MCPError) and not isinstance(
             exc, ConnectionClosedError | RequestTimeoutError
         ):
-            return RunError(
-                f"Tool '{name}' was refused by its server: {_reason(exc)}.",
-                "Check the tool's input. The text is the server's own.",
-                node=node,
-                code="tool_failed",
-                retryable=True,
-                model_message=f"Tool '{name}' was refused by its server. Check its input.",
-            )
+            code, said = exc.error.code, exc.error.message
+            if code == PARSE_ERROR:  # said by the SDK itself
+                return _unknown(name, "its answer cannot be read", node)
+            if code == MAYBE_DONE:  # said by our own transport
+                return _unknown(name, f"its server answered with {_line(said)}", node)
+            if code != CONNECTION_CLOSED:  # the SDK says that one about a broken stream
+                not_done = code in {INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND}
+                return answered_with_error(name, said, node, retryable=not_done)
         connection.end()
         return _unknown(name, f"the connection broke ({_reason(exc)})", node)
 
@@ -519,30 +527,45 @@ class Servers:
         _, left = await asyncio.wait(tasks, timeout=CLOSE_LIMIT_S)
         for task in left:
             task.cancel()
+        if left:  # so that the SDK can still end the program
+            await asyncio.wait(left, timeout=CLOSE_LIMIT_S / 3)
 
 
 class _Look(Servers):
     """Opens a server that a person agreed to start, only to see what it offers."""
 
-    def __init__(self, project: Project, start: launch.Start | None, secrets: Secrets) -> None:
+    def __init__(
+        self, project: Project, seen: trust.Pin, start: launch.Start | None, secrets: Secrets
+    ) -> None:
         from texoflow.runtime.context import Tools  # noqa: PLC0415 - it imports this module
 
         super().__init__(Tools(project), secrets, lambda message, node: None)
-        self._start = start
+        self._seen, self._start = seen, start
 
     def verify(self, server: str) -> launch.Start | None:
-        """The person has just looked at it."""
-        return self._start
+        """The person has just looked at it: it must still be that."""
+        command = self.project.config.mcp[server].command
+        start = launch.prepare(self.project, server) if command else None
+        if trust.pin(self.project, server).hash != self._seen.hash or start != self._start:
+            raise ToolUnusable(
+                f"The MCP server '{server}' changed while you were looking at it.",
+                f"Nothing was started. Run it again: texo mcp trust {server}",
+                code="mcp_changed",
+            )
+        return start
 
     def definitions(self, server: str) -> dict[str, Definition]:
         """Nothing to compare with yet."""
         return {}
 
 
-async def look(project: Project, server: str, start: launch.Start | None) -> dict[str, Definition]:
+async def look(
+    project: Project, seen: trust.Pin, start: launch.Start | None
+) -> dict[str, Definition]:
     """Start or reach a server, and return all of its tools. Nobody is asked here."""
     from texoflow.security.secrets import Secrets, default_source  # noqa: PLC0415 - as above
 
+    server = seen.server
     config = project.config.mcp[server]
     hosts = [config.host] if config.host else []
     grant = Grant.of(
@@ -550,7 +573,7 @@ async def look(project: Project, server: str, start: launch.Start | None) -> dic
         "person at the terminal",
     )
     secrets = Secrets(default_source(project.root), frozenset(config.secrets))
-    servers = _Look(project, start, secrets)
+    servers = _Look(project, seen, start, secrets)
     try:
         client = await servers.connection(server, grant).ready()
         async with asyncio.timeout(START_LIMIT_S):
@@ -559,10 +582,17 @@ async def look(project: Project, server: str, start: launch.Start | None) -> dic
         await servers.close()
 
 
-def _settle(task: asyncio.Task[Any], under_way: Future[Any]) -> None:
-    """Say that a call is over, and look at its error, which asyncio would log otherwise."""
-    if not task.cancelled():
-        task.exception()
+def _settle(task: asyncio.Task[Any], under_way: Future[Any], name: str, node: str | None) -> None:
+    """Say that a call is over, and look at its error, which asyncio would log otherwise.
+
+    One that was stopped, because another part of the step failed, may have taken effect. The step
+    sees that here and is not tried again.
+    """
+    if task.cancelled():
+        reason = "another part of the step failed before it had answered"
+        under_way.set_exception(_unknown(name, reason, node))
+        return
+    task.exception()
     under_way.set_result(None)
 
 

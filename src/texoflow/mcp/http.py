@@ -7,6 +7,7 @@ token is added here so that the SDK never holds it.
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
@@ -21,6 +22,11 @@ MAX_RESPONSE_BYTES = 5_000_000
 """For one response. A stream that stays open counts as one."""
 CONNECT_TIMEOUT_S = 30.0
 _REFUSED = frozenset({401, 403})
+_READABLE = ("application/json", "text/event-stream")
+NOT_DONE, MAYBE_DONE = -32600, -39000
+"""Codes of errors: the first is JSON-RPC's for a request that is refused, the second our own."""
+_MAYBE_DONE_STATUS = frozenset({408, 499})
+"""Somebody on the way stopped waiting. So does every 5xx: the service may have done the work."""
 
 
 class CheckedTransport(httpx2.AsyncBaseTransport):
@@ -50,11 +56,13 @@ class CheckedTransport(httpx2.AsyncBaseTransport):
         """One request, checked before it is sent and after it is answered."""
         if request.method == "GET":  # the SDK would keep a stream open for messages we never use
             return httpx2.Response(405, request=request)
+        call = _call_in(await request.aread())
         try:
-            return await self._send(request)
+            response = await self._send(request)
         except RunError as error:
             self.refused = self.refused or error
             raise httpx2.RequestError("refused by Texo Flow", request=request) from None
+        return response if call is None else await _told_apart(response, call)
 
     async def _send(self, request: httpx2.Request) -> httpx2.Response:
         host = self.url.host
@@ -138,6 +146,49 @@ class CheckedTransport(httpx2.AsyncBaseTransport):
         await self._inner.aclose()
 
 
+def _call_in(body: bytes) -> Any:
+    """The number of the tool call that a request makes, or None for every other request."""
+    message = _json(body)
+    is_call = isinstance(message, dict) and message.get("method") == "tools/call"
+    return message.get("id") if is_call else None
+
+
+async def _told_apart(response: httpx2.Response, call: Any) -> httpx2.Response:
+    """The answer to a tool call; one without a result says whether the work may have been done.
+
+    The SDK reports a refused call and a gateway that gave up in the same way. Only the first may
+    be made again.
+    """
+    status = response.status_code
+    kind = response.headers.get("content-type", "").lower()
+    # The SDK knows best what 404 means: a session that has ended, or an unknown method.
+    if (status == 200 and kind.startswith(_READABLE)) or status == 404:
+        return response
+    try:
+        body = await response.aread() if kind.startswith("application/json") else b""
+    except httpx2.HTTPError:
+        body = b""
+    await response.aclose()
+    answer = _json(body)
+    if status < 400 or not (isinstance(answer, dict) and isinstance(answer.get("error"), dict)):
+        refused = 400 <= status < 500 and status not in _MAYBE_DONE_STATUS
+        answer = {
+            "jsonrpc": "2.0",
+            "error": {
+                "code": NOT_DONE if refused else MAYBE_DONE,
+                "message": f"HTTP {status}" if status != 200 else "an answer that is not JSON",
+            },
+        }
+    return httpx2.Response(200, json={**answer, "id": call}, request=response.request)
+
+
+def _json(body: bytes) -> Any:
+    try:
+        return json.loads(body)
+    except (ValueError, RecursionError):
+        return None
+
+
 class _Limited(httpx2.AsyncByteStream):
     """A body that ends with an error when it grows too large."""
 
@@ -179,4 +230,4 @@ def _name(what: str) -> str:
     return what.split("'")[1]
 
 
-__all__ = ["CheckedTransport", "http_client"]
+__all__ = ["MAYBE_DONE", "CheckedTransport", "http_client"]

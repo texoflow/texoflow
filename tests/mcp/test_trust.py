@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from texoflow.errors import ToolUnusable
-from texoflow.mcp import launch, trust
+from texoflow.mcp import files, launch, trust
 from texoflow.mcp.folders import own_folder, working_folder
 from texoflow.mcp.lock import Definition, Lock, write_lock
 
@@ -28,7 +28,7 @@ def edit(notes, old, new):
 
 def beside(notes, name, text="x"):
     path = notes.script.parent / name
-    path.parent.mkdir(exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
 
 
@@ -90,7 +90,7 @@ def test_scripts_that_cannot_be_compared(notes, old, new, why):
 
 
 def test_too_many_files_beside_a_script(notes, monkeypatch):
-    monkeypatch.setattr(trust, "MAX_SCRIPT_FILES", 2)
+    monkeypatch.setattr(files, "MAX_FILES", 2)
     beside(notes, "a.txt")
     beside(notes, "b.txt")
     with pytest.raises(ToolUnusable, match="more than 2 files"):
@@ -102,7 +102,107 @@ def test_a_link_beside_a_script(notes):
         (notes.script.parent / "lib").symlink_to(notes.root, target_is_directory=True)
     except OSError:
         pytest.skip("this account may not make links")
-    with pytest.raises(ToolUnusable, match="holds a link"):
+    with pytest.raises(ToolUnusable, match="a link in it"):
+        digest(notes)
+
+
+START = '["{python}", "{project}/servers/server.py", "normal"]'
+
+
+def compared(notes, command=START, more=""):
+    """What is looked at, and what is not, when the server starts with this command."""
+    notes.write()
+    edit(notes, START, command)
+    if more:
+        edit(notes, 'data = ["{project}/servers/calls.log"]', more)
+    seen = trust.pin(notes.project(), "notes")
+    return dict(seen.content["files"]), dict(seen.not_compared)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        '["uvx", "fastmcp==2.0.0", "run", "{project}/servers/server.py"]',
+        '["{python}", "-m", "fastmcp", "run", "{project}/servers/server.py"]',
+        '["my-runner", "--file={project}/servers/server.py"]',
+        '["{python}", "-m", "uvicorn", "server:app", "--app-dir", "{project}/servers"]',
+        '["python3.13", "{project}/servers/server.py"]',
+    ],
+)
+def test_code_is_found_wherever_it_stands(notes, command):
+    """Else a later pull could change what runs without asking."""
+    beside(notes, "helper.py")
+    found, _ = compared(notes, command)
+    assert {"{project}/servers/server.py", "{project}/servers/helper.py"} <= set(found)
+
+
+def test_a_module_that_lies_in_the_project(notes, monkeypatch):
+    for name in ("src/made_up/__init__.py", "src/made_up/part.py", "src/beside.py"):
+        path = notes.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(notes.root / "src"))  # as an editable install does
+    found, left = compared(notes, '["{python}", "-m", "made_up.part"]')
+    assert {name for name in found if "src" in name} == {
+        "{project}/src/made_up/__init__.py",
+        "{project}/src/made_up/part.py",
+        "{project}/src/beside.py",
+    }
+    assert not any("module" in name for name in left)
+
+
+def test_what_is_not_compared_is_said(notes):
+    beside(notes, "node_modules/x/index.js")
+    beside(notes, "venv/__init__.py")  # a folder that Python can import is no set of packages
+    (notes.root / "texts").mkdir()
+    (notes.root / "texts" / "a.md").write_text("", encoding="utf-8")
+    found, left = compared(notes, START.replace("]", ', "{project}/texts", "{project}/texts/"]'))
+    assert "{project}/servers/venv/__init__.py" in found
+    assert found["{project}/texts"] == "folder"
+    assert left == {
+        "{project}/servers/node_modules": "installed packages",
+        "{project}/texts": "a folder without code: what changes there is not noticed",
+        "{project}/servers/calls.log": "named in data: what changes there is not noticed",
+    }
+    _, left = compared(notes, '["{python}", "-m", "json5_server"]')
+    assert "installed on this computer" in left["the Python module 'json5_server'"]
+
+
+def test_a_folder_that_the_server_only_reads(notes):
+    """Code in it is compared until the person who wrote the settings says what it is."""
+    (notes.root / "src").mkdir()
+    (notes.root / "src" / "app.py").write_text("", encoding="utf-8")
+    command = '["server", "{project}/src"]'
+    assert "{project}/src/app.py" in compared(notes, command)[0]
+    found, left = compared(notes, command, 'data = ["{project}/src"]')
+    assert found == {"{project}/src": "data"}
+    assert "{project}/src" in left
+
+
+def test_data_cannot_hide_code(notes):
+    beside(notes, "cache/helper.py")
+    beside(notes, "cache/a.txt")
+    found, _ = compared(notes, more='data = ["{project}/servers/cache"]')
+    assert "{project}/servers/cache/helper.py" in found
+    assert "{project}/servers/cache/a.txt" not in found
+    try:
+        (notes.root / "state.db").symlink_to(notes.script)
+    except OSError:
+        pytest.skip("this account may not make links")
+    with pytest.raises(ToolUnusable, match="which is a link"):
+        compared(notes, more='data = ["{project}/state.db"]')
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows allows no such names")
+def test_a_file_name_cannot_imitate_the_screen(notes):
+    beside(notes, "a\nTrusted by Texo Flow.py")
+    with pytest.raises(ToolUnusable, match="do not show"):
+        digest(notes)
+
+
+def test_large_files(notes, monkeypatch):
+    monkeypatch.setattr(files, "MAX_BYTES", 10)
+    with pytest.raises(ToolUnusable, match="larger than"):
         digest(notes)
 
 
@@ -194,6 +294,20 @@ def test_a_project_cannot_vouch_for_itself(notes, monkeypatch, name):
     path = notes.root / name
     path.parent.mkdir(exist_ok=True)
     path.write_text(f"{trust.ENV_TRUST}={value}", encoding="utf-8")
+    assert "cannot vouch for itself" in state(notes)[1]
+
+
+@pytest.mark.parametrize(
+    "name", ["TEXO_\\u0054RUST_MCP", "TEXO_\\x54RUST_MCP", "TEXO_TRUST_MC\\u0050"]
+)
+def test_nor_from_the_top_of_its_repository(notes, monkeypatch, name):
+    value = f"notes:{digest(notes)}"
+    monkeypatch.setenv(trust.ENV_TRUST, value)
+    above = notes.root.parent
+    (above / ".vscode").mkdir()
+    (above / ".vscode" / "settings.json").write_text(f'{{"{name}": "{value}"}}', encoding="utf-8")
+    assert state(notes)[0] == launch.TRUSTED  # a folder above that has nothing to do with it
+    (above / ".git").mkdir()
     assert "cannot vouch for itself" in state(notes)[1]
 
 

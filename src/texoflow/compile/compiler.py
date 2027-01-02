@@ -24,6 +24,8 @@ from texoflow.compile.expr import Expr, parse_expr
 from texoflow.compile.plan import Plan, PlanNode
 from texoflow.errors import CompileError, Diagnostic, ExprError, RunError, Severity, SpecError
 from texoflow.mcp.command import PROJECT
+from texoflow.mcp.files import places_with_workflows
+from texoflow.mcp.launch import is_model_key
 from texoflow.mcp.lock import Definition
 from texoflow.project import ModelRef, Project
 from texoflow.providers._openai_models import TOOL_MODELS, tools_refused
@@ -776,7 +778,7 @@ class _Compiler:
         config = self.project.config.mcp[server]
         for secret in config.secrets:
             self.used_secrets.setdefault(secret, f"the MCP server '{server}'")
-            if is_provider_key(self.project, secret):
+            if is_model_key(self.project, secret):
                 self.report(
                     "model_key",
                     f"The MCP server '{server}' would get '{secret}', a model provider's key.",
@@ -795,10 +797,11 @@ class _Compiler:
                 node,
                 "warning",
             )
-        if any(place == PROJECT for _, place in config.places()):
+        for place in places_with_workflows(self.project, server)[:1]:
             self.report(
                 "mcp_whole_project",
-                f"The MCP server '{server}' gets the whole project, with its code and settings.",
+                f"The MCP server '{server}' gets {place}, where it could change what your "
+                "workflows do.",
                 f"Give it a folder of its own under [mcp.{server}] in texo.toml, like "
                 f"{PROJECT}/notes.",
                 loc,

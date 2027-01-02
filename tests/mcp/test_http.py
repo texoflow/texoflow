@@ -21,6 +21,21 @@ from texoflow.spec.common import Permissions
 from .conftest import READ
 
 TOKEN = "s3cret-token-of-the-service"
+RPC_ERROR = b'{"jsonrpc": "2.0", "id": null, "error": {"code": -32602, "message": "No such note"}}'
+STOPPED_STREAM = b'event: message\ndata: {"jsonrpc": "2.0", "method": "notifications/x"}\n\n'
+ANSWERS = {
+    "504": (504, "text/html", b"<h1>Gateway Timeout</h1>"),
+    "500": (500, "application/json", b'{"detail": "oops"}'),
+    "408": (408, "text/plain", b""),
+    "202": (202, "text/plain", b""),
+    "page": (200, "text/html", b"<h1>Welcome</h1>"),
+    "junk": (200, "application/json", b"{"),
+    "stream": (200, "text/event-stream", STOPPED_STREAM),
+    "429": (429, "text/plain", b"slow down"),
+    "400": (400, "application/json", b'{"detail": "no"}'),
+    "400 with a reason": (400, "application/json", RPC_ERROR),
+}
+"""What a service, or a gateway before it, can answer to a call instead of a result."""
 
 
 class Service(BaseHTTPRequestHandler):
@@ -70,13 +85,7 @@ class Service(BaseHTTPRequestHandler):
                 ]
             }
         elif method == "tools/call":
-            if mode == "down":
-                self.close_connection = True
-                return self.connection.close()
-            size = 6_000_000 if mode == "flood" else 1
-            told = self.headers.get("Authorization") or self.headers.get("X-Api-Key")
-            text = f"read with {told} " + "x" * size
-            result = {"content": [{"type": "text", "text": text}]}
+            return self.call(message)
         else:
             reply = {
                 "jsonrpc": "2.0",
@@ -84,6 +93,19 @@ class Service(BaseHTTPRequestHandler):
                 "error": {"code": -32601, "message": "?"},
             }
             return self.send(reply)
+        return self.send({"jsonrpc": "2.0", "id": message["id"], "result": result})
+
+    def call(self, message):
+        if self.server.mode in ANSWERS:
+            status, kind, body = ANSWERS[self.server.mode]
+            return self.answer(status, body, Content_Type=kind)
+        if self.server.mode == "down":
+            self.close_connection = True
+            return self.connection.close()
+        size = 6_000_000 if self.server.mode == "flood" else 1
+        told = self.headers.get("Authorization") or self.headers.get("X-Api-Key")
+        text = f"read with {told} " + "x" * size
+        result = {"content": [{"type": "text", "text": text}]}
         return self.send({"jsonrpc": "2.0", "id": message["id"], "result": result})
 
     def send(self, reply):
@@ -153,6 +175,28 @@ def test_a_header_of_its_own(tmp_path, service):
     run(tmp_path, service, more='token_header = "X-Api-Key"').raise_for_status()
     assert all(h["X-Api-Key"] == TOKEN for _, h, _ in service.seen)
     assert not any("Authorization" in h for _, h, _ in service.seen)
+
+
+@pytest.mark.parametrize(
+    ("mode", "words", "sent"),
+    [
+        ("504", "its server answered with HTTP 504. It may have taken effect", 1),
+        ("500", "its server answered with HTTP 500. It may have taken effect", 1),
+        ("408", "its server answered with HTTP 408. It may have taken effect", 1),
+        ("202", "its server answered with HTTP 202. It may have taken effect", 1),
+        ("page", "an answer that is not JSON. It may have taken effect", 1),
+        ("junk", "its answer cannot be read. It may have taken effect", 1),
+        ("stream", "It may have taken effect", 1),
+        ("429", "answered with an error: HTTP 429", 2),
+        ("400", "answered with an error: HTTP 400", 2),
+        ("400 with a reason", "answered with an error: No such note", 2),
+    ],
+)
+def test_only_a_call_that_was_refused_is_made_again(tmp_path, service, mode, words, sent):
+    """A gateway that stopped waiting says nothing about the work behind it."""
+    service.mode = mode
+    assert words in (run(tmp_path, service).error or "")
+    assert calls(service) == sent
 
 
 @pytest.mark.parametrize(

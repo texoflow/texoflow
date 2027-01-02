@@ -11,11 +11,20 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import os
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
 from texoflow.errors import ToolUnusable
-from texoflow.mcp.command import PROJECT, PYTHON, is_code, module_of, script_of
+from texoflow.mcp.command import (
+    PROJECT,
+    PYTHON,
+    is_code,
+    is_python,
+    module_of,
+    script_of,
+    started_by,
+)
 from texoflow.project import CONFIG_NAME, Project
 from texoflow.security.hidden import hidden_in
 
@@ -28,6 +37,9 @@ _PACKAGES = frozenset({_NODE_PACKAGES, ".venv", "venv"})
 _NODE_SETTINGS = ("package.json", "tsconfig.json")
 """Node.js, tsx and ts-node read the nearest one. It can give a module's name to another file."""
 _PYTHON_ENDINGS = (".py", ".pyw", ".pyz")
+_CACHED = re.compile(r".+\.[a-z]+-?\d+\w*(?:\.opt-\w+)?\.pyc")
+"""``x.cpython-312.pyc``, as Python names its caches. ``launch.Start.python_cache`` moves them."""
+_THE_REST = "except the files that are checked: a server can load others too"
 _FOLDER, _DATA, _MISSING, _INSTALLED = "folder", "data", "missing", "installed packages"
 
 
@@ -92,14 +104,19 @@ class ServerFiles:
         script = script_of(command) if command else None
         for where, place in self._config.places():
             path = place_in(self.project, self.server, place)
-            if where == script or (path.is_file() and is_code(path.name)):
-                self._script(place, path)
+            if where == script:
+                self._script(place, path, python=is_python(started_by(command)[0]))
+            elif path.is_file() and is_code(path.name):
+                self._script(place, path, python=path.name.lower().endswith(_PYTHON_ENDINGS))
             elif self._named_as_data(path):
                 self.compared[place] = _DATA
             elif path.is_dir():
                 self._folder(place, path)
+            elif path.is_file():
+                self.compared[place] = self._hash(path)
             else:
-                self.compared[place] = self._hash(path) if path.is_file() else _MISSING
+                self.compared[place] = _MISSING
+                self.not_compared[place] = "not there"
         for place in self._config.data:
             self.not_compared[place] = "named in data: what changes there is not noticed"
         if command and (module := module_of(command)):
@@ -118,7 +135,7 @@ class ServerFiles:
     def _named_as_data(self, path: Path) -> bool:
         return any(path == place or path.is_relative_to(place) for place in self._data)
 
-    def _script(self, place: str, path: Path) -> None:
+    def _script(self, place: str, path: Path, *, python: bool) -> None:
         """A script counts with its whole folder.
 
         It can load any file beside it, and the libraries it uses may find a file there under the
@@ -133,28 +150,37 @@ class ServerFiles:
         if path.parent == self._root:
             raise self._in_the_root(place)
         self._compare(path.parent, only_code=False)
-        if not path.name.lower().endswith(_PYTHON_ENDINGS):
+        self.not_compared[PROJECT] = _THE_REST
+        if not python:
             self._above(path.parent)
 
     def _above(self, folder: Path) -> None:
-        """What Node.js also uses for a script: packages in any folder above, and settings."""
-        tops = list(repository(self._root))
-        above = [f for f in (folder, *folder.parents) if f.is_relative_to(tops[-1])]
-        for place in above[1:]:  # the script's own folder was compared
+        """What Node.js also uses for a script: packages in any folder above, and settings.
+
+        What lies above the repository is only listed. It did not come with the project, and would
+        make the hash another one on every computer.
+        """
+        top = list(repository(self._root))[-1]
+        for place in folder.parents:  # the script's own folder was compared
             if (place / _NODE_PACKAGES).is_dir():
-                self._packages(place / _NODE_PACKAGES)
+                self._packages(place / _NODE_PACKAGES, compared=place.is_relative_to(top))
         for name in _NODE_SETTINGS:
-            nearest = next((f / name for f in above if (f / name).is_file()), None)
-            if nearest is not None and nearest.parent != folder:
-                if nearest.resolve() != nearest:
-                    raise self._link(nearest)
+            above = (place / name for place in (folder, *folder.parents))
+            nearest = next((path for path in above if path.is_file()), None)
+            if nearest is None or nearest.parent == folder:
+                continue
+            if not nearest.is_relative_to(top):
+                self.not_compared[self._name(nearest)] = "settings that Node.js can use"
+            elif nearest.resolve() != nearest:
+                raise self._link(nearest)
+            else:
                 self.compared[self._name(nearest)] = self._hash(nearest)
 
-    def _packages(self, folder: Path) -> None:
+    def _packages(self, folder: Path, *, compared: bool) -> None:
         """Installed packages are not read, but a folder that was not there before asks again."""
         name = self._name(folder)
         self.not_compared[name] = _INSTALLED
-        if folder.name == _NODE_PACKAGES:  # the others are not searched by themselves
+        if compared and folder.name == _NODE_PACKAGES:  # the others are not searched by themselves
             self.compared[name] = _INSTALLED
 
     def _in_the_root(self, what: str) -> ToolUnusable:
@@ -186,9 +212,7 @@ class ServerFiles:
             if place.is_file():
                 raise self._in_the_root(f"the module '{name}'")
             searched = place
-            self.not_compared[PROJECT] = (
-                f"except {self._name(place)}: it can load modules beside it"
-            )
+            self.not_compared[PROJECT] = _THE_REST
         self._compare(searched, only_code=False)
 
     def _compare(self, folder: Path, *, only_code: bool) -> None:
@@ -214,13 +238,12 @@ class ServerFiles:
             for name in sorted(folders):
                 inner = Path(here, name)
                 if name in _PACKAGES and not any(inner.glob("__init__.*")):  # not importable itself
-                    self._packages(inner)
+                    self._packages(inner, compared=not only_code)
                 elif name != ".git":  # git itself never puts anything there
                     kept.append(name)
             folders[:] = kept
-            # Python uses no cache beside a script (``launch.Start.python_cache``).
             caches = Path(here).name == "__pycache__"
-            names = [name for name in files if not (caches and name.endswith(".pyc"))]
+            names = [name for name in files if not (caches and _CACHED.fullmatch(name))]
             for name in [*kept, *sorted(names)]:
                 path = Path(here, name)
                 if path.resolve() != path:

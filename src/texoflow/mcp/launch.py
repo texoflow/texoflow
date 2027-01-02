@@ -24,6 +24,7 @@ from texoflow.mcp.command import (
     option_value,
     program_name,
     script_of,
+    started_by,
 )
 from texoflow.mcp.config import McpConfig
 from texoflow.mcp.files import place_in
@@ -139,9 +140,10 @@ def state(project: Project, server: str) -> State:
 def python_code(config: McpConfig) -> int | None:
     """Where the script, or the ``-m`` of a module, stands in the command of a Python server."""
     command = config.command or []
-    if not command or not is_python(command[0]):
+    if not command:
         return None
-    return script_of(command) or command.index("-m")
+    program, first = started_by(command)
+    return (script_of(command) or command.index("-m", first)) if is_python(program) else None
 
 
 def _filled(project: Project, server: str, part: str) -> str:

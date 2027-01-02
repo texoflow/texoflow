@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from texoflow.errors import SpecError, TexoError
 from texoflow.project import Project
 from texoflow.providers import FakeProvider
 from texoflow.providers.base import ChatResponse, ToolCall
+from texoflow.security.hidden import easily_missed
 from texoflow.skills import MAX_CHARS, read_skill, skill_names
 from texoflow.spec.agent import AgentBody, AgentSpec
 from texoflow.spec.yamlio import load_flow
@@ -215,6 +217,21 @@ def test_what_a_reader_can_overlook_is_pointed_out(shop: Shop, text: str, what: 
     [(code, severity, message)] = shop.problems()
     assert (code, severity) == ("skill_easily_missed", "warning")
     assert f"references/prices.md in the skill 'house-style' has {what}" in message
+
+
+def test_the_header_is_looked_at_too(shop: Shop) -> None:
+    """A model always gets the description, where a gap would be gone."""
+    text = SKILL.replace("writes. Use", "writes." + " " * 60 + "Use")
+    (shop.skill / "SKILL.md").write_text(text, encoding="utf-8")
+    [(code, _, message)] = shop.problems()
+    assert code == "skill_easily_missed"
+    assert "SKILL.md in the skill" in message
+
+
+def test_looking_for_gaps_takes_no_time() -> None:
+    started = time.perf_counter()
+    assert easily_missed((" " * 59_000 + "|\n") * 10) is None
+    assert time.perf_counter() - started < 5  # it was a minute for each line
 
 
 def test_ordinary_markdown_is_not_pointed_out(shop: Shop) -> None:

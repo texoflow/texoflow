@@ -131,6 +131,8 @@ def test_python_is_ours_and_keeps_no_cache_beside_the_script(places, tmp_path):
         tmp_path, launch.python_code(made.config.mcp["s"])
     )
     assert args == ("-I", "-X", f"pycache_prefix={tmp_path / 'cache'}", "-m", "my_server")
+    made = project(root, '["uvx", "python@3.12", "-E", "{project}/servers/a.py"]')
+    assert launch.python_code(made.config.mcp["s"]) == 3  # right before the script
     other = project(root, '["server", "-m", "my_server"]')
     assert launch.python_code(other.config.mcp["s"]) is None
 

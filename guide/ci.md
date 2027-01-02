@@ -29,6 +29,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
       - run: >-
           uvx --exclude-newer 2027-01-31 --from "texoflow[openai]==0.3.0"
           texo run digest --json > digest.json
@@ -67,7 +69,7 @@ gone with the job, so it cannot go on. Keep workflows with approvals on a comput
 ## MCP servers
 
 A server starts only if [you have looked at it](mcp.md#on-a-server-or-in-ci). Run `texo mcp trust <name> --check` on your
-own computer, and give the job what it prints:
+own computer, in a fresh copy of the project, and give the job what it prints:
 
 ```yaml
         env:

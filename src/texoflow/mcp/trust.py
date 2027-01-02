@@ -225,6 +225,15 @@ def check(project: Project, pinned: Pin, program: str) -> bool:
     if given == pinned.hash:
         return True
     known = agreement(project, server)
+    if given is not None and known is None:
+        raise ToolUnusable(
+            f"The MCP server '{server}' is not as {ENV_TRUST} says, so it was not "
+            + ("started." if program else "reached."),
+            "Something differs between this computer and the one where you looked at it, such as "
+            "a file, a label or installed packages. Look at the server again there, in a fresh "
+            f"copy of the project: texo mcp trust {server} --check",
+            code="mcp_trust",
+        )
     if known is None:
         raise ToolUnusable(
             f"The MCP server '{server}' is not trusted on this computer, so it was not "

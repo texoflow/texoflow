@@ -45,6 +45,8 @@ class Skill:
     """What can be loaded: ``SKILL.md`` without its header, and the other texts, by path."""
     left_out: tuple[str, ...] = ()
     """What the folder brings and Texo Flow does not use."""
+    easily_missed: tuple[tuple[str, str], ...] = ()
+    """Each file in which a person can overlook something, and what."""
 
     def text(self, path: str) -> str | None:
         """A file as the model gets it, or None if the skill has no such text."""
@@ -54,11 +56,6 @@ class Skill:
         if found is None or name != MAIN or not others:
             return found
         return f"{found}\n\nOther files of this skill that {SKILL_TOOL} can load: {others}"
-
-    def easily_missed(self) -> list[tuple[str, str]]:
-        """Each file in which a person can overlook something, and what."""
-        found = ((name, easily_missed(text)) for name, text in self.files.items())
-        return [(name, what) for name, what in found if what]
 
 
 def skill_names(root: Path) -> list[str]:
@@ -95,7 +92,9 @@ def read_skill(root: Path, name: str) -> Skill:
         )
     if "allowed-tools" in header.values:
         left_out.append("allowed-tools")
-    return Skill(name, _description(header.values, name, main), files, tuple(left_out))
+    found = ((path, easily_missed(text)) for path, text in texts.items())  # with the header
+    missed = tuple((path, what) for path, what in found if what)
+    return Skill(name, _description(header.values, name, main), files, tuple(left_out), missed)
 
 
 # ------------------------------------------------------------------ the folder

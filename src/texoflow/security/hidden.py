@@ -24,8 +24,8 @@ _EMOJI_STYLE = 0xFE0F
 _JOINER = re.compile("(?<=.)[\u200c\u200d](?=.)")
 _EMPTY_LINES = re.compile(r"\n(?:[^\S\n]*\n){5,}")
 _WIDE_GAP = re.compile(r"[^\S\n]{40,}")
-_GAP_BEFORE_TEXT = re.compile(r"[^\S\n]{40,}(?=[^\s|])")
-"""Not the padding of a table, nor spaces at the end of a line."""
+_GAP_BEFORE_TEXT = re.compile(r"(?<![^\S\n])[^\S\n]{40,}+(?=[^\s|])")
+"""Not the padding of a table, nor spaces at the end of a line. Each gap is tried only once."""
 _COMMENT = re.compile(r"<!--|^ {0,3}\[[^\]\n]*\]: *<?#>?[ \t]*(?:$|[\"'(])", re.MULTILINE)
 """In Markdown: gone as soon as the text is shown formatted, as GitHub does."""
 

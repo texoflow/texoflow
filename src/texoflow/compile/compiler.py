@@ -764,7 +764,7 @@ class _Compiler:
             where = _node_path(loc, node)
             self.diagnostics.extend(replace(d, node=where) for d in error.diagnostics)
             return
-        for file, what in skill.easily_missed():
+        for file, what in skill.easily_missed:
             self.report(
                 "skill_easily_missed",
                 f"{file} in the skill '{name}' has {what}. A model reads it all the same.",

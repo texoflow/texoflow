@@ -52,6 +52,14 @@ _NPX_FLAGS = frozenset(
     {"-y", "--yes", "-q", "--quiet", "--offline", "--prefer-offline", "--ignore-scripts"}
 )
 _UVX_FLAGS = frozenset({"-q", "--quiet", "--isolated", "--no-progress", "--offline", "--no-config"})
+_PACKAGE_OPTIONS = {
+    "npx": (_NPX_FLAGS, frozenset({"-p", "--package", "--before"})),
+    "uvx": (
+        _UVX_FLAGS,
+        frozenset({"--from", "-w", "--with", "-p", "--python", "--exclude-newer"}),
+    ),
+}
+"""What may stand before the package: flags, and options with a value."""
 _DOCKER_FLAGS = frozenset({"-i", "--interactive", "--rm", "--init", "--read-only"})
 _DOCKER_VALUES = frozenset(
     {
@@ -96,6 +104,19 @@ def is_python(program: str) -> bool:
     return program == PYTHON or _PYTHON_NAME.fullmatch(program_name(program)) is not None
 
 
+def started_by(command: Sequence[str]) -> tuple[str, int]:
+    """The program that runs the code in the end, and where what it is given begins.
+
+    Of a checked command: ``npx`` and ``uvx`` start the program of a package, which can be Node.js
+    or Python again.
+    """
+    program, first = command[0], 1
+    while (name := _known_name(program)) in _PACKAGE_OPTIONS:
+        _, rest = _options(list(command[first:]), name, *_PACKAGE_OPTIONS[name])
+        program, first = _own_program(rest[0]), len(command) - len(rest) + 1
+    return program, first
+
+
 def script_of(command: Sequence[str]) -> int | None:
     """Which part of a checked command names the code: a script, or the project's own program.
 
@@ -103,9 +124,10 @@ def script_of(command: Sequence[str]) -> int | None:
     """
     if _is_place(command[0]):
         return 0
-    if not is_python(command[0]) and _known_name(command[0]) not in _INTERPRETERS:
+    program, first = started_by(command)
+    if not is_python(program) and _known_name(program) not in _INTERPRETERS:
         return None
-    for position, part in enumerate(command[1:], start=1):
+    for position, part in enumerate(command[first:], start=first):
         if part == "-m":
             return None
         if not part.startswith("-"):
@@ -302,7 +324,7 @@ def _own_program(package: str) -> str:
 
 
 def _npx(args: list[str]) -> None:
-    options, rest = _options(args, "npx", _NPX_FLAGS, {"-p", "--package", "--before"})
+    options, rest = _options(args, "npx", *_PACKAGE_OPTIONS["npx"])
     if not rest:
         raise ValueError("command starts npx without a package")
     _check_program(_own_program(rest[0]), rest[1:])
@@ -317,9 +339,7 @@ def _npx(args: list[str]) -> None:
 
 
 def _uvx(args: list[str]) -> None:
-    options, rest = _options(
-        args, "uvx", _UVX_FLAGS, {"--from", "-w", "--with", "-p", "--python", "--exclude-newer"}
-    )
+    options, rest = _options(args, "uvx", *_PACKAGE_OPTIONS["uvx"])
     if not rest:
         raise ValueError("command starts uvx without a package")
     _check_program(_own_program(rest[0]), rest[1:])
@@ -447,4 +467,5 @@ __all__ = [
     "option_value",
     "program_name",
     "script_of",
+    "started_by",
 ]

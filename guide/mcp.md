@@ -159,10 +159,13 @@ command = ["{python}", "{project}/servers/notes/server.py", "{project}/src"]
 data = ["{project}/servers/notes/notes.db", "{project}/src"]
 ```
 
-`texo mcp trust` lists everything that is not checked: what stands in `data`, installed packages, and in a folder
-that you give a server, all files that are not code. If a folder `node_modules` appears where Node.js would look for it,
-you are asked again, but not when the packages in it change. So never commit that folder, and be careful with a project
-that does.
+`texo mcp trust` lists what is not checked:
+
+- what stands in `data`;
+- in a folder that you give a server, all files that are not code;
+- files elsewhere in the project that a script loads. Keep everything a server needs beside its script;
+- installed packages. If a folder `node_modules` appears where Node.js looks for the packages of a script, you are asked
+  again, but not when the packages in it change. So never commit that folder, and be careful with a project that does.
 
 ## On a server or in CI
 
@@ -173,7 +176,8 @@ texo mcp trust shop --check
 ```
 
 It prints a line such as `TEXO_TRUST_MCP=shop:3f9c...`. Set that variable where the program runs. It names exactly
-this state of the server, so after any change you have to set it anew. A project cannot set it for itself: found in
+this state of the server, so after any change you have to set it anew. Files that only your computer has change it too, so
+run the command in a fresh copy of the project, with the same packages installed as on the server. A project cannot set it for itself: found in
 a file such as `.env` or `.vscode/settings.json`, it is refused.
 
 `texo test` never starts a server. Say in the test file what the tool answers:

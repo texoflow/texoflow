@@ -184,7 +184,7 @@ def test_what_is_set_aside_covers_a_prompt_that_is_written_to_the_cache(tmp_path
 def test_an_estimate_counts_the_reasoning_that_goes_back() -> None:
     call = ToolCall("1", "look", {"q": "x"}, {"anthropic": "r" * 40_000})
     asked = ChatRequest("m", (Message("assistant", "Let me look.", (call,)),))
-    assert _expected_usage(asked, None, 0).input_tokens == 10_000
+    assert _expected_usage(asked, None, 0, 4).input_tokens == 10_000
 
 
 async def test_recordings_keep_the_counts(tmp_path: Path) -> None:

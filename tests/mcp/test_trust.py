@@ -47,6 +47,7 @@ CHANGES = {
     "a file further down": lambda n: beside(n, "lib/part.js"),
     "installed packages": lambda n: beside(n, "lib/node_modules/ws/index.js"),
     "a script among Python's caches": lambda n: beside(n, "__pycache__/helper.py"),
+    "a compiled file that is no cache": lambda n: beside(n, "__pycache__/helper.pyc"),
 }  # fmt: skip
 
 
@@ -61,6 +62,7 @@ def test_what_does_not_matter(notes):
     before = digest(notes)
     beside(notes, "calls.log", "the server writes here")
     beside(notes, "__pycache__/server.cpython-312.pyc")  # Python is told not to use it
+    beside(notes, "__pycache__/server.cpython-313t.opt-1.pyc")
     beside(notes, ".venv/big.py")  # Python does not look there by itself
     (notes.root / "node_modules").mkdir()  # a Python script has no use for it
     (notes.root / "tools.py").write_text("x = 1", encoding="utf-8")
@@ -161,7 +163,7 @@ def test_a_package_in_the_projects_own_folder(notes, monkeypatch):
     monkeypatch.syspath_prepend(str(notes.root))
     found, left = compared(notes, '["{python}", "-m", "made_up_2"]')
     assert "{project}/made_up_2/__init__.py" in found
-    assert "except {project}/made_up_2" in left["{project}"]
+    assert "can load others too" in left["{project}"]
 
 
 NODE = '["node", "{project}/servers/web/dist/index.js"]'
@@ -176,9 +178,12 @@ def test_what_nodejs_finds_above_a_script(notes):
     """It looks for packages in every folder above, and for settings in the nearest."""
     web = notes.root / "servers" / "web"
     put(web / "dist" / "index.js")
-    put(notes.root.parent / "node_modules" / "x" / "index.js")  # of no repository
-    before, _ = compared(notes, NODE)
+    put(notes.root.parent / "node_modules" / "x" / "index.js")  # it did not come with the project
+    put(notes.root.parent / "package.json")
+    before, left = compared(notes, NODE)
     assert set(before) == {"{project}/servers/web/dist/index.js"}
+    assert left["{project}/../node_modules"] == "installed packages"
+    assert left["{project}/../package.json"] == "settings that Node.js can use"
 
     put(notes.root / "node_modules" / "x" / "index.js")
     put(notes.root / "package.json")
@@ -198,6 +203,45 @@ def test_what_nodejs_finds_above_a_script(notes):
     }
 
 
+@pytest.mark.parametrize(
+    ("command", "node"),
+    [
+        ('["node", "{project}/servers/a.py"]', True),  # Node.js does not mind the ending
+        ('["npx", "-y", "node@22.0.0", "{project}/servers/a.py"]', True),
+        ('["npx", "-p", "tsx@4.0.0", "tsx", "{project}/servers/a"]', True),
+        ('["my-runner", "{project}/servers/a.js"]', True),
+        ('["uvx", "python@3.12", "-E", "{project}/servers/a"]', False),
+        ('["uvx", "fastmcp==2.0.0", "run", "{project}/servers/a.py"]', False),
+    ],
+)
+def test_a_script_is_known_by_the_program_that_runs_it(notes, command, node):
+    for name in ("a", "a.py", "a.js", "lib.js"):
+        beside(notes, name)
+    (notes.root / "node_modules").mkdir()
+    found, left = compared(notes, command)
+    assert "{project}/servers/lib.js" in found
+    assert "can load others too" in left["{project}"]
+    assert ("{project}/node_modules" in found) == node
+
+
+def test_a_script_without_its_ending(notes):
+    """Node.js would add it and run a file that nobody was shown."""
+    beside(notes, "web.js")
+    with pytest.raises(ToolUnusable, match="which is not there"):
+        compared(notes, '["npx", "node@22.0.0", "{project}/servers/web"]')
+    found, left = compared(notes, '["my-runner", "{project}/servers/web"]')
+    assert found["{project}/servers/web"] == "missing"
+    assert left["{project}/servers/web"] == "not there"
+
+
+def test_packages_in_a_folder_that_is_only_given(notes):
+    """They are not installed everywhere, and the hash must be the same on a server."""
+    (notes.root / "node_modules").mkdir()
+    found, left = compared(notes, '["mcp-server-git", "--repository", "{project}"]')
+    assert "{project}/node_modules" not in found
+    assert left["{project}/node_modules"] == "installed packages"
+
+
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="this system has no named pipes")
 def test_a_pipe_is_not_waited_for(notes):
     os.mkfifo(notes.script.parent / "pipe")
@@ -214,6 +258,7 @@ def test_what_is_not_compared_is_said(notes):
     assert "{project}/servers/venv/__init__.py" in found
     assert found["{project}/texts"] == "folder"
     assert left == {
+        "{project}": "except the files that are checked: a server can load others too",
         "{project}/servers/node_modules": "installed packages",
         "{project}/texts": "only code in it is checked: other changes are not noticed",
         "{project}/servers/calls.log": "named in data: what changes there is not noticed",
@@ -335,6 +380,7 @@ def test_trust_from_the_environment(notes, monkeypatch):
     assert state(notes)[0] == launch.TRUSTED
     monkeypatch.setenv(trust.ENV_TRUST, f"notes:{'0' * 64}")
     assert state(notes)[0] == launch.NOT_TRUSTED
+    assert "is not as TEXO_TRUST_MCP says" in state(notes)[1]
     monkeypatch.setenv(trust.ENV_TRUST, "notes:*")
     assert state(notes)[0] == launch.NOT_TRUSTED
 

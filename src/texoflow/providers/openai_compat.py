@@ -165,7 +165,18 @@ class OpenAICompatProvider(OwnsClient):
         if not isinstance(response, self._answer):
             raise not_an_answer(self.name)
         raw = response.usage
-        usage = Usage(raw.prompt_tokens, raw.completion_tokens) if raw else Usage()
+        parts = getattr(raw, "prompt_tokens_details", None)
+        usage = (
+            Usage(
+                raw.prompt_tokens,
+                raw.completion_tokens,
+                # Many servers that speak this API say nothing about a cache.
+                cached_tokens=getattr(parts, "cached_tokens", None) or 0,
+                cache_write_tokens=getattr(parts, "cache_write_tokens", None) or 0,
+            )
+            if raw
+            else Usage()
+        )
         try:
             return self._read(response, usage)
         except ProviderError as error:

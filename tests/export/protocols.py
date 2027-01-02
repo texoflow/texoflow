@@ -37,7 +37,8 @@ class Answer:
     text: str | None = None
     calls: list[tuple[str, Any]] = field(default_factory=list)
     ended: str = "done"
-    """Why it ended: ``done``, ``cut off`` at the length limit, or ``blocked`` by a filter."""
+    """Why it ended: ``done``, ``cut off`` at the length limit, ``blocked`` by a filter, or (only
+    Anthropic says this) ``misfit``: what the model wrote does not fit the schema it was given."""
 
 
 def answer(
@@ -170,7 +171,11 @@ class Anthropic(Protocol):
         ]
         return {
             "id": "m", "type": "message", "role": "assistant", "model": "m", "content": content,
-            "stop_reason": {"cut off": "max_tokens", "blocked": "refusal"}.get(
+            "stop_reason": {
+                "cut off": "max_tokens",
+                "blocked": "refusal",
+                "misfit": "schema_enforcement_failed",
+            }.get(
                 said.ended, "tool_use" if said.calls else "end_turn"
             ),
             "stop_sequence": None,

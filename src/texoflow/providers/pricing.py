@@ -12,6 +12,7 @@ import re
 import tomllib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
+from datetime import date
 from functools import cache
 from importlib import resources
 from typing import Any
@@ -21,6 +22,9 @@ from texoflow.providers.base import Usage
 from texoflow.security.redact import log
 
 PER_TOKENS = 1_000_000
+CACHE_WRITE = 1.25
+"""What input costs that a provider writes to its cache for some minutes, in times the normal
+price. OpenAI (from GPT-5.6), Anthropic and Google (Gemini 4) all ask for this much."""
 
 
 @dataclass(frozen=True)
@@ -28,7 +32,7 @@ class Price:
     """US dollars per million input and output tokens.
 
     Some models cost more for long prompts: above ``long_from`` input tokens the whole call is
-    charged at ``long_input`` and ``long_output``.
+    charged at ``long_input`` and ``long_output``, and what was cached rises with the input.
     """
 
     input: float
@@ -36,12 +40,23 @@ class Price:
     long_from: int | None = None
     long_input: float = 0.0
     long_output: float = 0.0
+    cached: float | None = None
+    """Input read from the provider's cache. None: not known, so it is charged like any other."""
 
     def cost(self, usage: Usage) -> float:
         long = self.long_from is not None and usage.input_tokens > self.long_from
         per_input = self.long_input if long else self.input
         per_output = self.long_output if long else self.output
-        return (usage.input_tokens * per_input + usage.output_tokens * per_output) / PER_TOKENS
+        read, written = usage.cached_tokens, usage.cache_write_tokens
+        # Parts that are more than the whole cannot be right: then nothing counts as cheap.
+        rest = usage.input_tokens - read - written
+        if rest < 0:
+            read, rest = 0, usage.input_tokens
+        per_read = per_input
+        if self.cached is not None and self.input:
+            per_read = per_input * self.cached / self.input
+        paid = rest * per_input + read * per_read + written * per_input * CACHE_WRITE
+        return (paid + usage.output_tokens * per_output) / PER_TOKENS
 
 
 FREE = Price(0.0, 0.0)
@@ -57,19 +72,28 @@ class Priced:
 
 
 @cache
+def _table() -> dict[str, Any]:
+    text = resources.files("texoflow.providers").joinpath("models.toml").read_text("utf-8")
+    return tomllib.loads(text)
+
+
+@cache
 def bundled() -> dict[str, dict[str, Price]]:
     """The bundled table, by provider kind."""
-    text = resources.files("texoflow.providers").joinpath("models.toml").read_text("utf-8")
-    data: dict[str, Any] = tomllib.loads(text)
     table: dict[str, dict[str, Price]] = {}
-    for kind, models in data.items():
+    for kind, models in _table().items():
         if isinstance(models, dict):
             table[kind] = {name: _price(row) for name, row in models.items()}
     return table
 
 
 def _price(row: Mapping[str, Any]) -> Price:
-    price = Price(float(row["input"]), float(row["output"]))
+    cached = row.get("cached")
+    price = Price(
+        float(row["input"]),
+        float(row["output"]),
+        cached=None if cached is None else float(cached),
+    )
     if "long" not in row:
         return price
     long = row["long"]
@@ -82,7 +106,10 @@ def _price(row: Mapping[str, Any]) -> Price:
 
 
 def _highest(prices: Iterable[Price]) -> Price:
-    """At least as dear as every one of ``prices``, for short and for long prompts."""
+    """At least as dear as every one of ``prices``, for short and for long prompts.
+
+    Cached input gets no lower price: how much lower is not known.
+    """
     known = list(prices)
     return Price(
         max(p.input for p in known),
@@ -94,8 +121,23 @@ def _highest(prices: Iterable[Price]) -> Price:
 
 
 def as_of() -> str:
-    text = resources.files("texoflow.providers").joinpath("models.toml").read_text("utf-8")
-    return str(tomllib.loads(text).get("as_of", "unknown"))
+    """The day on which the bundled prices were last compared with the providers' pages."""
+    return str(_table().get("as_of", "unknown"))
+
+
+@dataclass(frozen=True)
+class Ending:
+    """The day on which a vendor shuts a model down, and the model it suggests instead."""
+
+    day: date
+    successor: str
+
+
+def ending(kind: str, model: str) -> Ending | None:
+    """When this model ends at its own vendor, if that is known. A gateway may keep it longer."""
+    rows = {name: row for name, row in _table().get(kind, {}).items() if "ends" in row}
+    row = rows.get(model) or rows.get(base_name(model))
+    return Ending(row["ends"], str(row["next"])) if row else None
 
 
 def is_local(base_url: str | None) -> bool:
@@ -121,7 +163,7 @@ Anything else (-pro, -audio-preview, -deep-research) may be a different, dearer 
 
 
 def base_name(model: str) -> str:
-    """The model a snapshot name stands for: ``gpt-4.1-2025-04-14`` is ``gpt-4.1``."""
+    """The model a snapshot name stands for: ``gpt-5.4-2026-03-05`` is ``gpt-5.4``."""
     return _SNAPSHOT.sub("", model)
 
 

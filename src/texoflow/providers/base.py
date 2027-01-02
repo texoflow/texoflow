@@ -61,10 +61,15 @@ class ChatRequest:
 
 @dataclass(frozen=True)
 class Usage:
-    """What a call used. Zero for both means that the provider did not say."""
+    """What a call used. Zero for both counts means that the provider did not say."""
 
     input_tokens: int = 0
+    """The whole prompt, with what came from the provider's cache or was written to it."""
     output_tokens: int = 0
+    cached_tokens: int = 0
+    """The part of the input that was read from the cache, which costs less."""
+    cache_write_tokens: int = 0
+    """The part of the input that was written to the cache, which costs more."""
 
 
 @dataclass(frozen=True)

@@ -46,6 +46,7 @@ from texoflow.providers._sdk import DEFAULT_URLS
 from texoflow.providers.base import (
     ChatRequest,
     ChatResponse,
+    Message,
     Provider,
     ProviderError,
     Usage,
@@ -85,6 +86,9 @@ EXPECTED_OUTPUT_TOKENS = 1_000
 LONGEST_OUTPUT_TOKENS = 16_000
 """How long an answer may turn out to be. Calls that run at the same time set aside this much, so
 that long answers cannot pass a limit together. It only makes calls wait; it is never charged."""
+
+MIN_WORDS_TO_COMPARE = 500
+"""Shorter prompts fit every model, so a count that is too low must have another reason."""
 
 EventKind = Literal[
     "run_started",
@@ -359,9 +363,11 @@ def _tokens(text: str) -> int:
 
 
 def _expected_usage(request: ChatRequest, answer: ChatResponse | None, unset: int) -> Usage:
-    """The tokens a call should take, for when the provider has not said (or never will)."""
-    sent = [m.content for m in request.messages]
-    sent += [json.dumps(call.arguments) for m in request.messages for call in m.tool_calls]
+    """The tokens a call should take, for when the provider has not said (or never will).
+
+    All of the input counts as written to the provider's cache, which is the dearest it can be.
+    """
+    sent = [_message_text(m) for m in request.messages]
     sent += [t.name + t.description + json.dumps(t.parameters) for t in request.tools]
     if request.output_schema is not None:
         sent.append(json.dumps(request.output_schema))
@@ -369,7 +375,16 @@ def _expected_usage(request: ChatRequest, answer: ChatResponse | None, unset: in
     if answer is not None:
         calls = [call.name + json.dumps(call.arguments) for call in answer.tool_calls]
         output = max(output, sum(_tokens(text) for text in (answer.text, *calls)))
-    return Usage(sum(_tokens(text) for text in sent), output)
+    tokens = sum(_tokens(text) for text in sent)
+    return Usage(tokens, output, cache_write_tokens=tokens)
+
+
+def _message_text(message: Message) -> str:
+    """What is sent for one message: the text and tool calls, or the provider's own form of them
+    (with the model's reasoning) if that is longer."""
+    plain = message.content + "".join(json.dumps(call.arguments) for call in message.tool_calls)
+    own = "".join(data for call in message.tool_calls for data in call.provider_data.values())
+    return max(plain, own, key=len)
 
 
 _TIMED_OUT = frozenset({408, 504, 524})
@@ -889,7 +904,30 @@ class RunContext:
                 "goes on with the part there is. Change what the step asks for, or what it reads.",
                 node,
             )
+        self._check_all_read(ref, request, response, node)
         return _plain_response(response)
+
+    def _check_all_read(
+        self, ref: ModelRef, request: ChatRequest, response: ChatResponse, node: str | None
+    ) -> None:
+        """Say so when a model server on this computer seems to have cut the prompt.
+
+        Ollama drops what does not fit its context and says nothing. Every word takes a token at
+        least, so a prompt with more words than the tokens that were read was not read whole.
+        """
+        config = self.runtime.project.config.providers.get(ref.provider)
+        if config is None or not is_local(config.base_url):
+            return
+        words = sum(len(message.content.split()) for message in request.messages)
+        read = response.usage.input_tokens
+        if _is_count(read) and 0 < read < words and words >= MIN_WORDS_TO_COMPARE:
+            self.warn(
+                f"{request.model} seems to have read only a part of what it was given: about "
+                f"{read:,} tokens, and the text has {words:,} words. Its server probably cut the "
+                "beginning. Start the server with a longer context, or give the step less to "
+                "read; texo doctor shows how long the context is.",
+                node,
+            )
 
     def _cost(
         self,
@@ -905,9 +943,14 @@ class RunContext:
         providers = self.runtime.providers
         # Some gateways send null, no usage at all (which arrives here as zero tokens), or numbers
         # that cannot be right. A wrong count must not make a call free.
-        usage = Usage(response.usage.input_tokens or 0, response.usage.output_tokens or 0)
+        said = response.usage
+        usage = replace(
+            said, input_tokens=said.input_tokens or 0, output_tokens=said.output_tokens or 0
+        )
         if not (_is_count(usage.input_tokens) and _is_count(usage.output_tokens)):
             usage = Usage()
+        if not (_is_count(usage.cached_tokens) and _is_count(usage.cache_write_tokens)):
+            usage = replace(usage, cached_tokens=0, cache_write_tokens=0)
         if response.cost_usd is None and usage == Usage():
             cost = providers.estimate(ref, request, provider, response)
             if cost:

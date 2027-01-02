@@ -104,7 +104,8 @@ def test_half_an_answer_in_json(kind: str, both: Both, both_fail: Fails, town: T
     assert len(done.requests) == 1
 
 
-def test_half_a_call_is_not_run(both_fail: Fails, town: Town) -> None:
+def _note_calls(town: Town) -> None:
+    """The tool leaves a file behind, so that a test can see whether it ran."""
     (town.root / "town_tools.py").write_text(
         "from pathlib import Path\n\n"
         "def shout(text, times=1):\n"
@@ -112,10 +113,25 @@ def test_half_a_call_is_not_run(both_fail: Fails, town: Town) -> None:
         "    return {'text': text}\n",
         encoding="utf-8",
     )
+
+
+def test_half_a_call_is_not_run(both_fail: Fails, town: Town) -> None:
+    _note_calls(town)
     worker(town)
     town.server.rules[:] = [lambda _: answer(calls=[("shout", {"text": "x"})], ended="cut off")]
     for message in both_fail(town.flow(AGENT), text="x"):
         assert "call of 'shout' was cut off at its length limit, so it was not run" in message
+    assert not (town.root / "called.txt").exists()
+
+
+def test_a_call_that_does_not_fit_its_schema_is_not_run(both_fail: Fails, town: Town) -> None:
+    if town.server.protocol is not PROTOCOLS["anthropic"]:
+        pytest.skip("only Anthropic ends an answer this way")
+    _note_calls(town)
+    worker(town)
+    town.server.rules[:] = [lambda _: answer(calls=[("shout", {"text": "x"})], ended="misfit")]
+    for message in both_fail(town.flow(AGENT), text="x"):
+        assert "did not fit its schema, so it was not run" in message
     assert not (town.root / "called.txt").exists()
 
 

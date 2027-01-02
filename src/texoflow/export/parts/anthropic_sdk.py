@@ -75,6 +75,10 @@ def text_in(response: Any) -> tuple[str, bool]:
     text = "".join(block.text for block in response.content if block.type == "text")
     cut_off = response.stop_reason in {"max_tokens", "model_context_window_exceeded"}
     called = any(block.type == "tool_use" for block in response.content)
+    if called and response.stop_reason == "schema_enforcement_failed":
+        raise StepFailed(
+            "The model's tool call did not fit its schema, so it was not run.", again=True
+        )
     if cut_off and not called and not text.strip():
         raise StepFailed("The model reached its length limit before it wrote anything.")
     return text, cut_off

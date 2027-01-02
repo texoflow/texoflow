@@ -121,6 +121,8 @@ def _response_from_json(data: dict[str, Any]) -> ChatResponse:
         usage=Usage(
             int(data.get("usage", {}).get("input_tokens", 0)),
             int(data.get("usage", {}).get("output_tokens", 0)),
+            int(data.get("usage", {}).get("cached_tokens", 0)),
+            int(data.get("usage", {}).get("cache_write_tokens", 0)),
         ),
         cost_usd=data.get("cost_usd"),
         stop_reason=str(data.get("stop_reason", "stop")),

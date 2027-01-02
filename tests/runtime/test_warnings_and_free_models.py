@@ -18,6 +18,7 @@ from texoflow import Agent, workflow
 from texoflow.errors import RunError, SpecError
 from texoflow.project import Project
 from texoflow.providers import ChatResponse, FakeProvider
+from texoflow.providers.base import Usage
 from texoflow.runtime import context
 from texoflow.runtime.checkpoints import MemoryStore
 from texoflow.runtime.context import ApprovalRequest, Decision, Event
@@ -339,3 +340,31 @@ def test_a_misspelled_name_in_a_template_is_still_an_error(make_flow: FlowFactor
         """
     )
     assert "noet" in (flow.run(approve=lambda _: True).error or "")
+
+
+@pytest.mark.parametrize(
+    ("model", "sent_and_read", "warned"),
+    [
+        ("ollama:llama3.2", (6_000, 4_096), True),
+        ("ollama:llama3.2", (6_000, 8_000), False),
+        ("ollama:llama3.2", (6_000, 0), False),  # the server does not say
+        ("ollama:llama3.2", (100, 20), False),  # too short to be cut
+        ("fast", (6_000, 4_096), False),  # not on this computer
+    ],
+)
+def test_a_prompt_that_a_local_server_cut_is_pointed_out(
+    make_flow: FlowFactory,
+    caplog: pytest.LogCaptureFixture,
+    model: str,
+    sent_and_read: tuple[int, int],
+    warned: bool,
+) -> None:
+    words, read = sent_and_read
+    fake = FakeProvider([ChatResponse("ok", usage=Usage(read, 5))])
+    text = f'nodes: {{a: {{type: llm, model: "{model}", prompt: "{"word " * words}"}}}}'
+    make_flow(text, provider=fake).run().raise_for_status()
+    said = [r.message for r in caplog.records if "read only a part" in r.message]
+    assert len(said) == int(warned)
+    if warned:
+        assert "4,096 tokens" in said[0]
+        assert "texo doctor" in said[0]

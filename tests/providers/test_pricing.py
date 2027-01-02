@@ -10,7 +10,7 @@ import pytest
 
 from texoflow.project import ModelRef, Project
 from texoflow.providers.base import ChatResponse, Usage
-from texoflow.providers.pricing import FREE, Price, as_of, bundled, is_local, price_for
+from texoflow.providers.pricing import FREE, Price, as_of, bundled, ending, is_local, price_for
 from texoflow.runtime.context import Providers
 
 MILLION = Usage(1_000_000, 1_000_000)
@@ -30,7 +30,7 @@ def test_bundled_table_is_well_formed() -> None:
                 assert price.long_from >= 100_000
                 assert price.long_input >= price.input
                 assert price.long_output >= price.output
-    assert as_of() == "2026-12-23"
+    assert as_of() == "2027-01-02"
 
 
 def test_cost_arithmetic() -> None:
@@ -52,13 +52,13 @@ def test_long_prompts_cost_more_for_the_whole_call() -> None:
 @pytest.mark.parametrize(
     ("kind", "model", "expected"),
     [
-        ("openai_compat", "gpt-4.1-mini", Price(0.40, 1.60)),
-        ("openai_compat", "gpt-4.1-mini-2025-04-14", Price(0.40, 1.60)),  # dated snapshot
-        ("openai_compat", "gpt-4.1-2025-04-14", Price(2.0, 8.0)),  # longest prefix wins
-        ("anthropic", "claude-opus-5-5", Price(4.0, 20.0)),
-        ("anthropic", "claude-opus-5", Price(5.0, 25.0)),
-        ("anthropic", "claude-haiku-5-5", Price(0.10, 0.50, 100_000, 0.50, 2.50)),
-        ("gemini", "gemini-2.5-flash-lite", Price(0.10, 0.40)),
+        ("openai_compat", "gpt-4.1-mini", Price(0.40, 1.60, cached=0.10)),
+        ("openai_compat", "gpt-4.1-mini-2025-04-14", Price(0.40, 1.60, cached=0.10)),
+        ("openai_compat", "gpt-4.1-2025-04-14", Price(2.0, 8.0, cached=0.50)),
+        ("anthropic", "claude-opus-5-5", Price(4.0, 20.0, cached=0.20)),
+        ("anthropic", "claude-opus-5", Price(5.0, 25.0, cached=0.50)),
+        ("anthropic", "claude-haiku-5-5", Price(0.10, 0.50, 100_000, 0.50, 2.50, 0.01)),
+        ("gemini", "gemini-2.5-flash-lite", Price(0.10, 0.40, cached=0.01)),
     ],
 )
 def test_known_models(kind: str, model: str, expected: Price) -> None:
@@ -120,7 +120,20 @@ def test_overrides_win_exact_and_by_prefix() -> None:
     snapshot = price_for("openai_compat", "openai", "gpt-4.1-2025-04-14", overrides)
     assert snapshot.price == Price(1.0, 2.0)
     other = price_for("openai_compat", "other", "gpt-4.1", overrides)
-    assert other.price == Price(2.0, 8.0)  # overrides are per provider name
+    assert other.price == Price(2.0, 8.0, cached=0.50)  # overrides are per provider name
+
+
+def test_models_that_their_vendor_shuts_down() -> None:
+    end = ending("openai_compat", "gpt-4o-2024-11-20")
+    assert end is not None
+    assert (end.day.isoformat(), end.successor) == ("2027-01-14", "gpt-6-luna")
+    assert ending("openai_compat", "gpt-6-luna") is None
+    assert ending("fake", "anything") is None
+    for kind, models in bundled().items():
+        for model in models:
+            end = ending(kind, model)
+            # Nobody is sent from one model that ends to another one.
+            assert end is None or ending(kind, end.successor) is None
 
 
 @pytest.mark.parametrize(

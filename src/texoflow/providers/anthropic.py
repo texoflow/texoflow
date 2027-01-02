@@ -86,6 +86,13 @@ def _enforceable(schema: dict[str, Any]) -> bool:
     return all(map(_enforceable, inside))
 
 
+def _usage(raw: Any) -> Usage:
+    """Anthropic counts what was cached beside ``input_tokens``, not in it."""
+    read = raw.cache_read_input_tokens or 0
+    written = raw.cache_creation_input_tokens or 0
+    return Usage(raw.input_tokens + read + written, raw.output_tokens, read, written)
+
+
 class AnthropicProvider(OwnsClient):
     """Messages API with tool use and JSON-schema structured output."""
 
@@ -153,7 +160,7 @@ class AnthropicProvider(OwnsClient):
         if not isinstance(getattr(response, "content", None), list):
             raise not_an_answer(self.name)
         raw = response.usage
-        usage = Usage(raw.input_tokens, raw.output_tokens) if raw else Usage()
+        usage = _usage(raw) if raw else Usage()
         if response.stop_reason == "refusal":
             error = ProviderError(
                 "The model declined this request.",
@@ -171,6 +178,15 @@ class AnthropicProvider(OwnsClient):
                 arguments = block.input if isinstance(block.input, dict) else {}
                 calls.append(ToolCall(id=block.id, name=block.name, arguments=dict(arguments)))
         if calls:
+            if response.stop_reason == "schema_enforcement_failed":
+                failed = ProviderError(
+                    f"The model's call of '{calls[-1].name}' did not fit its schema, so it was "
+                    "not run.",
+                    "Try again, or use a different model.",
+                    retryable=True,
+                )
+                failed.usage = usage
+                raise failed
             content = [b.model_dump(mode="json", exclude_none=True) for b in response.content]
             calls[0] = replace(calls[0], provider_data={BLOCKS: json.dumps(content)})
         return ChatResponse(

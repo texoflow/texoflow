@@ -43,6 +43,26 @@ def ignores_temperature(model: str) -> bool:
     return _IGNORES_TEMPERATURE.match(model) is not None
 
 
+_PAID_CACHE = re.compile(r"(?:models/)?gemini-(?:4|helium)(?![\d.])")
+"""Models whose cache costs money to fill: the Gemini 4 family, from 12 January 2027."""
+CACHE_FROM = 4_096
+"""Google does not cache shorter prompts."""
+
+
+def _usage(meta: Any, model: str) -> Usage:
+    """Google says what it read from its cache, but not what it wrote to it. Where that costs
+    money, all the rest of a prompt long enough to be cached is taken as written."""
+    total = meta.prompt_token_count or 0
+    read = meta.cached_content_token_count or 0
+    paid = total >= CACHE_FROM and _PAID_CACHE.match(model)
+    return Usage(
+        total,
+        (meta.candidates_token_count or 0) + (meta.thoughts_token_count or 0),
+        cached_tokens=read,
+        cache_write_tokens=max(total - read, 0) if paid else 0,
+    )
+
+
 class GeminiProvider(OwnsClient):
     """generate_content with function declarations and JSON-schema output."""
 
@@ -197,14 +217,7 @@ class GeminiProvider(OwnsClient):
             elif part.text and not part.thought:
                 texts.append(part.text)
         meta = response.usage_metadata
-        usage = (
-            Usage(
-                meta.prompt_token_count or 0,
-                (meta.candidates_token_count or 0) + (meta.thoughts_token_count or 0),
-            )
-            if meta
-            else Usage()
-        )
+        usage = _usage(meta, request.model) if meta else Usage()
         reason = candidates[0].finish_reason if candidates else None
         if not texts and not calls:
             feedback = response.prompt_feedback

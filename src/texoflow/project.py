@@ -23,6 +23,7 @@ from pydantic import Field, ValidationError, field_validator, model_validator
 
 from texoflow.errors import Diagnostic, SpecError
 from texoflow.mcp.config import MAX_SERVERS, McpConfig
+from texoflow.providers._openai_models import is_openai
 from texoflow.providers.pricing import is_local
 from texoflow.security.own_code import own_module_file
 from texoflow.spec.agent import AgentSpec
@@ -70,6 +71,8 @@ class ProviderConfig(SpecModel):
 
     kind: Literal["openai_compat", "anthropic", "gemini", "fake"]
     base_url: str | None = None
+    api: Literal["responses", "chat_completions"] | None = None
+    """Which of OpenAI's two APIs to use, at OpenAI itself. Every other server gets the second."""
     api_key: str | None = None
     timeout_s: float = Field(default=120.0, gt=0, le=3_600)
 
@@ -96,6 +99,11 @@ class ProviderConfig(SpecModel):
     @model_validator(mode="after")
     def _safe_address(self) -> ProviderConfig:
         """Keys must not travel unencrypted, stand in an address, or go to a look-alike host."""
+        if self.api is not None and not self._at_openai:
+            raise ValueError(
+                "api chooses between OpenAI's two APIs, so it only fits a provider of kind "
+                '"openai_compat" at OpenAI\'s own address; remove the line'
+            )
         if self.kind != "fake" and self.base_url is None and self.api_key is None:
             raise ValueError(
                 f"a {self.kind} provider without base_url uses the vendor's cloud, which needs "
@@ -120,6 +128,15 @@ class ProviderConfig(SpecModel):
                 "use https://, or remove api_key for a server on this computer"
             )
         return self
+
+    @property
+    def _at_openai(self) -> bool:
+        return self.kind == "openai_compat" and is_openai(self.base_url)
+
+    @property
+    def uses_responses(self) -> bool:
+        """Whether models are asked through OpenAI's Responses API."""
+        return self._at_openai and self.api != "chat_completions"
 
     @property
     def secret(self) -> str | None:

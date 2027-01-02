@@ -168,9 +168,12 @@ def _settings(project: Project) -> dict[str, Any]:
     """``texo.toml`` as a fingerprint counts it.
 
     A run that was paused with an older version must go on with this one. So what came later is
-    left out as long as the project does not use it: ``mcp`` came with 0.3.0.
+    left out as long as the project does not use it: ``mcp`` and ``api`` came with 0.3.0.
     """
     settings = project.config.model_dump(mode="json")
+    for provider in settings["providers"].values():
+        if provider["api"] is None:
+            del provider["api"]
     if not settings["mcp"]:
         del settings["mcp"]
     for tool in settings["tools"].values():

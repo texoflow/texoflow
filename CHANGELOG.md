@@ -7,7 +7,21 @@ will say so here.
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- Agents and tool steps can use the tools of MCP servers: programs on your computer, or services at an address. You name
+  each tool in `texo.toml`. A server starts only after you have looked at it with `texo mcp trust`, and every change
+  asks again. Install it with `pip install "texoflow[mcp]"`.
+- OpenAI's strongest models, such as `gpt-6.3-astra` and `gpt-6.2-sol`, can use tools.
+
+### Changed
+
+- OpenAI's own models are asked through its Responses API. `gpt-6-luna` and `gpt-6-sol` now think between their tool
+  calls, which gives better answers and costs somewhat more. `api = "chat_completions"` on the provider in `texo.toml`
+  goes back. Other servers, such as Ollama and Groq, are asked as before.
+- An answer of an OpenAI model that thinks ends at 32,000 tokens unless the step sets `max_tokens`. The same number
+  is set aside before the call, so a cost limit holds.
+- Agents with tools on Anthropic's own service read the conversation from its cache, which makes long ones cheaper.
 
 ## [0.2.1] - 2027-01-02
 

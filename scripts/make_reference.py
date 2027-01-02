@@ -163,6 +163,8 @@ ABOUT = {
     "ProjectInfo.name": "The project's name.",
     "ProviderConfig.kind": "`openai_compat` is OpenAI, and every server that speaks its API.",
     "ProviderConfig.base_url": "The server. Left out, the vendor's own.",
+    "ProviderConfig.api": "Which of its two APIs OpenAI is asked through. Left out, `responses`. "
+    "Only for OpenAI itself.",
     "ProviderConfig.api_key": "`secret:<name>`, never the key itself.",
     "ProviderConfig.timeout_s": "Seconds to wait for an answer.",
     "ToolConfig.function": "`module:function`, such as `tools:search` in `tools.py`.",

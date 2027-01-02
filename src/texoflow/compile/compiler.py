@@ -26,7 +26,7 @@ from texoflow.errors import CompileError, Diagnostic, ExprError, RunError, Sever
 from texoflow.mcp.command import PROJECT
 from texoflow.mcp.lock import Definition
 from texoflow.project import ModelRef, Project
-from texoflow.providers._openai_models import TOOL_MODELS, is_openai, tools_refused
+from texoflow.providers._openai_models import TOOL_MODELS, tools_refused
 from texoflow.providers._sdk import DEFAULT_URLS
 from texoflow.providers.pricing import ending
 from texoflow.runtime.schema import problems
@@ -846,13 +846,13 @@ class _Compiler:
     def check_takes_tools(self, ref: ModelRef, node: str, scope: _Scope, label: str) -> None:
         """Warn about an OpenAI model whose first call would be refused, after earlier steps ran."""
         config = self.project.config.providers[ref.provider]
-        openai = config.kind == "openai_compat" and is_openai(config.base_url)
-        if openai and tools_refused(ref.model):
+        if config.api == "chat_completions" and tools_refused(ref.model):
             self.report(
                 "model_without_tools",
                 f"{label} has tools or delegates, but OpenAI's {ref.model} takes no tools "
-                "through Chat Completions, the API Texo Flow uses.",
-                f"Use {TOOL_MODELS} for it.",
+                f"through Chat Completions, which provider '{ref.provider}' is set to use.",
+                f'Remove api = "chat_completions" from [providers.{ref.provider}] in texo.toml, '
+                f"or use {TOOL_MODELS}.",
                 (*scope.loc, node),
                 node,
                 severity="warning",

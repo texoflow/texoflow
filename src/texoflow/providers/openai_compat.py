@@ -1,7 +1,8 @@
-"""OpenAI and every OpenAI-compatible server (Ollama, vLLM, LM Studio, Groq, OpenRouter...).
+"""Every server that speaks OpenAI's Chat Completions (Ollama, vLLM, LM Studio, Groq...).
 
 Uses the official ``openai`` SDK (``pip install 'texoflow[openai]'``) with ``base_url`` from
-``texo.toml``. Retries are left to Texo Flow's executor, so the SDK's own are turned off.
+``texo.toml``. OpenAI itself is asked through its newer API, see ``openai_responses``, unless the
+provider says ``api = "chat_completions"``.
 """
 
 from __future__ import annotations
@@ -9,23 +10,17 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from texoflow.providers._openai_client import OpenAIClient
 from texoflow.providers._openai_models import (
     TOOL_MODELS,
-    is_openai,
     takes_temperature,
     tool_effort,
     tools_refused,
 )
 from texoflow.providers._sdk import (
-    DEFAULT_URLS,
-    NO_KEY,
-    OwnsClient,
-    missing_extra,
     not_an_answer,
     parse_arguments,
     provider_error,
-    refuse_env_headers,
-    safe_client,
     strict_compatible,
 )
 from texoflow.providers.base import (
@@ -39,8 +34,6 @@ from texoflow.providers.base import (
 )
 from texoflow.providers.pricing import is_local
 from texoflow.security.redact import redact
-
-DEFAULT_URL = DEFAULT_URLS["openai_compat"]
 
 
 def _message(message: Message) -> dict[str, Any]:
@@ -67,48 +60,8 @@ def _message(message: Message) -> dict[str, Any]:
     return {"role": message.role, "content": message.content}
 
 
-class OpenAICompatProvider(OwnsClient):
+class OpenAICompatProvider(OpenAIClient):
     """Chat completions with tool calling and JSON-schema structured output."""
-
-    def __init__(
-        self,
-        *,
-        api_key: str | None,
-        base_url: str | None = None,
-        timeout_s: float = 120.0,
-        name: str = "openai",
-        http_client: Any = None,
-    ) -> None:
-        try:
-            import openai  # noqa: PLC0415 - an optional extra, imported only when used
-        except ImportError:
-            raise missing_extra("openai_compat", "openai", "openai") from None
-        self.name = name
-        self.base_url = base_url
-        self._errors: tuple[type[Exception], ...] = (openai.OpenAIError,)
-        refuse_env_headers("OPENAI_CUSTOM_HEADERS", name)
-        address = base_url or DEFAULT_URL  # explicit, so OPENAI_BASE_URL is never used
-        # OPENAI_ORG_ID / OPENAI_PROJECT_ID are read by the SDK; only OpenAI itself gets them.
-        self._is_openai = is_openai(base_url)
-        self._owned = (
-            None
-            if http_client
-            else safe_client(
-                timeout_s,
-                strip_headers=() if self._is_openai else ("openai-organization", "openai-project"),
-            )
-        )
-        self._answer: Any = openai.types.chat.ChatCompletion
-        self._client = openai.AsyncOpenAI(
-            api_key=api_key or NO_KEY,
-            base_url=address,
-            timeout=timeout_s,
-            max_retries=0,
-            http_client=http_client or self._owned,
-        )
-
-    def __repr__(self) -> str:  # never shows the key
-        return f"OpenAICompatProvider(name={self.name!r}, base_url={self.base_url!r})"
 
     def _arguments(self, request: ChatRequest) -> dict[str, Any]:
         """The request as the SDK takes it."""
@@ -157,12 +110,15 @@ class OpenAICompatProvider(OwnsClient):
         except self._errors as exc:
             if getattr(exc, "status_code", None) in {400, 404} and self._no_tools(request):
                 raise ProviderError(
-                    f"OpenAI's {request.model} takes no tools through Chat Completions, the API "
-                    "Texo Flow uses.",
-                    f"For an agent with tools or delegates, use {TOOL_MODELS}.",
+                    f"OpenAI's {request.model} takes no tools through Chat Completions, which is "
+                    "what this provider is set to use.",
+                    'Remove api = "chat_completions" from the provider in texo.toml, or use '
+                    f"{TOOL_MODELS} for an agent with tools or delegates.",
                 ) from None
             raise provider_error(exc, self.name, local=is_local(self.base_url)) from None
-        if not isinstance(response, self._answer):
+        from openai.types.chat import ChatCompletion  # noqa: PLC0415 - an optional extra
+
+        if not isinstance(response, ChatCompletion):
             raise not_an_answer(self.name)
         raw = response.usage
         parts = getattr(raw, "prompt_tokens_details", None)

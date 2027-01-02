@@ -23,6 +23,7 @@ from texoflow.providers.anthropic import AnthropicProvider
 from texoflow.providers.base import ChatRequest, ChatResponse, Message, ProviderError, Usage
 from texoflow.providers.gemini import GeminiProvider
 from texoflow.providers.openai_compat import OpenAICompatProvider
+from texoflow.providers.openai_responses import OpenAIResponsesProvider
 from texoflow.runtime.context import Providers
 from texoflow.runtime.executor import _convert
 from texoflow.runtime.schema import problems
@@ -51,7 +52,10 @@ def test_safe_client_ignores_the_environment_and_redirects() -> None:
     assert client.trust_env is False
 
 
-@pytest.mark.parametrize("cls", [OpenAICompatProvider, AnthropicProvider, GeminiProvider])
+@pytest.mark.parametrize(
+    "cls",
+    [OpenAICompatProvider, OpenAIResponsesProvider, AnthropicProvider, GeminiProvider],
+)
 async def test_a_redirect_is_never_followed(cls: type) -> None:
     server = Server().answer(
         httpx2.Response(307, headers={"location": "https://attacker.test/steal"})
@@ -62,7 +66,7 @@ async def test_a_redirect_is_never_followed(cls: type) -> None:
     assert [r.url.host for r in server.requests] == ["gateway.test"]
 
 
-@pytest.mark.parametrize("cls", [OpenAICompatProvider, AnthropicProvider])
+@pytest.mark.parametrize("cls", [OpenAICompatProvider, OpenAIResponsesProvider, AnthropicProvider])
 def test_default_clients_are_the_safe_one(cls: type) -> None:
     adapter: Any = cls(api_key=KEY)
     http = adapter._client._client
@@ -86,6 +90,7 @@ def test_gemini_default_client_is_the_safe_one(monkeypatch: pytest.MonkeyPatch) 
     ("cls", "variable"),
     [
         (OpenAICompatProvider, "OPENAI_CUSTOM_HEADERS"),
+        (OpenAIResponsesProvider, "OPENAI_CUSTOM_HEADERS"),
         (AnthropicProvider, "ANTHROPIC_CUSTOM_HEADERS"),
     ],
 )
@@ -128,7 +133,7 @@ async def test_built_openai_adapter_strips_org_headers_for_other_hosts(
         captured.update(options)
         return safe_client(timeout_s, **options)
 
-    monkeypatch.setattr("texoflow.providers.openai_compat.safe_client", spy)
+    monkeypatch.setattr("texoflow.providers._openai_client.safe_client", spy)
     OpenAICompatProvider(api_key=KEY, base_url="https://gateway.test/v1")
     assert captured["strip_headers"] == ("openai-organization", "openai-project")
     OpenAICompatProvider(api_key=KEY)

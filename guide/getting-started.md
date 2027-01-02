@@ -157,6 +157,25 @@ Workflows and agents use the names on the left, `fast` and `smart`. To change th
 change one line in `texo.toml`. A recording belongs to the model that gave the answers, so `texo test` fails
 until you [record again](workflows.md#tests).
 
+### OpenAI's two APIs
+
+OpenAI's own models are asked through its Responses API, because its strongest models use tools only there.
+Nothing is stored at OpenAI: every request says `store: false`. While such a model uses tools it also thinks
+between the calls, which gives better answers and costs somewhat more. An answer may have up to 32,000 tokens,
+thinking included; `max_tokens` on a step or an agent sets a lower limit.
+
+To go back to the older API, add a line to the provider:
+
+```toml
+# texo.toml
+[providers.openai]
+kind = "openai_compat"
+api_key = "secret:openai"
+api = "chat_completions"
+```
+
+Every other server is asked through Chat Completions, the API that Ollama, Groq and the rest speak.
+
 ### Other servers
 
 `openai_compat` works with any server that speaks OpenAI's API. Give its address, and allow the key to

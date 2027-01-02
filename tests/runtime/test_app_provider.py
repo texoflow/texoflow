@@ -30,6 +30,7 @@ from texoflow.providers.anthropic import AnthropicProvider
 from texoflow.providers.base import ChatRequest, Message, ProviderError
 from texoflow.providers.gemini import GeminiProvider
 from texoflow.providers.openai_compat import OpenAICompatProvider
+from texoflow.providers.openai_responses import OpenAIResponsesProvider
 
 KEY = "sk-app-provider-0123456789abcdef"
 ANSWERS: dict[str, dict[str, Any]] = {
@@ -44,6 +45,23 @@ ANSWERS: dict[str, dict[str, Any]] = {
         "stop_sequence": None,
         "usage": {"input_tokens": 1, "output_tokens": 1},
     },
+    "/v1/responses": {
+        "id": "r",
+        "object": "response",
+        "created_at": 0,
+        "model": "m",
+        "status": "completed",
+        "output": [
+            {
+                "id": "m1",
+                "type": "message",
+                "role": "assistant",
+                "status": "completed",
+                "content": [{"type": "output_text", "text": "ok", "annotations": []}],
+            }
+        ],
+        "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+    },
     "/v1/models/m:generateContent": {
         "candidates": [
             {"content": {"role": "model", "parts": [{"text": "ok"}]}, "finishReason": "STOP"}
@@ -53,6 +71,7 @@ ANSWERS: dict[str, dict[str, Any]] = {
 }
 ADAPTERS = [
     pytest.param(OpenAICompatProvider, "/v1", id="openai_compat"),
+    pytest.param(OpenAIResponsesProvider, "/v1", id="openai_responses"),
     pytest.param(AnthropicProvider, "", id="anthropic"),
     pytest.param(GeminiProvider, "", id="gemini"),
 ]

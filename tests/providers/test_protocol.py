@@ -10,7 +10,7 @@ import httpx2
 import pytest
 
 from tests.providers.conftest import Server
-from texoflow.errors import RunError
+from texoflow.errors import RunError, SpecError
 from texoflow.project import ModelRef, Project
 from texoflow.providers import FakeProvider, Provider, ProviderError
 from texoflow.providers._sdk import safe_client
@@ -18,11 +18,12 @@ from texoflow.providers.anthropic import AnthropicProvider
 from texoflow.providers.base import ChatRequest, Message
 from texoflow.providers.gemini import GeminiProvider
 from texoflow.providers.openai_compat import OpenAICompatProvider
+from texoflow.providers.openai_responses import OpenAIResponsesProvider
 from texoflow.runtime.context import Providers
 from texoflow.security.secrets import set_secret
 
 ADAPTERS: list[tuple[str, type, str, str]] = [
-    ("openai_compat", OpenAICompatProvider, "openai", "openai"),
+    ("openai_compat", OpenAIResponsesProvider, "openai", "openai"),
     ("anthropic", AnthropicProvider, "anthropic", "anthropic"),
     ("gemini", GeminiProvider, "gemini", "google.genai"),
 ]
@@ -77,6 +78,42 @@ async def test_built_adapter_sends_the_key_and_honours_the_timeout(tmp_path: Pat
     assert server.requests[0].headers["authorization"] == f"Bearer {KEY}"
 
 
+@pytest.mark.parametrize(
+    ("lines", "cls"),
+    [
+        ("", OpenAIResponsesProvider),
+        ('base_url = "https://api.openai.com/v1"', OpenAIResponsesProvider),
+        ('base_url = "https://eu.api.openai.com/v1"', OpenAIResponsesProvider),
+        ('api = "responses"', OpenAIResponsesProvider),
+        ('api = "chat_completions"', OpenAICompatProvider),
+        ('base_url = "https://gateway.test/v1"', OpenAICompatProvider),
+        ('base_url = "https://api.openai.com.gateway.test/v1"', OpenAICompatProvider),
+        ('base_url = "https://notapi.openai.com/v1"', OpenAICompatProvider),
+    ],
+)
+def test_which_of_openais_apis_is_used(tmp_path: Path, lines: str, cls: type) -> None:
+    others = ["eu.api.openai.com", "gateway.test", "api.openai.com.gateway.test"]
+    set_secret("main", "a-made-up-key", hosts=[*others, "notapi.openai.com"])
+    _project(tmp_path, "openai_compat")
+    with (tmp_path / "texo.toml").open("a", encoding="utf-8") as toml:
+        toml.write(lines)
+    assert type(Providers(Project.load(tmp_path)).get(ModelRef("main", "m"))) is cls
+
+
+@pytest.mark.parametrize(
+    "provider",
+    [
+        'kind = "anthropic"\napi_key = "secret:a"',
+        'kind = "openai_compat"\nbase_url = "https://gateway.test/v1"',
+    ],
+)
+def test_only_openai_has_two_apis(tmp_path: Path, provider: str) -> None:
+    text = f'[providers.p]\n{provider}\napi = "responses"\n'
+    (tmp_path / "texo.toml").write_text(text, encoding="utf-8")
+    with pytest.raises(SpecError, match="chooses between OpenAI's two APIs"):
+        Project.load(tmp_path)
+
+
 def test_a_missing_key_says_how_to_store_it(tmp_path: Path) -> None:
     providers = Providers(_project(tmp_path, "anthropic"))
     with pytest.raises(RunError, match="texo secrets set main"):
@@ -95,7 +132,10 @@ def test_given_providers_win_over_texo_toml(tmp_path: Path) -> None:
     assert providers.get(ModelRef("main", "m")) is fake
 
 
-@pytest.mark.parametrize("cls", [OpenAICompatProvider, AnthropicProvider, GeminiProvider])
+@pytest.mark.parametrize(
+    "cls",
+    [OpenAICompatProvider, OpenAIResponsesProvider, AnthropicProvider, GeminiProvider],
+)
 async def test_aclose_closes_only_the_adapters_own_client(cls: type) -> None:
     own: Any = cls(api_key=None)
     client = own._owned

@@ -82,8 +82,8 @@ def missing_extra(kind: str, extra: str, package: str) -> ProviderError:
 
 _NAMED_FIELDS = frozenset(
     {
-        "temperature", "max_tokens", "max_completion_tokens", "reasoning_effort", "tools",
-        "response_format",
+        "temperature", "max_tokens", "max_completion_tokens", "max_output_tokens",
+        "reasoning_effort", "tools", "response_format", "text.format", "text.format.schema",
     }
 )  # fmt: skip
 """Request fields an error may name: a fixed list, so nothing else a server says is repeated."""

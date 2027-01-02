@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from typing import Any
+from urllib.parse import urlsplit
 
 from texoflow.providers._sdk import (
     DEFAULT_URLS,
@@ -112,6 +113,8 @@ class AnthropicProvider(OwnsClient):
         refuse_env_headers("ANTHROPIC_CUSTOM_HEADERS", name)
         self.name = name
         self.base_url = base_url
+        home = urlsplit(DEFAULT_URL).hostname
+        self._is_anthropic = not base_url or urlsplit(base_url).hostname == home
         self._errors: tuple[type[Exception], ...] = (anthropic.AnthropicError,)
         self._owned = None if http_client else safe_client(timeout_s)
         self._client = anthropic.AsyncAnthropic(
@@ -150,6 +153,10 @@ class AnthropicProvider(OwnsClient):
                 {"name": t.name, "description": t.description, "input_schema": t.parameters}
                 for t in request.tools
             ]
+            if self._is_anthropic:  # a gateway may refuse the field
+                # An agent sends its whole conversation again with each tool result. Read from the
+                # cache it costs a tenth; the first time it costs a quarter more.
+                kwargs["cache_control"] = {"type": "ephemeral"}
         return kwargs
 
     async def complete(self, request: ChatRequest) -> ChatResponse:

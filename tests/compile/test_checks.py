@@ -303,10 +303,11 @@ def test_alias_to_unknown_provider(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("target", "extra", "warned"),
     [
-        ("openai:gpt-6.2-sol", {"delegates": ["researcher"]}, True),
-        ("openai:gpt-6.2-sol-2026-11-01", {"tools": ["web_search"]}, True),
-        ("openai:gpt-6.2-sol", {}, False),
-        ("openai:gpt-6-luna", {"tools": ["web_search"]}, False),
+        ("older:gpt-6.2-sol", {"delegates": ["researcher"]}, True),
+        ("older:gpt-6.2-sol-2026-11-01", {"tools": ["web_search"]}, True),
+        ("older:gpt-6.2-sol", {}, False),
+        ("older:gpt-6-luna", {"tools": ["web_search"]}, False),
+        ("openai:gpt-6.2-sol", {"tools": ["web_search"]}, False),
         ("gateway:gpt-6.2-sol", {"tools": ["web_search"]}, False),
     ],
 )
@@ -316,7 +317,9 @@ def test_an_openai_model_that_takes_no_tools_is_pointed_out(
     toml = project_copy / "texo.toml"
     toml.write_text(
         toml.read_text(encoding="utf-8")
-        + '\n[providers.gateway]\nkind = "openai_compat"\nbase_url = "https://gateway.test/v1"\n',
+        + '\n[providers.gateway]\nkind = "openai_compat"\nbase_url = "https://gateway.test/v1"\n'
+        + '\n[providers.older]\nkind = "openai_compat"\napi = "chat_completions"\n'
+        + 'api_key = "secret:openai"\n',
         encoding="utf-8",
     )
     agent = {"name": "A", "description": "d", "task": "t", "model": target, **extra}
@@ -327,6 +330,7 @@ def test_an_openai_model_that_takes_no_tools_is_pointed_out(
     if warned:
         assert found[0].severity == "warning"
         assert "inline agent has tools or delegates" in found[0].message
+        assert 'Remove api = "chat_completions" from [providers.older]' in found[0].fix
         assert "gpt-6-luna" in found[0].fix
 
 

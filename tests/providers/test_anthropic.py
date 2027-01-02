@@ -112,6 +112,24 @@ async def test_tool_use_round_trip(server: Server) -> None:
     assert len(sent) == 3
 
 
+@pytest.mark.parametrize(
+    ("base_url", "tools", "cached"),
+    [
+        (None, True, True),
+        ("https://api.anthropic.com", True, True),
+        (None, False, False),  # asked once: the cache would only cost more
+        ("https://gateway.test", True, False),
+    ],
+)
+async def test_the_conversation_of_an_agent_with_tools_is_cached(
+    server: Server, base_url: str | None, tools: bool, cached: bool
+) -> None:
+    server.answer(message(text("Hi")))
+    given = (ToolSpec("search", "Search the web"),) if tools else ()
+    await provider(server, base_url=base_url).complete(ask(tools=given))
+    assert server.body.get("cache_control") == ({"type": "ephemeral"} if cached else None)
+
+
 async def test_structured_output(server: Server) -> None:
     schema = {"type": "object", "properties": {"a": {"type": "integer"}}, "required": ["a"]}
     server.answer(message(text('{"a": 1}')))

@@ -12,8 +12,9 @@ from texoflow.providers.anthropic import AnthropicProvider
 from texoflow.providers.base import ChatRequest, Message, ProviderError
 from texoflow.providers.gemini import GeminiProvider
 from texoflow.providers.openai_compat import OpenAICompatProvider
+from texoflow.providers.openai_responses import OpenAIResponsesProvider
 
-ADAPTERS = [OpenAICompatProvider, AnthropicProvider, GeminiProvider]
+ADAPTERS = [OpenAICompatProvider, OpenAIResponsesProvider, AnthropicProvider, GeminiProvider]
 PAGE = httpx2.Response(200, text="<html>Welcome</html>", headers={"content-type": "text/html"})
 
 
@@ -38,6 +39,11 @@ async def test_a_web_page(adapter: Any, server: Server) -> None:
         (OpenAICompatProvider, []),
         (OpenAICompatProvider, None),
         (OpenAICompatProvider, {"choices": [{"index": 0, "finish_reason": "stop"}]}),
+        (OpenAIResponsesProvider, []),
+        (OpenAIResponsesProvider, None),
+        (OpenAIResponsesProvider, {"status": "completed"}),
+        (OpenAIResponsesProvider, {"status": "completed", "output": "hi"}),
+        (OpenAIResponsesProvider, {"status": "completed", "output": ["hi", {}]}),
         (AnthropicProvider, {"content": None}),
         (AnthropicProvider, []),
     ],

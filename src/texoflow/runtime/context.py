@@ -252,7 +252,9 @@ class Providers:
         """
         if isinstance(_answering(provider), FakeProvider | Replayer):
             return 0.0
-        unset = LONGEST_OUTPUT_TOKENS if longest else EXPECTED_OUTPUT_TOKENS
+        unset = EXPECTED_OUTPUT_TOKENS
+        if longest:
+            unset = getattr(_answering(provider), "longest_answer", LONGEST_OUTPUT_TOKENS)
         return self._price(ref).cost(_expected_usage(request, answer, unset))
 
     def _price(self, ref: ModelRef) -> Price:
@@ -308,7 +310,13 @@ class Providers:
         if config.kind == "fake":
             return FakeProvider()
         adapter: type[Any]
-        if config.kind == "openai_compat":
+        if config.uses_responses:
+            from texoflow.providers.openai_responses import (  # noqa: PLC0415
+                OpenAIResponsesProvider,
+            )
+
+            adapter = OpenAIResponsesProvider
+        elif config.kind == "openai_compat":
             from texoflow.providers.openai_compat import OpenAICompatProvider  # noqa: PLC0415
 
             adapter = OpenAICompatProvider

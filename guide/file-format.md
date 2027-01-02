@@ -383,6 +383,7 @@ What a case expects:
 | --- | --- | --- | --- |
 | `kind` | `openai_compat`, `anthropic`, `gemini`, `fake` | required | `openai_compat` is OpenAI, and every server that speaks its API. |
 | `base_url` | text |  | The server. Left out, the vendor's own. |
+| `api` | `responses`, `chat_completions` |  | Which of its two APIs OpenAI is asked through. Left out, `responses`. Only for OpenAI itself. |
 | `api_key` | text |  | `secret:<name>`, never the key itself. |
 | `timeout_s` | number, above 0 to 3,600 | `120.0` | Seconds to wait for an answer. |
 

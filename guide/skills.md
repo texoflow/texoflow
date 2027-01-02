@@ -60,13 +60,16 @@ If a text is always needed, put it into the agent's `instructions` instead. That
 ## Use somebody else's
 
 Copy its folder into `.agents/skills/`, and read it before you use it. It tells your agent what to do, so treat it
-like code from a stranger. Then run `texo lint`.
+like code from a stranger. Read the files themselves in a text editor: a web page shows them formatted, without the
+comments in them, and a model reads those too. Then run `texo lint`.
 
 - Scripts in a skill are never run, and `allowed-tools` gives an agent nothing. `texo lint` says what a skill brings
   that is not used. If its instructions depend on that, the skill will not work here.
 - Only files ending in `.md`, `.txt`, `.json`, `.yaml`, `.yml` and `.csv` can be loaded, each with at most 60,000
   characters.
-- Characters that do not show on screen, keys and links are refused.
+- Characters that do not show on screen, keys and links are refused, also in names of files. `texo lint` points out
+  comments and long empty stretches, which are easily missed.
+- A skill can have 100 files and folders.
 - Only skills that the agent names are read, and only from the project: never from your home folder.
 - No workflow can write into `.agents/`, whatever its permissions say. A change in a skill counts as a change of the
   workflow, so a run that waits for approval does not go on with it.

@@ -24,6 +24,10 @@ _EMOJI_STYLE = 0xFE0F
 _JOINER = re.compile("(?<=.)[\u200c\u200d](?=.)")
 _EMPTY_LINES = re.compile(r"\n(?:[^\S\n]*\n){5,}")
 _WIDE_GAP = re.compile(r"[^\S\n]{40,}")
+_GAP_BEFORE_TEXT = re.compile(r"[^\S\n]{40,}(?=[^\s|])")
+"""Not the padding of a table, nor spaces at the end of a line."""
+_COMMENT = re.compile(r"<!--|^ {0,3}\[[^\]\n]*\]: *<?#>?[ \t]*(?:$|[\"'(])", re.MULTILINE)
+"""In Markdown: gone as soon as the text is shown formatted, as GitHub does."""
 
 
 def is_hidden(character: str) -> bool:
@@ -72,4 +76,13 @@ def hidden_in(text: str) -> list[str]:
     return list(dict.fromkeys(re.findall(r"\[(U\+[0-9A-F]{4,6})\]", visible(plain))))
 
 
-__all__ = ["exact", "hidden_in", "is_hidden", "visible"]
+def easily_missed(text: str) -> str | None:
+    """What a person can overlook in a text that holds no hidden characters, in words."""
+    if _COMMENT.search(text):
+        return "a comment, which does not show when the text is formatted"
+    if _EMPTY_LINES.search(text.rstrip()) or _GAP_BEFORE_TEXT.search(text):
+        return "a long empty stretch with more text behind it"
+    return None
+
+
+__all__ = ["easily_missed", "exact", "hidden_in", "is_hidden", "visible"]

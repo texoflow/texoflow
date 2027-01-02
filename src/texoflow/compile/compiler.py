@@ -759,12 +759,21 @@ class _Compiler:
         self.skills_checked.add(name)
         loc = (*scope.loc, node)
         try:
-            left_out = self.project.skill(name).left_out
+            skill = self.project.skill(name)
         except SpecError as error:
             where = _node_path(loc, node)
             self.diagnostics.extend(replace(d, node=where) for d in error.diagnostics)
             return
-        if left_out:
+        for file, what in skill.easily_missed():
+            self.report(
+                "skill_easily_missed",
+                f"{file} in the skill '{name}' has {what}. A model reads it all the same.",
+                "Open the file in a text editor and read all of it.",
+                loc,
+                node,
+                "warning",
+            )
+        if left_out := skill.left_out:
             more = f" and {len(left_out) - 3} more" if left_out[3:] else ""
             self.report(
                 "skill_left_out",

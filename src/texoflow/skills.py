@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from texoflow.errors import Diagnostic, SpecError
-from texoflow.security.hidden import hidden_in
+from texoflow.security.hidden import easily_missed, hidden_in
 from texoflow.security.redact import written_key
 from texoflow.spec.common import SKILL_TOOL, is_skill_name
 from texoflow.spec.yamlio import parse_yaml, read_text, to_plain
@@ -29,6 +29,7 @@ TEXT_ENDINGS = (".md", ".txt", ".json", ".yaml", ".yml", ".csv")
 MAX_CHARS = 60_000
 """In one file: about 15,000 tokens, three times what the format advises for a whole skill."""
 MAX_FILES = 100
+"""With folders, which cost time too."""
 MAX_DESCRIPTION = 1_024
 _SCRIPTS = "scripts"
 _PARTS = re.compile(r"\A---[^\S\n]*\n(.*?)^---[^\S\n]*(?:\n|\Z)", re.DOTALL | re.MULTILINE)
@@ -53,6 +54,11 @@ class Skill:
         if found is None or name != MAIN or not others:
             return found
         return f"{found}\n\nOther files of this skill that {SKILL_TOOL} can load: {others}"
+
+    def easily_missed(self) -> list[tuple[str, str]]:
+        """Each file in which a person can overlook something, and what."""
+        found = ((name, easily_missed(text)) for name, text in self.files.items())
+        return [(name, what) for name, what in found if what]
 
 
 def skill_names(root: Path) -> list[str]:
@@ -109,6 +115,14 @@ def _read_all(folder: Path) -> tuple[dict[str, str], list[str]]:
     left_out = []
     for path in _walk(folder):
         shown = path.relative_to(folder).as_posix()
+        if not shown.isprintable() or hidden_in(shown):  # a model is told the names too
+            raise _error(
+                f"The skill '{folder.name}' has a file whose name holds characters that do not "
+                f"show: {shown!a}.",
+                "Rename or delete it. Hidden text can give a model instructions that nobody sees.",
+                folder,
+                "hidden_characters",
+            )
         if not _in_place(path):
             raise _error(
                 f"{shown} in the skill '{folder.name}' is a link, or lies behind one.",
@@ -118,7 +132,7 @@ def _read_all(folder: Path) -> tuple[dict[str, str], list[str]]:
             )
         if path.is_dir():
             left_out.append(f"{shown}/")
-        elif not path.name.lower().endswith(TEXT_ENDINGS):
+        elif not path.name.lower().endswith(TEXT_ENDINGS) or not path.is_file():
             left_out.append(shown)
         else:
             texts[shown] = _checked(read_text(path), shown, path)
@@ -137,18 +151,16 @@ def _walk(folder: Path) -> Iterator[Path]:
         # A link to a folder is not followed, so it is looked at itself and refused.
         yield from (here / name for name in folders if not _in_place(here / name))
         folders[:] = sorted(name for name in folders if not name.startswith("."))
-        for name in sorted(names):
-            if name.startswith(".") or (here == folder and name == MAIN):
-                continue
-            seen += 1
-            if seen > MAX_FILES:
-                raise _error(
-                    f"The skill '{folder.name}' has more than {MAX_FILES} files.",
-                    "Keep what the instructions need, and move the rest elsewhere.",
-                    here,
-                    "too_large",
-                )
-            yield here / name
+        files = [n for n in sorted(names) if not n.startswith(".") and here / n != folder / MAIN]
+        seen += len(folders) + len(files)
+        if seen > MAX_FILES:
+            raise _error(
+                f"The skill '{folder.name}' has more than {MAX_FILES} files and folders.",
+                "Keep what the instructions need, and move the rest elsewhere.",
+                here,
+                "too_large",
+            )
+        yield from (here / name for name in files)
 
 
 def _in_place(path: Path) -> bool:
@@ -210,8 +222,16 @@ def _split(text: str, path: Path) -> _Header:
             "of its own).",
             path,
         )
-    # The empty line stands for the first ---, so that a problem names the right line.
-    return _Header(to_plain(parse_yaml("\n" + found[1], path)), found.end())
+    try:
+        # The empty line stands for the first ---, so that a problem names the right line.
+        return _Header(to_plain(parse_yaml("\n" + found[1], path)), found.end())
+    except UnicodeError:
+        raise _error(
+            f"The header of {MAIN} of the skill '{path.parent.name}' has an invalid character.",
+            "Remove escaped characters such as \\ud800 that do not form a valid pair.",
+            path,
+            "encoding",
+        ) from None
 
 
 def _description(header: Mapping[str, object], name: str, path: Path) -> str:
@@ -230,7 +250,7 @@ def _description(header: Mapping[str, object], name: str, path: Path) -> str:
             "Say what it is for and when to use it: a model reads this to decide.",
             path,
         )
-    return text
+    return _checked(text, "The description", path)  # only now are its escapes, like \u200b, read
 
 
 def _error(message: str, fix: str, path: Path, code: str = "skill") -> SpecError:

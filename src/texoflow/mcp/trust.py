@@ -15,14 +15,14 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 from typing import Any
 
 from texoflow.errors import ToolUnusable
-from texoflow.mcp.files import ServerFiles
+from texoflow.mcp.files import ServerFiles, repository
 from texoflow.mcp.folders import own_folder
 from texoflow.project import Project, ToolConfig
 from texoflow.spec.yamlio import atomic_write
@@ -177,7 +177,7 @@ def from_environment(project: Project, server: str) -> str | None:
             break
     else:
         return None
-    for folder in _repository(project.root.resolve()):
+    for folder in repository(project.root.resolve()):
         for pattern in _LOADED_BY_EDITORS:
             for path in folder.glob(pattern):
                 if _mentions(path):
@@ -189,13 +189,6 @@ def from_environment(project: Project, server: str) -> str | None:
                         code="mcp_trust",
                     )
     return digest
-
-
-def _repository(root: Path) -> Iterator[Path]:
-    """The project's folder, and those above it that belong to the same repository."""
-    above = [root, *root.parents]
-    top = next((i for i, folder in enumerate(above) if (folder / ".git").exists()), 0)
-    yield from above[: top + 1]
 
 
 def _mentions(path: Path) -> bool:

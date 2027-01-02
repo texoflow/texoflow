@@ -172,7 +172,7 @@ class Connection:
         return stdio_client(
             StdioServerParameters(
                 command=str(start.program),
-                args=list(start.python_cache(folder, launch.python_script(config))),
+                args=list(start.python_cache(folder, launch.python_code(config))),
                 env=launch.add_secrets(environment, config, servers.secrets.get),
                 cwd=folder,
             ),

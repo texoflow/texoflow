@@ -21,6 +21,7 @@ from texoflow.mcp.command import (
     check_env_name,
     holds_credentials,
     is_code,
+    is_on_network,
     is_plain_place,
     needs_secret,
     program_name,
@@ -112,6 +113,10 @@ class McpConfig(SpecModel):
                 )
             if not text.isprintable():
                 raise ValueError(f"env gives {name} characters that do not show; remove them")
+            if is_on_network(text):
+                raise ValueError(
+                    f"env gives {name} a place on another computer; copy what is there to this one"
+                )
             if PROJECT in text and not PLACE.fullmatch(text):
                 raise ValueError(
                     f"env gives {name} {PROJECT} in the middle; start the path with it"

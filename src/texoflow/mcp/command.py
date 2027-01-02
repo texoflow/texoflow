@@ -68,6 +68,7 @@ _PYPI_FIRST = re.compile(rf"{_PYPI_NAME}(?:==|@)\d[\w.!+]*", re.ASCII)
 _IMAGE_EXACT = re.compile(r"[\w./:-]+@sha256:[0-9a-f]{64}", re.ASCII)
 _DATE = re.compile(r"\d{4}-\d\d-\d\d(?:T[\d:.]+Z?)?", re.ASCII)
 _CREDENTIALS = re.compile(r"://[^/\s@]*:[^/\s@]*@|https?://[^/\s@]+@", re.IGNORECASE)
+_NETWORK = re.compile(r"[\\/]{2}")
 _UP = re.compile(r"(?:^|[\\/=:])\.\.(?:$|[\\/:])")
 
 
@@ -124,6 +125,20 @@ def holds_credentials(text: str) -> bool:
     return _CREDENTIALS.search(text) is not None
 
 
+def option_value(part: str) -> str:
+    """``x`` for ``--root=x``, and any other part as it is."""
+    return part.partition("=")[2] if part.startswith("-") else part
+
+
+def is_on_network(part: str) -> bool:
+    """Whether a part names a place on another computer, such as ``//host/share``.
+
+    Windows signs in there by itself as soon as it looks whether the place exists, which is before
+    anybody was asked.
+    """
+    return _NETWORK.match(option_value(part)) is not None
+
+
 def check_command(command: Sequence[str]) -> None:
     """Raise ``ValueError``, saying what to write instead, unless the command may be used."""
     if not command or not command[0]:
@@ -176,6 +191,10 @@ def _check_part(part: str) -> None:
         raise ValueError(
             f"{PROJECT} may only stand at the start of a part of command, or after an option's "
             f"'=', like {PROJECT}/notes or --root={PROJECT}/notes"
+        )
+    if is_on_network(part):
+        raise ValueError(
+            f"command has '{part}', a place on another computer; copy what is there to this one"
         )
     if _UP.search(part):
         raise ValueError(f"command has a part with '..'; write the path without it, from {PROJECT}")
@@ -420,10 +439,12 @@ __all__ = [
     "check_env_name",
     "holds_credentials",
     "is_code",
+    "is_on_network",
     "is_plain_place",
     "is_python",
     "module_of",
     "needs_secret",
+    "option_value",
     "program_name",
     "script_of",
 ]

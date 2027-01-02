@@ -170,8 +170,9 @@ async def _told_apart(response: httpx2.Response, call: Any) -> httpx2.Response:
         body = b""
     await response.aclose()
     answer = _json(body)
-    if status < 400 or not (isinstance(answer, dict) and isinstance(answer.get("error"), dict)):
-        refused = 400 <= status < 500 and status not in _MAYBE_DONE_STATUS
+    refused = 400 <= status < 500 and status not in _MAYBE_DONE_STATUS
+    # A reason in the body is believed only then: gateways write their own in the same form.
+    if not (refused and isinstance(answer, dict) and isinstance(answer.get("error"), dict)):
         answer = {
             "jsonrpc": "2.0",
             "error": {

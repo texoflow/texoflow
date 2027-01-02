@@ -17,7 +17,14 @@ from typing import NamedTuple, TextIO
 from urllib.parse import unquote
 
 from texoflow.errors import SpecError, ToolUnusable
-from texoflow.mcp.command import PLACE, PYTHON, is_python, program_name, script_of
+from texoflow.mcp.command import (
+    PLACE,
+    PYTHON,
+    is_python,
+    option_value,
+    program_name,
+    script_of,
+)
 from texoflow.mcp.config import McpConfig
 from texoflow.mcp.files import place_in
 from texoflow.mcp.trust import check, pin
@@ -68,10 +75,10 @@ class Start:
         return found
 
     def python_cache(self, folder: Path, at: int | None) -> tuple[str, ...]:
-        """The arguments, with Python's caches moved to ``folder``.
+        """The arguments, with Python's caches moved to ``folder``. See ``python_code`` for ``at``.
 
         A ``__pycache__`` beside a script can hold other code than the script's own text, which is
-        all that a person saw.
+        all that a person saw. The environment says the same, but ``-I`` and ``-E`` ignore that.
         """
         if at is None:
             return self.args
@@ -129,11 +136,12 @@ def state(project: Project, server: str) -> State:
     return State(TRUSTED)
 
 
-def python_script(config: McpConfig) -> int | None:
-    """Where a Python server's script stands in its command, if that is how it starts."""
+def python_code(config: McpConfig) -> int | None:
+    """Where the script, or the ``-m`` of a module, stands in the command of a Python server."""
     command = config.command or []
-    at = script_of(command) if command else None
-    return at if at and is_python(command[0]) else None
+    if not command or not is_python(command[0]):
+        return None
+    return script_of(command) or command.index("-m")
 
 
 def _filled(project: Project, server: str, part: str) -> str:
@@ -151,7 +159,7 @@ def _check_outside(project: Project, server: str, part: str) -> None:
     It can also stand in the middle of a part, as in ``file:///C:/...`` or ``path=C:/...``.
     """
     root = project.root.resolve()
-    path = Path(part.partition("=")[2] if part.startswith("-") else part)
+    path = Path(option_value(part))
     inside = path.is_absolute() and path.resolve().is_relative_to(root)
     text = os.path.normcase(unquote(part)).replace("\\", "/")
     for folder in {root, project.root.absolute()}:
@@ -278,6 +286,6 @@ __all__ = [
     "add_secrets",
     "is_model_key",
     "prepare",
-    "python_script",
+    "python_code",
     "state",
 ]

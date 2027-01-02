@@ -45,6 +45,8 @@ CHANGES = {
     "a module beside it": lambda n: beside(n, "json.py"),
     "a compiled module beside it": lambda n: beside(n, "anyio.pyd"),
     "a file further down": lambda n: beside(n, "lib/part.js"),
+    "installed packages": lambda n: beside(n, "lib/node_modules/ws/index.js"),
+    "a script among Python's caches": lambda n: beside(n, "__pycache__/helper.py"),
 }  # fmt: skip
 
 
@@ -59,7 +61,8 @@ def test_what_does_not_matter(notes):
     before = digest(notes)
     beside(notes, "calls.log", "the server writes here")
     beside(notes, "__pycache__/server.cpython-312.pyc")  # Python is told not to use it
-    beside(notes, "node_modules/big.js")
+    beside(notes, ".venv/big.py")  # Python does not look there by itself
+    (notes.root / "node_modules").mkdir()  # a Python script has no use for it
     (notes.root / "tools.py").write_text("x = 1", encoding="utf-8")
     text = notes.script.read_bytes().replace(b"\r\n", b"\n")
     notes.script.write_bytes(text.replace(b"\n", b"\r\n"))  # git on Windows
@@ -151,6 +154,57 @@ def test_a_module_that_lies_in_the_project(notes, monkeypatch):
     assert not any("module" in name for name in left)
 
 
+def test_a_package_in_the_projects_own_folder(notes, monkeypatch):
+    """What lies beside it is the project itself, so that is said and not compared."""
+    (notes.root / "made_up_2").mkdir()
+    (notes.root / "made_up_2" / "__init__.py").write_text("", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(notes.root))
+    found, left = compared(notes, '["{python}", "-m", "made_up_2"]')
+    assert "{project}/made_up_2/__init__.py" in found
+    assert "except {project}/made_up_2" in left["{project}"]
+
+
+NODE = '["node", "{project}/servers/web/dist/index.js"]'
+
+
+def put(path, text="{}"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def test_what_nodejs_finds_above_a_script(notes):
+    """It looks for packages in every folder above, and for settings in the nearest."""
+    web = notes.root / "servers" / "web"
+    put(web / "dist" / "index.js")
+    put(notes.root.parent / "node_modules" / "x" / "index.js")  # of no repository
+    before, _ = compared(notes, NODE)
+    assert set(before) == {"{project}/servers/web/dist/index.js"}
+
+    put(notes.root / "node_modules" / "x" / "index.js")
+    put(notes.root / "package.json")
+    found, left = compared(notes, NODE)
+    assert set(found) - set(before) == {"{project}/node_modules", "{project}/package.json"}
+    assert left["{project}/node_modules"] == "installed packages"
+
+    put(web / "package.json")
+    put(web / "tsconfig.json")
+    (notes.root.parent / ".git").mkdir()
+    found, _ = compared(notes, NODE)
+    assert set(found) - set(before) == {
+        "{project}/../node_modules",
+        "{project}/node_modules",
+        "{project}/servers/web/package.json",
+        "{project}/servers/web/tsconfig.json",
+    }
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="this system has no named pipes")
+def test_a_pipe_is_not_waited_for(notes):
+    os.mkfifo(notes.script.parent / "pipe")
+    with pytest.raises(ToolUnusable, match="no ordinary file"):
+        digest(notes)
+
+
 def test_what_is_not_compared_is_said(notes):
     beside(notes, "node_modules/x/index.js")
     beside(notes, "venv/__init__.py")  # a folder that Python can import is no set of packages
@@ -161,7 +215,7 @@ def test_what_is_not_compared_is_said(notes):
     assert found["{project}/texts"] == "folder"
     assert left == {
         "{project}/servers/node_modules": "installed packages",
-        "{project}/texts": "a folder without code: what changes there is not noticed",
+        "{project}/texts": "only code in it is checked: other changes are not noticed",
         "{project}/servers/calls.log": "named in data: what changes there is not noticed",
     }
     _, left = compared(notes, '["{python}", "-m", "json5_server"]')

@@ -118,7 +118,7 @@ def test_python_is_ours_and_keeps_no_cache_beside_the_script(places, tmp_path):
     config = made.config.mcp["s"]
     start = launch.prepare(made, "s")
     assert start.program == Path(sys.executable)
-    args = start.python_cache(tmp_path, launch.python_script(config))
+    args = start.python_cache(tmp_path, launch.python_code(config))
     assert args == (
         "-u",
         "-X",
@@ -126,8 +126,13 @@ def test_python_is_ours_and_keeps_no_cache_beside_the_script(places, tmp_path):
         str(root / "servers" / "a.py"),
         "x",
     )
-    module = project(root, '["{python}", "-m", "my_server"]')
-    assert launch.python_script(module.config.mcp["s"]) is None
+    made = project(root, '["{python}", "-I", "-m", "my_server"]')  # -I ignores the environment
+    args = launch.prepare(made, "s").python_cache(
+        tmp_path, launch.python_code(made.config.mcp["s"])
+    )
+    assert args == ("-I", "-X", f"pycache_prefix={tmp_path / 'cache'}", "-m", "my_server")
+    other = project(root, '["server", "-m", "my_server"]')
+    assert launch.python_code(other.config.mcp["s"]) is None
 
 
 def test_secrets_are_added_last(places):

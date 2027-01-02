@@ -25,6 +25,7 @@ RPC_ERROR = b'{"jsonrpc": "2.0", "id": null, "error": {"code": -32602, "message"
 STOPPED_STREAM = b'event: message\ndata: {"jsonrpc": "2.0", "method": "notifications/x"}\n\n'
 ANSWERS = {
     "504": (504, "text/html", b"<h1>Gateway Timeout</h1>"),
+    "504 with a reason": (504, "application/json", RPC_ERROR),
     "500": (500, "application/json", b'{"detail": "oops"}'),
     "408": (408, "text/plain", b""),
     "202": (202, "text/plain", b""),
@@ -181,6 +182,7 @@ def test_a_header_of_its_own(tmp_path, service):
     ("mode", "words", "sent"),
     [
         ("504", "its server answered with HTTP 504. It may have taken effect", 1),
+        ("504 with a reason", "answered with HTTP 504. It may have taken effect", 1),
         ("500", "its server answered with HTTP 500. It may have taken effect", 1),
         ("408", "its server answered with HTTP 408. It may have taken effect", 1),
         ("202", "its server answered with HTTP 202. It may have taken effect", 1),

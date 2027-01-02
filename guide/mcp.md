@@ -62,7 +62,8 @@ the server and shows every tool as models will read it. After your second yes th
 Two things are saved. The definitions of the tools go into `mcp.lock`; commit it together with `texo.toml`. Your
 yes stays on this computer, outside the project. **Every change asks again**: another command, a changed label, a
 changed file of the server, or a definition that is not the one you read. That also holds for changes that come
-with `git pull`.
+with `git pull`. The one exception is what is [not checked](#files-that-change), and `texo mcp trust` lists that for
+each server.
 
 `texo mcp list` shows all servers of a project, and `texo mcp untrust shop` takes your yes back. The Studio shows
 the same, but it cannot trust a server. Only a person at a terminal can.
@@ -113,6 +114,7 @@ want with `texo mcp trust files --add read_text_file`.
 - A shell, code on the command line and other package runners are refused, because nobody could tell what they
   will start.
 - Give a server a folder of its own, not the whole project.
+- Programs and folders on other computers, such as `\\server\share`, are refused. Copy them to yours.
 
 ## A service at an address
 
@@ -157,8 +159,10 @@ command = ["{python}", "{project}/servers/notes/server.py", "{project}/src"]
 data = ["{project}/servers/notes/notes.db", "{project}/src"]
 ```
 
-`texo mcp trust` lists everything that is not checked: what stands in `data`, installed packages, and folders
-without code.
+`texo mcp trust` lists everything that is not checked: what stands in `data`, installed packages, and in a folder
+that you give a server, all files that are not code. If a folder `node_modules` appears where Node.js would look for it,
+you are asked again, but not when the packages in it change. So never commit that folder, and be careful with a project
+that does.
 
 ## On a server or in CI
 

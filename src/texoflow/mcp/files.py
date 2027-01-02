@@ -1,8 +1,9 @@
 """The files of a project that an MCP server is made of or given, and what they hold.
 
 A person trusts a server as it is. Whatever can be its code is compared, so that a change asks
-again: the folder of every script it is started with, a module that lies in the project, and the
-code inside a folder it is given. What cannot be compared is listed, to be shown to the person.
+again: the folder of every script it is started with, a module that lies in the project, the code
+inside a folder it is given, and what Node.js finds in the folders above a script. What cannot be
+compared is listed, to be shown to the person.
 """
 
 from __future__ import annotations
@@ -16,15 +17,25 @@ from pathlib import Path
 from texoflow.errors import ToolUnusable
 from texoflow.mcp.command import PROJECT, PYTHON, is_code, module_of, script_of
 from texoflow.project import CONFIG_NAME, Project
+from texoflow.security.hidden import hidden_in
 
 MAX_FILES = 500
 MAX_BYTES = 50_000_000
 """For all files of one server together: they are read before every start."""
-_PACKAGES = frozenset({"node_modules", ".venv", "venv"})
+_NODE_PACKAGES = "node_modules"
+_PACKAGES = frozenset({_NODE_PACKAGES, ".venv", "venv"})
 """Installed packages can be a million files."""
-_NEVER_USED = frozenset({"__pycache__", ".git"})
-"""Python's caches are kept elsewhere (``launch.Start.python_cache``)."""
-_FOLDER, _DATA, _MISSING = "folder", "data", "missing"
+_NODE_SETTINGS = ("package.json", "tsconfig.json")
+"""Node.js, tsx and ts-node read the nearest one. It can give a module's name to another file."""
+_PYTHON_ENDINGS = (".py", ".pyw", ".pyz")
+_FOLDER, _DATA, _MISSING, _INSTALLED = "folder", "data", "missing", "installed packages"
+
+
+def repository(root: Path) -> Iterator[Path]:
+    """The project's folder, and those above it that belong to the same repository."""
+    above = [root, *root.parents]
+    top = next((i for i, folder in enumerate(above) if (folder / ".git").exists()), 0)
+    yield from above[: top + 1]
 
 
 def place_in(project: Project, server: str, place: str) -> Path:
@@ -67,7 +78,7 @@ class ServerFiles:
         self.project = project
         self.server = server
         self.compared: dict[str, str] = {}
-        """For each place the hash of its text, or what it is: a folder, data, or missing."""
+        """For each place the hash of its text, or what it is: a folder, data, packages, missing."""
         self.not_compared: dict[str, str] = {}
         """What is used and not compared, with the reason."""
         self._root = project.root.resolve()
@@ -122,6 +133,29 @@ class ServerFiles:
         if path.parent == self._root:
             raise self._in_the_root(place)
         self._compare(path.parent, only_code=False)
+        if not path.name.lower().endswith(_PYTHON_ENDINGS):
+            self._above(path.parent)
+
+    def _above(self, folder: Path) -> None:
+        """What Node.js also uses for a script: packages in any folder above, and settings."""
+        tops = list(repository(self._root))
+        above = [f for f in (folder, *folder.parents) if f.is_relative_to(tops[-1])]
+        for place in above[1:]:  # the script's own folder was compared
+            if (place / _NODE_PACKAGES).is_dir():
+                self._packages(place / _NODE_PACKAGES)
+        for name in _NODE_SETTINGS:
+            nearest = next((f / name for f in above if (f / name).is_file()), None)
+            if nearest is not None and nearest.parent != folder:
+                if nearest.resolve() != nearest:
+                    raise self._link(nearest)
+                self.compared[self._name(nearest)] = self._hash(nearest)
+
+    def _packages(self, folder: Path) -> None:
+        """Installed packages are not read, but a folder that was not there before asks again."""
+        name = self._name(folder)
+        self.not_compared[name] = _INSTALLED
+        if folder.name == _NODE_PACKAGES:  # the others are not searched by themselves
+            self.compared[name] = _INSTALLED
 
     def _in_the_root(self, what: str) -> ToolUnusable:
         return _refusal(
@@ -133,11 +167,9 @@ class ServerFiles:
 
     def _folder(self, place: str, folder: Path) -> None:
         """A folder that is given to the program: the code in it may be what the program runs."""
-        before = len(self.compared)
         self._compare(folder, only_code=True)
-        if len(self.compared) == before:
-            self.not_compared[place] = "a folder without code: what changes there is not noticed"
         self.compared[place] = _FOLDER
+        self.not_compared[place] = "only code in it is checked: other changes are not noticed"
 
     def _module(self, name: str, *, ours: bool) -> None:
         """What ``python -m`` starts: an installed package, or one that lies in the project."""
@@ -154,6 +186,9 @@ class ServerFiles:
             if place.is_file():
                 raise self._in_the_root(f"the module '{name}'")
             searched = place
+            self.not_compared[PROJECT] = (
+                f"except {self._name(place)}: it can load modules beside it"
+            )
         self._compare(searched, only_code=False)
 
     def _compare(self, folder: Path, *, only_code: bool) -> None:
@@ -163,8 +198,8 @@ class ServerFiles:
                 self.compared[self._name(file)] = self._hash(file)
 
     def _name(self, path: Path) -> str:
-        name = f"{PROJECT}/{path.relative_to(self._root).as_posix()}"
-        if not name.isprintable():
+        name = f"{PROJECT}/{Path(os.path.relpath(path, self._root)).as_posix()}"
+        if not name.isprintable() or hidden_in(name):
             raise _refusal(
                 f"The MCP server '{self.server}' uses a file whose name has characters that do "
                 f"not show: {name!r}.",
@@ -174,24 +209,22 @@ class ServerFiles:
 
     def _inside(self, folder: Path, *, only_code: bool) -> Iterator[Path]:
         """The files of a folder, however deep."""
-        for here, folders, names in os.walk(folder):
+        for here, folders, files in os.walk(folder):
             kept = []
             for name in sorted(folders):
                 inner = Path(here, name)
                 if name in _PACKAGES and not any(inner.glob("__init__.*")):  # not importable itself
-                    self.not_compared[self._name(inner)] = "installed packages"
-                elif name not in _NEVER_USED:
+                    self._packages(inner)
+                elif name != ".git":  # git itself never puts anything there
                     kept.append(name)
             folders[:] = kept
+            # Python uses no cache beside a script (``launch.Start.python_cache``).
+            caches = Path(here).name == "__pycache__"
+            names = [name for name in files if not (caches and name.endswith(".pyc"))]
             for name in [*kept, *sorted(names)]:
                 path = Path(here, name)
                 if path.resolve() != path:
-                    raise _refusal(
-                        f"The MCP server '{self.server}' uses a folder with a link in it: "
-                        f"{self._name(path)}.",
-                        "Copy what it leads to into the folder; changes behind a link are not "
-                        "seen." + self._or_data(only_code),
-                    )
+                    raise self._link(path, self._or_data(only_code))
             for name in sorted(names):
                 if only_code and not is_code(name):
                     continue
@@ -205,6 +238,12 @@ class ServerFiles:
                     )
                 yield Path(here, name)
 
+    def _link(self, path: Path, more: str = "") -> ToolUnusable:
+        return _refusal(
+            f"The MCP server '{self.server}' uses a folder with a link in it: {self._name(path)}.",
+            f"Copy what it leads to into the folder; changes behind a link are not seen.{more}",
+        )
+
     def _or_data(self, only_code: bool) -> str:
         return (
             f" If the server only reads or writes the folder, and runs nothing from it, name it "
@@ -215,6 +254,12 @@ class ServerFiles:
 
     def _hash(self, path: Path) -> str:
         """The same for both kinds of line ends: git writes files differently on Windows."""
+        if not path.is_file():
+            raise _refusal(
+                f"The MCP server '{self.server}' uses {self._name(path)}, which is no ordinary "
+                "file.",
+                "Remove it, or move it out of the server's folder.",
+            )
         try:
             self._bytes += path.stat().st_size
             if self._bytes > MAX_BYTES:
@@ -255,4 +300,4 @@ def _refusal(message: str, fix: str) -> ToolUnusable:
     return ToolUnusable(message, fix, code="mcp_command")
 
 
-__all__ = ["ServerFiles", "place_in", "places_with_workflows"]
+__all__ = ["ServerFiles", "place_in", "places_with_workflows", "repository"]

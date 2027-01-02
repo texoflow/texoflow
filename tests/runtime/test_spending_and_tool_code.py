@@ -153,6 +153,21 @@ def _write_flow(root: Path, text: str, name: str = "other") -> Path:
     return path
 
 
+def test_a_call_without_an_answer_is_charged_for_the_time_it_took(
+    make_flow: FlowFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A model that thinks can have written all along; but not more than what was set aside."""
+
+    def cost(tokens_per_second: int, longest: int) -> float:
+        monkeypatch.setattr(context, "TOKENS_PER_SECOND", tokens_per_second)
+        monkeypatch.setattr(context, "LONGEST_OUTPUT_TOKENS", longest)
+        return make_flow(ONE + "limits: {timeout_s: 0.3}\n", provider=Paid(hangs)).run().cost_usd
+
+    usual = cost(1, 16_000)
+    assert 0 < usual < cost(20_000, 1_000_000) < cost(80_000, 1_000_000)
+    assert cost(80_000, context.EXPECTED_OUTPUT_TOKENS) == pytest.approx(usual)
+
+
 def test_a_cancelled_run_saves_what_its_calls_cost(make_flow: FlowFactory) -> None:
     flow = make_flow(ONE, provider=Paid(hangs))
 

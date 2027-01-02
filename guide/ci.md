@@ -29,7 +29,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - run: uvx --from "texoflow==0.3.0" texo run digest --json > digest.json
+      - run: >-
+          uvx --exclude-newer 2027-01-31 --from "texoflow[openai]==0.3.0"
+          texo run digest --json > digest.json
         env:
           TEXO_ALLOW_ENV_SECRETS: "1"
           TEXO_SECRET_OPENAI: ${{ secrets.OPENAI_API_KEY }}
@@ -37,7 +39,9 @@ jobs:
 
 The job fails when the run fails: `texo run` ends with exit code 0 only if the run is completed.
 
-- **Name the version** of Texo Flow. Without it, the job takes whatever is newest that morning.
+- **Name the version** of Texo Flow, and a day with `--exclude-newer`. Without them, the job takes whatever is newest
+  that morning, also of the packages that Texo Flow needs, and gives it your key. Use a day that has passed, but
+  not one before that version came out.
 - **Give the key to one step**, not to the whole job. `TEXO_SECRET_OPENAI` is the secret that the project calls
   `openai`, and it is read only with `TEXO_ALLOW_ENV_SECRETS=1`.
 - **Keep the key in an environment** (here `digest`) that only your main branch may use. Otherwise everybody who can push

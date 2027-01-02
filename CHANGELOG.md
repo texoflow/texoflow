@@ -17,7 +17,6 @@ will say so here.
 - The Studio lists the tools of a project in its library, with where each one comes from and what it may do. A tool can be
   added as a step from there. Workflows that need a server you have not trusted show a warning.
 - OpenAI's strongest models, such as `gpt-6.3-astra` and `gpt-6.2-sol`, can use tools.
-
 - New pages in the guide: [runs in CI](guide/ci.md) and [coming from Prompt flow](guide/from-prompt-flow.md).
 
 ### Changed
@@ -28,6 +27,8 @@ will say so here.
 - An answer of an OpenAI model that thinks ends at 32,000 tokens unless the step sets `max_tokens`. The same number
   is set aside before the call, so a cost limit holds.
 - Agents with tools on Anthropic's own service read the conversation from its cache, which makes long ones cheaper.
+- A model call that never answered, for example because of a time limit, counts against your limits by the time it took.
+  Before, it always counted as a short answer, although a model that thinks can have written a long one.
 
 ## [0.2.1] - 2027-01-02
 

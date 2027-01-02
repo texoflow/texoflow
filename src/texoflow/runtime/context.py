@@ -16,6 +16,7 @@ import json
 import math
 import sys
 import threading
+import time
 from collections.abc import (
     AsyncIterator,
     Awaitable,
@@ -81,10 +82,17 @@ if TYPE_CHECKING:
     from texoflow.mcp.client import Servers
 
 MAX_TOOL_ERROR_CHARS = 300
+BYTES_PER_TOKEN = 4
+"""Of ordinary text, which also suits non-Latin scripts."""
+DENSE_BYTES_PER_TOKEN = 3
+"""Of digits and dense JSON: what is set aside may be too much, but not too little."""
 MAX_TOOL_THREADS = 32
 """Plain tool functions one run may have working at the same time (a map's highest concurrency)."""
 EXPECTED_OUTPUT_TOKENS = 1_000
 """How long an answer is taken to have been when nobody says, and the request sets no max_tokens."""
+TOKENS_PER_SECOND = 200
+"""More than most models write. A call that never answered counts by the time it took, since a
+model can have thought all along."""
 LONGEST_OUTPUT_TOKENS = 16_000
 """How long an answer may turn out to be. Calls that run at the same time set aside this much, so
 that long answers cannot pass a limit together. It only makes calls wait; it is never charged."""
@@ -244,18 +252,21 @@ class Providers:
         answer: ChatResponse | None = None,
         *,
         longest: bool = False,
+        seconds: float = 0.0,
     ) -> float:
         """What a call may cost: at most (``longest``) before it is made, or when its answer does
-        not say.
+        not say, or when there is none after so many ``seconds``.
 
         Zero for the providers that cost nothing: fakes, replays and servers on this computer.
         """
         if isinstance(_answering(provider), FakeProvider | Replayer):
             return 0.0
-        unset = EXPECTED_OUTPUT_TOKENS
-        if longest:
-            unset = getattr(_answering(provider), "longest_answer", LONGEST_OUTPUT_TOKENS)
-        return self._price(ref).cost(_expected_usage(request, answer, unset))
+        unset = getattr(_answering(provider), "longest_answer", LONGEST_OUTPUT_TOKENS)
+        if not longest:
+            written = max(EXPECTED_OUTPUT_TOKENS, int(seconds * TOKENS_PER_SECOND))
+            unset = min(unset, written)
+        each = DENSE_BYTES_PER_TOKEN if longest else BYTES_PER_TOKEN
+        return self._price(ref).cost(_expected_usage(request, answer, unset, each))
 
     def _price(self, ref: ModelRef) -> Price:
         config = self.project.config.providers.get(ref.provider)
@@ -367,12 +378,14 @@ def _is_count(tokens: Any) -> bool:
     return isinstance(tokens, int) and 0 <= tokens <= 1_000_000_000
 
 
-def _tokens(text: str) -> int:
-    """About how many tokens a text is: 4 bytes each, which also suits non-Latin scripts."""
-    return len(text.encode("utf-8", "replace")) // 4
+def _tokens(text: str, each: int) -> int:
+    """About how many tokens a text is, at so many bytes ``each``."""
+    return len(text.encode("utf-8", "replace")) // each
 
 
-def _expected_usage(request: ChatRequest, answer: ChatResponse | None, unset: int) -> Usage:
+def _expected_usage(
+    request: ChatRequest, answer: ChatResponse | None, unset: int, each: int
+) -> Usage:
     """The tokens a call should take, for when the provider has not said (or never will).
 
     All of the input counts as written to the provider's cache, which is the dearest it can be.
@@ -384,8 +397,8 @@ def _expected_usage(request: ChatRequest, answer: ChatResponse | None, unset: in
     output = request.max_tokens or unset
     if answer is not None:
         calls = [call.name + json.dumps(call.arguments) for call in answer.tool_calls]
-        output = max(output, sum(_tokens(text) for text in (answer.text, *calls)))
-    tokens = sum(_tokens(text) for text in sent)
+        output = max(output, sum(_tokens(text, each) for text in (answer.text, *calls)))
+    tokens = sum(_tokens(text, each) for text in sent)
     return Usage(tokens, output, cache_write_tokens=tokens)
 
 
@@ -934,11 +947,11 @@ class RunContext:
         providers = self.runtime.providers
         provider = providers.get(ref)
         request = replace(request, model=ref.model)
-        estimate = providers.estimate(ref, request, provider)
         reserved = providers.estimate(ref, request, provider, longest=True)
         while not budget.reserve(reserved, node):
             await self._call_ended.wait()
-        cost = estimate
+        cost: float | None = None
+        started = time.monotonic()
         handled = sys.exc_info()[1]
         try:
             response = await provider.complete(request)
@@ -951,6 +964,9 @@ class RunContext:
                 cost = 0.0
             raise
         finally:  # also when this call is cancelled (a timeout, or the run being stopped)
+            if cost is None:
+                seconds = time.monotonic() - started
+                cost = providers.estimate(ref, request, provider, seconds=seconds)
             budget.settle(reserved, cost)
             self._call_ended.set()  # wakes the calls that wait for room
             self._call_ended = asyncio.Event()

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from texoflow.cli import mcp
@@ -42,6 +44,7 @@ def test_look_then_trust(notes, terminal, capsys):
     assert "nobody checked): readOnlyHint: True" in shown
     assert "reads_private = true, outbound = false" in shown
     assert "Offered, but not used by this project: other" in shown
+    assert "set them under [tools.*] in texo.toml" in shown.replace("\n", " ")
     assert notes.project().definition("read_note").required == ["name"]
     assert "other" not in (notes.root / LOCK_NAME).read_text(encoding="utf-8")
     assert state(notes) == launch.TRUSTED
@@ -145,6 +148,29 @@ def test_a_model_key_is_refused_before_anything(notes, terminal):
     )
     with pytest.raises(TexoError, match="a model provider's key"):
         mcp.decide("notes", [])
+
+
+@pytest.mark.parametrize(
+    ("command", "caution"),
+    [
+        ('["npx", "server@1.2.3"]', "Add --before with a date"),
+        ('["uvx", "server==1.2.3"]', "Add --exclude-newer with a date"),
+        ('["npx", "--before", "2027-01-02", "server@1.2.3"]', ""),
+        ('["{python}", "-m", "my_server", "{project}"]', "It gets the whole project"),
+    ],
+)
+def test_cautions(notes, command, caution):
+    from texoflow.mcp.config import McpConfig
+
+    config = McpConfig(command=json.loads(command))
+    found = " ".join(mcp._cautions(config))
+    assert caution in found if caution else found == ""
+
+
+def test_a_project_without_servers(notes, terminal, capsys):
+    (notes.root / "texo.toml").write_text("", encoding="utf-8")
+    mcp.servers()
+    assert "under [mcp.<name>]." in capsys.readouterr().out
 
 
 def test_list_check_and_untrust(notes, terminal, capsys, monkeypatch):

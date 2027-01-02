@@ -67,7 +67,8 @@ def servers() -> int:
     """List the servers of the project and whether they are trusted. Starts none."""
     project = _project()
     if not project.config.mcp:
-        out.say(f"This project uses no MCP servers. They go into {CONFIG_NAME} under [mcp.<name>].")
+        where = escape("[mcp.<name>]")
+        out.say(f"This project uses no MCP servers. They go into {CONFIG_NAME} under {where}.")
         return EXIT_OK
     rows = []
     for name, config in project.config.mcp.items():
@@ -200,10 +201,11 @@ def _show_server(project: Project, name: str, config: McpConfig, start: Start | 
 def _cautions(config: McpConfig) -> list[str]:
     command = config.command or []
     found = []
-    if program_name(command[0]) in {"npx", "uvx"}:
+    date = {"npx": "--before", "uvx": "--exclude-newer"}.get(program_name(command[0]))
+    if date is not None and not any(part.startswith(date) for part in command):
         found.append(
-            "The version of the package is fixed. The packages it depends on are not, unless the "
-            "command holds a date (npx --before, uvx --exclude-newer)."
+            "The version of the package is fixed, but not those of the packages it depends on. "
+            f"Add {date} with a date to fix them too."
         )
     if compared := [place for _, place in config.places() if place == PROJECT]:
         found.append(
@@ -288,7 +290,8 @@ def _show_tools(
     out.say()
     out.say(
         "reads_private and outbound say what a tool can do, and decide whether a workflow is safe. "
-        f"They start at true. If you know better, set them under [tools.*] in {CONFIG_NAME}."
+        f"They start at true. If you know better, set them under {escape('[tools.*]')} in "
+        f"{CONFIG_NAME}."
     )
 
 

@@ -32,7 +32,8 @@ def test_an_agent_gets_a_skill(open_studio: Open, studio_root: Path, scheme: str
     form.get_by_text("More settings").click()
     skill = form.get_by_role("checkbox", name="house-style How our shop writes.")
     skill.check()
-    expect(form.get_by_role("checkbox", name="left-over has a problem")).to_be_visible()
+    why = "SKILL.md of the skill 'left-over' does not start with a header."
+    expect(form.get_by_role("checkbox", name=f"left-over {why}")).to_be_visible()
     skill.scroll_into_view_if_needed()
     shoot(page, "22-skills", scheme, both=False)
     form.get_by_role("button", name="Save").click()

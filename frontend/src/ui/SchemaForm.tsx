@@ -1,6 +1,6 @@
 /** Forms generated from the JSON Schema of flow and agent files. */
 
-import { ChevronRight, Plus, Trash2 } from "lucide-react";
+import { ChevronRight, CircleAlert, Plus, Trash2 } from "lucide-react";
 import { type ComponentProps, type ReactNode, useId, useRef, useState } from "react";
 
 import { readable } from "../lib/graph";
@@ -34,6 +34,8 @@ export interface Named {
   name: string;
   /** Said beside the name, such as where it comes from. */
   note?: string;
+  /** Why it cannot be used now. It can still be picked, and let go of. */
+  problem?: string;
   face?: ComponentProps<typeof AgentTile>["agent"];
 }
 
@@ -413,6 +415,15 @@ function NamesSetting(props: ControlProps & { options: Named[] }) {
           <span>
             {option.name}
             {option.note && <span className="check-note"> {option.note}</span>}
+            {option.problem && (
+              <span className="check-note">
+                {" "}
+                <span className="field-error">
+                  <CircleAlert size={12} aria-hidden />
+                  {option.problem}
+                </span>
+              </span>
+            )}
           </span>
         </label>
       ))}

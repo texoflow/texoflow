@@ -147,6 +147,10 @@ button.entry:hover .chip,
   font-size: var(--text-14);
 }
 
+.family > .notice {
+  margin-top: var(--space-2);
+}
+
 .kind {
   display: grid;
   grid-template-columns: 40px 1fr auto;
@@ -178,8 +182,11 @@ button.entry:hover .chip,
   -webkit-line-clamp: 3;
 }
 
+/* What a tool may do is not a part of its description. */
 .tool-can {
   display: block;
+  margin-top: var(--space-1);
+  color: var(--ink);
 }
 
 .kind .chips {
@@ -194,6 +201,10 @@ button.entry:hover .chip,
   font-family: var(--font-mono);
   font-size: var(--text-12);
   overflow-wrap: anywhere;
+}
+
+.command + .copy {
+  margin-top: var(--space-1);
 }
 
 /* Cannot be added yet, and why. */

@@ -171,7 +171,7 @@ export function Editor() {
       skills: (state?.project.skills ?? []).map(({ name, description, problem }) => ({
         id: name,
         name,
-        note: problem === null ? shorten(description) : "has a problem",
+        ...(problem === null ? { note: shorten(description) } : { problem }),
       })),
       agents: [...(state?.agents.values() ?? [])].map((a) => ({
         id: a.id,
@@ -904,10 +904,9 @@ function withProject(flow: Flow, problems: Diagnostic[]): Flow {
   return others.length === 0 ? flow : { ...flow, diagnostics: [...others, ...flow.diagnostics] };
 }
 
-/** The first step on the canvas that has a problem. */
-/** Enough of a description to tell one skill from another. */
+/** Enough of a description to tell one skill from another, and when it is for. */
 function shorten(text: string): string {
-  return text.length <= 90 ? text : `${text.slice(0, text.lastIndexOf(" ", 86))} ...`;
+  return text.length <= 140 ? text : `${text.slice(0, text.lastIndexOf(" ", 136))} ...`;
 }
 
 const SERVER_NOTES = {
@@ -926,6 +925,7 @@ function toolChoices(project: Project | undefined): Named[] {
   }));
 }
 
+/** The first step on the canvas that has a problem. */
 function firstTroubled(flow: Flow): string | null {
   return flow.diagnostics.find(({ node }) => node !== null)?.node?.split(".")[0] ?? null;
 }

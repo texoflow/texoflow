@@ -19,6 +19,7 @@ import {
   IconButton,
   Notice,
   SearchField,
+  Status,
   Tabs,
 } from "../ui";
 
@@ -256,6 +257,7 @@ function StepKinds({ editing }: { editing: LibraryEditing | null }) {
 function ToolList(props: { tools: Tool[]; servers: Server[]; editing: LibraryEditing | null }) {
   const { tools, servers, editing } = props;
   const unusable = servers.filter(({ state }) => state !== "trusted");
+  const states = new Map(servers.map(({ name, state }) => [name, state]));
   return (
     <section className="family">
       <h3>Tools of this project</h3>
@@ -297,6 +299,7 @@ function ToolList(props: { tools: Tool[]; servers: Server[]; editing: LibraryEdi
                 {tool.server !== null && (
                   <span className="chips">
                     <Chip icon={<Plug size={12} aria-hidden />}>MCP server {tool.server}</Chip>
+                    <ServerStatus state={states.get(tool.server)} />
                   </span>
                 )}
               </span>
@@ -308,10 +311,19 @@ function ToolList(props: { tools: Tool[]; servers: Server[]; editing: LibraryEdi
   );
 }
 
+/** At a tool whose server would not answer now. */
+function ServerStatus({ state }: { state: Server["state"] | undefined }) {
+  if (state === undefined || state === "trusted") {
+    return null;
+  }
+  const word = state === "not trusted" ? "Not trusted yet" : "Cannot be used now";
+  return <Status value="warning" word={word} />;
+}
+
 /** Why a server is not used, and what a person can type. The Studio itself never starts one. */
 function UnusableServer({ server }: { server: Server }) {
   if (server.command === null) {
-    return <Notice title={server.why} fix={server.fix} />;
+    return <Notice title={server.why} fix={server.fix} kind="warning" />;
   }
   return (
     <Notice title={server.why} fix="Look at it and decide in a terminal, in this project:" kind="warning">
@@ -326,7 +338,7 @@ function abilities({ untrusted, reads_private, outbound }: Tool): string {
   const words = [
     reads_private && "May read private data.",
     outbound && "May send data out.",
-    untrusted && "Its answers are not trusted.",
+    untrusted && "Its answers count as content from outside the project.",
   ];
   return words.filter(Boolean).join(" ");
 }

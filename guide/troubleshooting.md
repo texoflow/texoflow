@@ -49,10 +49,15 @@ failed run printed last. It goes on after the last finished step.
 
 ## The answer ignores part of a long text
 
-There is no message for this one. A model reads only a certain length at once, its context. On a computer with
-less than 24 GiB of graphics memory, Ollama starts with 4096 tokens, which is about 3000 English words. It
-leaves out what does not fit, and does not tell Texo Flow. `texo doctor` warns about it while the model is
-loaded.
+```text
+Warning: llama3.2 seems to have read only a part of what it was given: about 4,096 tokens, and the text has 6,000 words.
+```
+
+A model reads only a certain length at once, its context. On a computer with less than 24 GiB of graphics
+memory, Ollama starts with 4096 tokens, which is about 3000 English words. It leaves out what does not fit,
+and does not say so. Texo Flow compares the number of tokens that were read with the number of words in the
+text. It cannot notice a small cut, or one in a language that is written without spaces, so look at
+`texo doctor` too: while a model is loaded, it says how long the context is.
 
 Quit Ollama and start it with a longer context:
 
@@ -64,6 +69,16 @@ In PowerShell, that is `$env:OLLAMA_CONTEXT_LENGTH = "32000"; ollama serve`. The
 in its settings. A longer context needs more memory;
 [Ollama's page about it](https://docs.ollama.com/context-length) says how to check that it fits. You can also
 split the text and use a [`map` step](workflows.md#one-step-for-each-item).
+
+## A model is going to end
+
+```text
+warning: The vendor of gpt-4o-mini shuts it down on 2027-01-14. From then on, every call to it fails.
+  Fix: Change it to gpt-6-luna under [models] in texo.toml (alias 'fast').
+```
+
+Vendors take old models away after some time. The days come from a list inside Texo Flow, so a newer version
+knows more of them. Try the new model on an example or two before you rely on it: it may answer differently.
 
 ## A secret is missing or not allowed
 

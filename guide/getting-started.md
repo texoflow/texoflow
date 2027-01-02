@@ -193,7 +193,8 @@ max_cost_usd_per_day = 5.00
 
 The limit is checked before each model call, using a price table that comes with Texo Flow. A call that
 broke off may still be billed, so it counts with an estimate. A model the table does not know is counted at
-the highest price in it. You can give your own:
+the highest price in it. Providers keep the beginning of a prompt for some minutes: reading it again costs
+less, and keeping it costs more with some models. Both are counted. You can give your own prices:
 
 ```toml
 # texo.toml

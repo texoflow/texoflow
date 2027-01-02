@@ -9,6 +9,26 @@ will say so here.
 
 Nothing yet.
 
+## [0.2.1] - 2027-01-02
+
+**Cost limits count more exactly.** Nothing in your files has to change.
+
+### Added
+
+- `texo lint` and the Studio warn when a workflow uses a model that its vendor shuts down, with the day and the model
+  to use instead. OpenAI ends `gpt-4o`, `gpt-4o-mini`, `gpt-4.1` and `gpt-4.1-mini` on 14 January 2027.
+- A run says so when a model server on your computer seems to have read only the end of a long prompt, as Ollama does
+  when its context is too short.
+
+### Fixed
+
+- Costs now include what providers ask for keeping a prompt in their cache: 1.25 times the input price. OpenAI asks for
+  it from GPT-5.6 on, and Google from 12 January 2027 with Gemini 4. Before, a call could cost up to a quarter more for
+  its input than was counted against your limits. Input that is read from the cache now counts at its lower price.
+- The estimate that is set aside before a call includes the reasoning that is sent back to the model.
+- When Anthropic reports that a tool call does not fit the tool's schema, the call is not run. A step with `retry`
+  asks again. The same holds for exported files.
+
 ## [0.2.0] - 2026-12-30
 
 **Look at your workflows with `texo lint`.** Two mistakes that were ignored before now stop a workflow from loading:
@@ -199,7 +219,8 @@ The first version.
 
 A trial of 0.1.0, on TestPyPI only.
 
-[Unreleased]: https://github.com/texoflow/texoflow/compare/v0.2.0...main
+[Unreleased]: https://github.com/texoflow/texoflow/compare/v0.2.1...main
+[0.2.1]: https://github.com/texoflow/texoflow/releases/tag/v0.2.1
 [0.2.0]: https://github.com/texoflow/texoflow/releases/tag/v0.2.0
 [0.2.0rc1]: https://github.com/texoflow/texoflow/releases/tag/v0.2.0rc1
 [0.1.1]: https://github.com/texoflow/texoflow/releases/tag/v0.1.1

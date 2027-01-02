@@ -13,7 +13,7 @@ from texoflow.project import CONFIG_NAME
 from texoflow.security.redact import log
 from texoflow.spec.yamlio import AGENT_SUFFIX, FLOW_SUFFIX, LAYOUT_SUFFIX
 
-FOLDERS = ("agents", "workflows", "prompts")
+FOLDERS = ("agents", "workflows", "prompts", ".agents")
 RETRY_S = 2.0
 DEBOUNCE_MS = 200
 Publish = Callable[[dict[str, Any]], None]
@@ -33,7 +33,7 @@ def describe(root: Path, changes: set[tuple[Change, str]]) -> dict[str, Any] | N
         if not rest:
             # texo.toml itself, or one of our folders came or went: load everything again.
             config = config or folder == CONFIG_NAME or _folder_changed(root, change, path)
-        elif folder == "prompts":
+        elif folder in {"prompts", ".agents"}:
             prompts = prompts or not name.endswith(".tmp")
         elif folder == "agents" and name.endswith(AGENT_SUFFIX):
             agents.add(name.removesuffix(AGENT_SUFFIX))

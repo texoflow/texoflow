@@ -14,7 +14,7 @@ import difflib
 import heapq
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -714,8 +714,9 @@ class _Compiler:
     def check_agent_body(self, agent: AgentBody, node: str, scope: _Scope, label: str) -> None:
         """Check what an agent names: its model, instructions, tools and delegates."""
         ref = self.model(agent.model, node, scope, "agent")
-        if ref is not None and (agent.tools or agent.delegates):
-            self.check_takes_tools(ref, node, scope, label)
+        if ref is not None and (agent.tools or agent.delegates or agent.skills):
+            has = "tools or delegates" if agent.tools or agent.delegates else "skills"
+            self.check_takes_tools(ref, node, scope, f"{label} has {has}")
         self.text_or_file(agent.instructions, node, scope, "instructions")
         for tool in agent.tools:
             if tool not in self.project.config.tools:
@@ -732,6 +733,8 @@ class _Compiler:
                 self.check_agent_reaches(agent, tool, node, scope, label)
             else:
                 self.check_tool_described(tool, node, scope, label)
+        for skill in agent.skills:
+            self.check_skill(skill, node, scope)
         for delegate in agent.delegates:
             if delegate in self.broken_agents and delegate not in self.library:
                 continue
@@ -748,6 +751,30 @@ class _Compiler:
                 )
             else:
                 self.check_library_agent(delegate, node, scope)
+
+    def check_skill(self, name: str, node: str, scope: _Scope) -> None:
+        """Read a skill as a run would, once, and say what of it is not used."""
+        if name in self.skills_checked:
+            return
+        self.skills_checked.add(name)
+        loc = (*scope.loc, node)
+        try:
+            left_out = self.project.skill(name).left_out
+        except SpecError as error:
+            where = _node_path(loc, node)
+            self.diagnostics.extend(replace(d, node=where) for d in error.diagnostics)
+            return
+        if left_out:
+            more = f" and {len(left_out) - 3} more" if left_out[3:] else ""
+            self.report(
+                "skill_left_out",
+                f"The skill '{name}' brings {', '.join(left_out[:3])}{more}, which Texo Flow does "
+                "not use: an agent only reads the instructions, and nothing in a skill is run.",
+                "Check that the instructions make sense without it, and delete what is not needed.",
+                loc,
+                node,
+                "warning",
+            )
 
     def server_tool(self, tool: str, node: str, scope: _Scope) -> Definition | None:
         """What ``mcp.lock`` says about a tool of an MCP server. Each problem is reported once."""
@@ -849,13 +876,13 @@ class _Compiler:
             severity="warning",
         )
 
-    def check_takes_tools(self, ref: ModelRef, node: str, scope: _Scope, label: str) -> None:
+    def check_takes_tools(self, ref: ModelRef, node: str, scope: _Scope, needs: str) -> None:
         """Warn about an OpenAI model whose first call would be refused, after earlier steps ran."""
         config = self.project.config.providers[ref.provider]
         if config.api == "chat_completions" and tools_refused(ref.model):
             self.report(
                 "model_without_tools",
-                f"{label} has tools or delegates, but OpenAI's {ref.model} takes no tools "
+                f"{needs}, but OpenAI's {ref.model} takes no tools "
                 f"through Chat Completions, which provider '{ref.provider}' is set to use.",
                 f'Remove api = "chat_completions" from [providers.{ref.provider}] in texo.toml, '
                 f"or use {TOOL_MODELS}.",

@@ -86,6 +86,17 @@ def tools_used(workflow: Workflow) -> dict[str, ToolConfig]:
 def reasons_to_stop(workflow: Workflow, target: Target) -> list[Diagnostic]:
     """Why this workflow cannot be exported to this target, if it cannot."""
     found = [*_wrong_providers(workflow, target), *_tools_without_tool_models(workflow, target)]
+    for step, agent in every_agent(workflow):
+        if agent.skills:
+            found.append(
+                _problem(
+                    f"Agent '{agent.name}' has skills, which an exported file cannot load.",
+                    "Run this workflow with Texo Flow, or put what the skills say into the agent's "
+                    "instructions.",
+                    "export_skills",
+                    step,
+                )
+            )
     for name, tool in tools_used(workflow).items():
         if tool.mcp is not None:
             found.append(

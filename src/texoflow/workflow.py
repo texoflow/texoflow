@@ -21,7 +21,7 @@ import time
 import uuid
 from collections.abc import Coroutine, Mapping
 from contextlib import suppress
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -130,6 +130,7 @@ def _fingerprint(spec: FlowSpec, plan: Plan, runtime: Runtime) -> str:
     library = {k: d.model.model_dump(mode="json") for k, d in sorted(project.agents().items())}
     texts: list[str] = []
     tools: set[str] = set()
+    skills = {name for a in project.agents().values() for name in a.model.skills}
     stack = [plan]
     inline: dict[str, Any] = {}
     while stack:
@@ -145,6 +146,7 @@ def _fingerprint(spec: FlowSpec, plan: Plan, runtime: Runtime) -> str:
             for agent in (node.agent, *node.agents.values()):
                 if agent is not None:
                     tools |= tools_of(agent, project)
+                    skills |= set(agent.skills)
                     inline[f"{current.name}.{node.id}"] = agent.model_dump(mode="json")
                     if agent.instructions:
                         texts.append(agent.instructions)
@@ -160,6 +162,8 @@ def _fingerprint(spec: FlowSpec, plan: Plan, runtime: Runtime) -> str:
         "texts": {x: runtime.text(x) for x in texts},
         "tools": runtime.tools.pin(sorted(tools)),
     }
+    if skills:
+        data["skills"] = {name: asdict(project.skill(name)) for name in sorted(skills)}
     text = json.dumps(data, sort_keys=True, ensure_ascii=True)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 

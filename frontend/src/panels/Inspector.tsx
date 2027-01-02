@@ -501,6 +501,11 @@ function AgentDetails({ agent }: { agent: Agent }) {
               <span className="mono">{spec.model}</span>
             </Fact>
             <Fact label="Tools">{spec.tools?.length ? <Chips items={spec.tools} /> : "None"}</Fact>
+            {spec.skills?.length ? (
+              <Fact label="Skills">
+                <Chips items={spec.skills} />
+              </Fact>
+            ) : null}
             <Fact label="Returns">
               <Fields fields={spec.output_schema ?? { text: { type: "string" } }} />
             </Fact>

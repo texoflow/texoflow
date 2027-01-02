@@ -499,7 +499,9 @@ function AgentChoice(props: AgentChoiceProps) {
         onChange={(next) => {
           onChange({ ...node, agent: next });
         }}
-        more={new Set(["delegates", "input_schema", "limits", "permissions", "instructions"])}
+        more={
+          new Set(["skills", "delegates", "input_schema", "limits", "permissions", "instructions"])
+        }
       />
       <span>
         <Button

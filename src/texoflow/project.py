@@ -35,6 +35,7 @@ from texoflow.spec.yamlio import AGENT_SUFFIX, Document, load_agent, read_text
 
 if TYPE_CHECKING:
     from texoflow.mcp.lock import Definition, Lock
+    from texoflow.skills import Skill
 
 CONFIG_NAME = "texo.toml"
 MAX_DOTS_IN_LINE = 1_000
@@ -443,6 +444,7 @@ class Project:
         default=None, repr=False
     )
     _lock: Lock | None = field(default=None, repr=False)
+    _skills: dict[str, Skill] = field(default_factory=dict, repr=False)
     read_agent: Callable[[Path], Document[AgentSpec]] = field(default=load_agent, repr=False)
     """How agent files are read; the Studio keeps what it has read."""
 
@@ -614,6 +616,23 @@ class Project:
         if config.server is None:
             return None
         return self.lock().servers.get(config.server, {}).get(config.server_tool)
+
+    def skill(self, name: str) -> Skill:
+        """A skill in ``.agents/skills/``, read once. A ``SpecError`` if it cannot be used."""
+        if name not in self._skills:
+            from texoflow.skills import read_skill  # noqa: PLC0415 - most projects have none
+
+            self._skills[name] = read_skill(self.root, name)
+        return self._skills[name]
+
+    @property
+    def skill_files(self) -> frozenset[str]:
+        """The files of the skills read so far, relative to the project."""
+        return frozenset(
+            f".agents/skills/{skill.name}/{path}"
+            for skill in self._skills.values()
+            for path in skill.files
+        )
 
     def agents(self) -> dict[str, Document[AgentSpec]]:
         """Every agent in ``agents/``, by id. A ``SpecError`` if one of the files is broken."""

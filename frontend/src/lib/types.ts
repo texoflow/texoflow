@@ -112,6 +112,7 @@ export interface AgentSpec {
   model: string;
   tools?: string[];
   delegates?: string[];
+  skills?: string[];
   input_schema?: Record<string, FieldSpec>;
   output_schema?: Record<string, FieldSpec>;
   limits?: Limits;
@@ -186,6 +187,8 @@ export interface Project {
   tools: Tool[];
   /** The MCP servers, and whether they could be used on this computer. */
   servers: Server[];
+  /** The folders of instructions that agents can be given. */
+  skills: { name: string; description: string; problem: string | null }[];
   /** The SDKs a workflow can be exported for. */
   export_targets: { name: string; title: string }[];
   diagnostics: Diagnostic[];

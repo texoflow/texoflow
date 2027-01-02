@@ -149,6 +149,7 @@ def test_values_cannot_forge_an_event() -> None:
         (Change.added, "workflows/.a.flow.yaml.x1.tmp", None),
         (Change.modified, "agents/b.agent.yaml", {"agents": ["b"]}),
         (Change.modified, "prompts/c.md", {"prompts": True}),
+        (Change.modified, ".agents/skills/house-style/SKILL.md", {"prompts": True}),
         (Change.modified, "src/app.py", None),
         (Change.modified, "../elsewhere/texo.toml", None),
     ],

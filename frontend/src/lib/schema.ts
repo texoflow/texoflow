@@ -162,6 +162,7 @@ const HINTS: Record<string, string> = {
   message: "Shown to the person who approves.",
   description: "One sentence, shown on the card. Routers read it to choose an agent.",
   tools: "Only tools listed in texo.toml can be chosen.",
+  skills: "Instructions in .agents/skills that the agent loads when its work calls for them.",
   network: "One host per line, like api.example.com or *.example.com.",
   read: "One pattern per line, like data/*.md.",
   write: "One pattern per line, like out/**.",

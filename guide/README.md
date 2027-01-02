@@ -3,11 +3,12 @@
 1. [Getting started](getting-started.md): install, first run, your own model
 2. [Agents](agents.md): workers with one task, a model and tools
 3. [Tools from MCP servers](mcp.md): programs and services that others made
-4. [Workflows](workflows.md): steps, conditions, loops, approvals and tests
-5. [The Studio](studio.md): the same files on a canvas
-6. [Texo Flow in your program](python.md): web apps, approvals, tests
-7. [Export to Python](export.md): a workflow as a file that runs without Texo Flow
-8. [Security](security.md): what is checked, and what is not
+4. [Skills](skills.md): written instructions that agents load when they need them
+5. [Workflows](workflows.md): steps, conditions, loops, approvals and tests
+6. [The Studio](studio.md): the same files on a canvas
+7. [Texo Flow in your program](python.md): web apps, approvals, tests
+8. [Export to Python](export.md): a workflow as a file that runs without Texo Flow
+9. [Security](security.md): what is checked, and what is not
 
 To look something up:
 

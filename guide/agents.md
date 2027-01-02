@@ -221,3 +221,8 @@ limits: {max_steps: 12, max_delegations: 4}
 
 What a delegate spends counts towards the limits of the agent that asked. Agents cannot delegate in a
 circle.
+
+## Skills
+
+Instructions that several agents share, or that an agent needs only now and then, can live in folders of their own.
+See [Skills](skills.md).

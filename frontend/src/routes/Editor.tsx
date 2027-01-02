@@ -168,6 +168,11 @@ export function Editor() {
     () => ({
       models: state?.project.models.map((m) => m.alias) ?? [],
       tools: toolChoices(state?.project),
+      skills: (state?.project.skills ?? []).map(({ name, description, problem }) => ({
+        id: name,
+        name,
+        note: problem === null ? shorten(description) : "has a problem",
+      })),
       agents: [...(state?.agents.values() ?? [])].map((a) => ({
         id: a.id,
         name: a.spec?.name ?? a.id,
@@ -900,6 +905,11 @@ function withProject(flow: Flow, problems: Diagnostic[]): Flow {
 }
 
 /** The first step on the canvas that has a problem. */
+/** Enough of a description to tell one skill from another. */
+function shorten(text: string): string {
+  return text.length <= 90 ? text : `${text.slice(0, text.lastIndexOf(" ", 86))} ...`;
+}
+
 const SERVER_NOTES = {
   trusted: "",
   "not trusted": ", not trusted yet",

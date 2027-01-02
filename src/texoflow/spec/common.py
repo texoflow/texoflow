@@ -51,6 +51,27 @@ def check_identifier(value: str, what: str = "id") -> str:
 
 Identifier = Annotated[str, AfterValidator(check_identifier)]
 
+SKILL_TOOL = "load_skill"
+"""The built-in tool with which a model loads a skill of its agent."""
+_SKILL_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+
+
+def is_skill_name(name: str) -> bool:
+    """Whether a name fits the format of Agent Skills, and so is no path either."""
+    return len(name) <= MAX_ID_LENGTH and _SKILL_RE.fullmatch(name) is not None
+
+
+def _check_skill_name(name: str) -> str:
+    if not is_skill_name(name):
+        raise ValueError(
+            f"the skill name '{name}' must have up to {MAX_ID_LENGTH} lower-case letters, digits "
+            "and single hyphens, like house-style, as its folder in .agents/skills/"
+        )
+    return name
+
+
+SkillName = Annotated[str, AfterValidator(_check_skill_name)]
+
 
 def _not_bool(value: object) -> object:
     if isinstance(value, bool):  # true == 1 in Python

@@ -73,6 +73,7 @@ class Agent:
         instructions: str | None = None,
         tools: list[str] | None = None,
         delegates: list[str] | None = None,
+        skills: list[str] | None = None,
         input_schema: Mapping[str, Any] | None = None,
         output_schema: Mapping[str, Any] | None = None,
         limits: Mapping[str, Any] | None = None,
@@ -93,6 +94,7 @@ class Agent:
             "instructions": instructions,
             "tools": list(tools or []),
             "delegates": list(delegates or []),
+            "skills": list(skills or []),
             "input_schema": dict(input_schema) if input_schema is not None else None,
             "output_schema": dict(output_schema) if output_schema is not None else None,
             "color": color,
@@ -245,6 +247,8 @@ class Agent:
         )
         for tool in self.body.tools:
             runtime.tools.config(tool)  # unknown tools fail before any model call
+        for skill in self.body.skills:
+            project.skill(skill)  # and so does a skill that is missing or broken
         self._check_trifecta(project)
         self._check_keys(runtime)
         run_id = uuid.uuid4().hex

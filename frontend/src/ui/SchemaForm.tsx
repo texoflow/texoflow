@@ -24,6 +24,7 @@ import { Button, Field, ICON, IconButton, Select } from "./index";
 export interface Choices {
   models: string[];
   tools: Named[];
+  skills: Named[];
   agents: Named[];
 }
 
@@ -126,8 +127,9 @@ interface SettingProps {
   among: Values;
 }
 
-const CHOICE_LISTS: Record<string, "tools" | "agents"> = {
+const CHOICE_LISTS: Record<string, "tools" | "skills" | "agents"> = {
   tools: "tools",
+  skills: "skills",
   delegates: "agents",
   agents: "agents",
 };

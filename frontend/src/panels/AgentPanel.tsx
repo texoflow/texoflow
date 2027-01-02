@@ -31,7 +31,7 @@ export function idFrom(name: string, what = "agent"): string {
 
 const ID = /^[A-Za-z][A-Za-z0-9_]*$/;
 /** Settings few people change. */
-const MORE = new Set(["delegates", "input_schema", "limits", "permissions"]);
+const MORE = new Set(["skills", "delegates", "input_schema", "limits", "permissions"]);
 
 interface AgentEditorProps {
   /** null for a new agent. */

@@ -29,6 +29,7 @@ from texoflow.runtime.schema import input_with_defaults, object_schema, problems
 from texoflow.security.permissions import Grant
 from texoflow.security.untrusted import with_note, wrap
 from texoflow.spec.agent import AgentBody
+from texoflow.spec.common import SKILL_TOOL
 from texoflow.spec.fields import field_labels, object_of
 
 MAX_DEPTH = 3
@@ -93,6 +94,13 @@ def system_prompt(ctx: RunContext, agent: AgentBody, *, untrusted: bool = False)
     else:
         parts.append(f"You are {agent.name}. {agent.description}")
     parts.append(f"Your task: {agent.task}")
+    if agent.skills:
+        known = (ctx.runtime.project.skill(name) for name in agent.skills)
+        parts.append(
+            "You have skills: instructions for certain kinds of work. If your task fits one of "
+            f"these descriptions, load that skill with {SKILL_TOOL} before you start, and follow "
+            "it.\n" + "\n".join(f"- {skill.name}: {skill.description}" for skill in known)
+        )
     if agent.output_schema is not None:
         names = ", ".join(agent.output_schema)
         parts.append(f"When you are done, reply with only a JSON object with the fields: {names}.")
@@ -126,6 +134,8 @@ class _Loop:
         """What this agent's tools may reach; ``run_agent`` narrows it."""
         self.untrusted_input = False
         self.delegations = 0
+        self.loaded: set[str] = set()
+        """Texts of skills that this conversation holds already."""
         self.library = ctx.runtime.project.agents() if agent.delegates else {}
 
     def tool_specs(self) -> tuple[ToolSpec, ...]:
@@ -143,6 +153,8 @@ class _Loop:
                 params = {"type": "object", "additionalProperties": True}
             description = config.description or (definition.description if definition else "")
             specs.append(ToolSpec(name=name, description=description or name, parameters=params))
+        if self.agent.skills:
+            specs.append(_skill_tool(self.agent.skills))
         if self.depth < MAX_DEPTH:
             for agent_id in self.agent.delegates:
                 delegate = self.library[agent_id].model
@@ -172,9 +184,15 @@ class _Loop:
         return any(name in configs and _untrusted(configs[name]) for name in self.agent.tools)
 
     async def dispatch(self, call: ToolCall) -> str:
-        """Run one tool call and return what the model sees (errors included, as data)."""
+        """Do what the model asks for and return what it sees (errors included, as data)."""
         if call.name.startswith(DELEGATE_PREFIX):
             return await self.delegate(call)
+        if self.agent.skills and call.name == SKILL_TOOL:
+            return self.load_skill(call)
+        return await self.use_tool(call)
+
+    async def use_tool(self, call: ToolCall) -> str:
+        """Run one of the agent's tools."""
         record: dict[str, Any] = {"tool": call.name, "arguments": call.arguments, "ok": False}
         self.result.tool_calls.append(record)
         if call.name not in self.agent.tools:
@@ -201,6 +219,25 @@ class _Loop:
         if _untrusted(self.ctx.runtime.tools.config(call.name)):
             self.result.untrusted = True
             return wrap(text, name_of(call))
+        return text
+
+    def load_skill(self, call: ToolCall) -> str:
+        """A text of one of the agent's skills. Only what was read and checked can be named."""
+        record: dict[str, Any] = {"tool": call.name, "arguments": call.arguments, "ok": False}
+        self.result.tool_calls.append(record)
+        name, path = call.arguments.get("skill"), call.arguments.get("file") or ""
+        if name not in self.agent.skills:
+            return json.dumps({"error": f"No such skill. Yours: {', '.join(self.agent.skills)}."})
+        skill = self.ctx.runtime.project.skill(name)
+        text = skill.text(path) if isinstance(path, str) else None
+        if text is None:
+            return json.dumps(
+                {"error": f"The skill '{name}' has no such text. It has: {', '.join(skill.files)}."}
+            )
+        record["ok"] = True
+        if text in self.loaded:
+            return json.dumps({"note": "You have loaded this before. It is above, unchanged."})
+        self.loaded.add(text)
         return text
 
     async def delegate(self, call: ToolCall) -> str:
@@ -298,6 +335,26 @@ class _Loop:
             repaired = True
             messages.append(Message(role="assistant", content=response.text))
             messages.append(repair_message(checked.problems))
+
+
+def _skill_tool(names: list[str]) -> ToolSpec:
+    """The tool that loads a skill, as the model sees it."""
+    return ToolSpec(
+        name=SKILL_TOOL,
+        description="Loads the instructions of one of your skills, or another file of it.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "skill": {"type": "string", "enum": list(names)},
+                "file": {
+                    "type": "string",
+                    "description": "A file that the skill's instructions name, such as "
+                    "references/colours.md. Leave it out to load the instructions.",
+                },
+            },
+            "required": ["skill"],
+        },
+    )
 
 
 def tools_of(agent: AgentBody, project: Project) -> set[str]:

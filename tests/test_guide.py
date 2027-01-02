@@ -296,6 +296,17 @@ def test_the_mcp_page_runs(
     assert commands.test([]) == 0
 
 
+def test_the_skills_page_runs(example: Any, tmp_path: Path) -> None:
+    flow_of = example("guide/skills.md")
+    skill = tmp_path / ".agents" / "skills" / "house-style" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text(next(blocks(ROOT / "guide" / "skills.md", "markdown")), encoding="utf-8")
+    flow = flow_of("answer", [tool_call("load_skill", skill="house-style"), "You can."])
+    assert flow.run(question="May I?").raise_for_status().outputs == {"text": "You can."}
+    provider = flow.runtime.providers.default
+    assert "Never promise a delivery date" in provider.calls[-1].messages[-1].content
+
+
 def test_the_models_named_have_a_price() -> None:
     kinds = {"openai": "openai_compat", "anthropic": "anthropic", "gemini": "gemini"}
     texts = [text for page in PAGES for text in blocks(page, "toml")]

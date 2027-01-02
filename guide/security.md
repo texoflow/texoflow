@@ -116,6 +116,7 @@ own tools is never believed.
 | A workflow file from somebody else | It cannot run code of its own, reach what it does not list, or use a key at a new host |
 | A cloned project starts a program of its own | An MCP server needs your yes at a terminal, for exactly this command and these files |
 | An MCP server changes what its tools do, or hides instructions in them | The definitions you read are compared at each start; text that does not show on screen is refused |
+| A skill from somebody else brings programs or hidden instructions | Nothing in a skill is run; text that does not show on screen is refused |
 | A redirect or a changed DNS answer leads to an internal server | Redirects are not followed; the address is checked, and the checked address is used |
 | A value looks harmless in the approval and is not | Hidden characters are shown; the answer is sealed to the value |
 | A key ends up in Git | A workflow, agent or prompt with a well-known kind of key is refused; `texo doctor` searches the project, except installed packages and build folders |

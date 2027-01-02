@@ -325,6 +325,7 @@ Anything not listed is blocked when the step runs.
 | `model` | text | required | A model alias from `texo.toml`. |
 | `tools` | list of text |  | The only tools it may use. |
 | `delegates` | list of text |  | Other agents it may hand work to. |
+| `skills` | list of text |  | Folders in `.agents/skills/` with instructions that it loads when its work calls for them. |
 | `input_schema` | [field](#fields) by name |  | The fields it needs. Without it, it takes any input. |
 | `output_schema` | [field](#fields) by name |  | The fields it answers with. Without it the output is `{text}`. |
 | `limits` | [limits](#limits) |  | Caps on one use of the agent. |

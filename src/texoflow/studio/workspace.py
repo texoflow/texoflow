@@ -22,6 +22,7 @@ from texoflow.compile.score import determinism
 from texoflow.errors import Diagnostic, SpecError, TexoError
 from texoflow.export.targets import TARGETS
 from texoflow.project import Project
+from texoflow.skills import skill_names
 from texoflow.spec.agent import AgentBody, AgentSpec
 from texoflow.spec.common import check_identifier
 from texoflow.spec.flow import FlowSpec
@@ -107,6 +108,7 @@ class Workspace:
                 "models": [],
                 "tools": [],
                 "servers": [],
+                "skills": [],
                 "limits": {},
                 "diagnostics": self._diagnostics(exc.diagnostics),
             }
@@ -126,6 +128,7 @@ class Workspace:
                 for name, tool in config.tools.items()
             ],
             "servers": _servers(project),
+            "skills": [_skill(project, name) for name in skill_names(self.root)],
             "limits": config.limits.model_dump(mode="json", exclude_none=True),
             "diagnostics": [],
         }
@@ -435,6 +438,14 @@ def _servers(project: Project) -> list[dict[str, Any]]:
             }
         )
     return found
+
+
+def _skill(project: Project, name: str) -> dict[str, Any]:
+    """A skill that agents can be given: what it is for, or why it cannot be used."""
+    try:
+        return {"name": name, "description": project.skill(name).description, "problem": None}
+    except SpecError as error:
+        return {"name": name, "description": "", "problem": error.diagnostics[0].message}
 
 
 def _with_servers(result: CompileResult, project: Project) -> list[Diagnostic]:

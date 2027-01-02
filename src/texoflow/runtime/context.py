@@ -698,7 +698,7 @@ class Runtime:
     @property
     def prompt_files(self) -> frozenset[str]:
         """The prompt and instructions files loaded so far, named as in the flow or agent file."""
-        return frozenset(self._texts)
+        return frozenset(self._texts) | self.project.skill_files
 
 
 class RunClock:

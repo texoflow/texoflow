@@ -540,11 +540,22 @@ input[type="checkbox"]:disabled {
   overflow-wrap: anywhere;
 }
 
+/* Under the name, with the box beside the name and not beside the middle of both. */
 .check-note {
-  margin-left: var(--space-1);
+  display: block;
   color: var(--ink-muted);
   font-size: var(--text-12);
   font-weight: var(--weight-regular);
+  line-height: 1.4;
+}
+
+.check:has(.check-note) {
+  align-items: flex-start;
+  padding: var(--space-1) 0;
+}
+
+.check:has(.check-note) > input {
+  margin-top: 2px;
 }
 
 .check-id {

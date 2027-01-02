@@ -132,6 +132,8 @@ ABOUT = {
     "AgentBody.model": "A model alias from `texo.toml`.",
     "AgentBody.tools": "The only tools it may use.",
     "AgentBody.delegates": "Other agents it may hand work to.",
+    "AgentBody.skills": "Folders in `.agents/skills/` with instructions that it loads when its "
+    "work calls for them.",
     "AgentBody.input_schema": "The fields it needs. Without it, it takes any input.",
     "AgentBody.output_schema": "The fields it answers with. Without it the output is `{text}`.",
     "AgentBody.limits": "Caps on one use of the agent.",
